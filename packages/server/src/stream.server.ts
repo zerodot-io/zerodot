@@ -14,9 +14,15 @@ export async function streamEvents(
   key: string,
   stopOnFinish: boolean,
   reader: () => Redis,
+  /** Start after the newest entry, not with old events. A reconnect still uses Last-Event-ID. */
+  fromNow = false,
 ) {
   const redis = reader();
   let lastId = request.headers.get("last-event-id") ?? "0";
+  if (fromNow && !request.headers.has("last-event-id")) {
+    const [newest] = await redis.xrevrange(key, "+", "-", "COUNT", 1);
+    lastId = newest?.[0] ?? "0-0";
+  }
 
   const body = new ReadableStream<Uint8Array>({
     async start(controller) {

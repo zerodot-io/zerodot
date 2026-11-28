@@ -460,7 +460,7 @@ export function Editor({
   const graphRef = useRef(graph);
   graphRef.current = graph;
   useEffect(() => {
-    const events = new EventSource(`/api/p/${projectSlug}/events`);
+    const events = new EventSource(`/api/p/${projectSlug}/events?since=now`);
     events.addEventListener("workflow.draft", async (event) => {
       const data = JSON.parse((event as MessageEvent<string>).data) as { workflowId: string };
       if (data.workflowId !== workflow.id) return;
@@ -490,9 +490,11 @@ export function Editor({
     });
     // A test run that the API starts. Show it live, as the run of the user.
     events.addEventListener("run.started", (event) => {
-      const message = event as MessageEvent<string>;
-      const data = JSON.parse(message.data) as Extract<RunEvent, { type: "run.started" }>;
-      watchExternalRunRef.current(data, message.lastEventId);
+      const data = JSON.parse((event as MessageEvent<string>).data) as Extract<
+        RunEvent,
+        { type: "run.started" }
+      >;
+      watchExternalRunRef.current(data);
     });
     return () => events.close();
   }, [projectSlug, workflow.id, setNodes, setEdges]);
@@ -1084,15 +1086,12 @@ export function Editor({
    * A test run of this workflow that the API started. It shows as a full test run, with the
    * results of the last run removed. Nothing happens while this editor has a run of its own.
    */
-  const watchExternalRunRef = useRef<
-    (event: Extract<RunEvent, { type: "run.started" }>, eventId: string) => void
-  >(() => {});
-  watchExternalRunRef.current = (event, eventId) => {
+  const watchExternalRunRef = useRef<(event: Extract<RunEvent, { type: "run.started" }>) => void>(
+    () => {},
+  );
+  watchExternalRunRef.current = (event) => {
     if (event.workflowId !== workflow.id || event.mode !== "test") return;
     if (source.current || starting.current || ownRuns.current.has(event.runId)) return;
-    // The project stream starts with old events. Only a run that is just now started is live.
-    const startedAt = Number.parseInt(eventId.split("-")[0] ?? "", 10);
-    if (!Number.isFinite(startedAt) || Date.now() - startedAt > 30_000) return;
     setMessage(null);
     setStatuses({});
     setIos({});
