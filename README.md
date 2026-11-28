@@ -4,6 +4,8 @@
 
 Minimal, self-hosted workflow automation. AGPL-3.0-only. You own your workflow files.
 
+Website: [zerodot.io](https://zerodot.io). Docs: [zerodot.io/docs](https://zerodot.io/docs). Nodes: [zerodot.io/nodes](https://zerodot.io/nodes).
+
 [![GHCR pulls](https://img.shields.io/badge/dynamic/json?url=https://raw.githubusercontent.com/zerodot-io/zerodot/ghcr-stats/zerodot.json&query=downloads_compact&label=ghcr+pulls&style=flat-square)](https://github.com/zerodot-io/zerodot/pkgs/container/zerodot)
 
 ![The zerodot workflow editor](assets/mock.png)
@@ -110,5 +112,6 @@ Zerodot is owned and maintained by [7 Angle](https://7angle.com).
 
 ## More
 
+- [zerodot.io](https://zerodot.io): the website, with docs, nodes, and pricing.
 - [Reference](docs/reference/README.md): credentials, nodes, webhooks, API and MCP, scaling, operations.
 - [Deploy on a VPS](docs/deploy-vps.md)
