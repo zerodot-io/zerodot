@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import {
+  ArrowDown01Icon,
   Cancel01Icon,
   Clock01Icon,
   Copy01Icon,
   Delete02Icon,
   Download01Icon,
+  FileImportIcon,
   FolderTransferIcon,
   LinkSquare02Icon,
   MoreVerticalIcon,
@@ -41,13 +43,14 @@ import {
   toast,
 } from "@zerodot/ui";
 import { Bar, BarChart, BarXAxis, ChartTooltip, Grid, LineSparkline } from "@zerodot/ui/charts";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { ConfirmDialog } from "../components/confirm-dialog";
 import { ImportDialog, type ImportResult } from "../components/import-dialog";
 import { MoveDialog } from "../components/move-dialog";
 import { ShareDialog } from "../components/share-dialog";
 import { FEED_TOOLTIP, TooltipPanel } from "../components/tooltip-panel";
 import { formatAge } from "../lib/admin-format";
+import { m } from "../lib/i18n";
 import { formatMs, formatPercent } from "../lib/insights";
 import {
   createWorkflowFn,
@@ -60,7 +63,7 @@ import {
 import { getInsightsFn } from "../server/insights-fns";
 
 export const Route = createFileRoute("/p/$projectSlug/workflows/")({
-  head: () => ({ meta: [{ title: "Workflows · zerodot" }] }),
+  head: () => ({ meta: [{ title: m.title_page({ page: m.workflows_title() }) }] }),
   validateSearch: (raw: Record<string, unknown>): { all?: true } => ({
     all: raw.all === true || raw.all === "true" ? true : undefined,
   }),
@@ -87,17 +90,18 @@ export const Route = createFileRoute("/p/$projectSlug/workflows/")({
 type View = "all" | "active" | "inactive" | "failing";
 type SortKey = "name" | "runs" | "failed" | "recent";
 
-const VIEWS: { value: View; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "active", label: "Active" },
-  { value: "inactive", label: "Inactive" },
-  { value: "failing", label: "Failing" },
+/** Functions, not constants: the labels depend on the locale of the request. */
+const getViews = (): { value: View; label: string }[] => [
+  { value: "all", label: m.workflows_view_all() },
+  { value: "active", label: m.workflows_view_active() },
+  { value: "inactive", label: m.workflows_view_inactive() },
+  { value: "failing", label: m.workflows_view_failing() },
 ];
-const SORTS: { value: SortKey; label: string }[] = [
-  { value: "name", label: "Name" },
-  { value: "runs", label: "Most runs" },
-  { value: "failed", label: "Most failures" },
-  { value: "recent", label: "Last run" },
+const getSorts = (): { value: SortKey; label: string }[] => [
+  { value: "name", label: m.workflows_sort_name() },
+  { value: "runs", label: m.workflows_sort_runs() },
+  { value: "failed", label: m.workflows_sort_failed() },
+  { value: "recent", label: m.workflows_sort_recent() },
 ];
 
 const hourLabel = (d: Date) => d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -154,7 +158,7 @@ function ChartCard({
 function Glance({ children }: { children: ReactNode }) {
   return (
     <section
-      aria-label="Last 24 hours"
+      aria-label={m.workflows_glance_label()}
       className="grid grid-cols-2 divide-x divide-y overflow-hidden rounded-xl border sm:grid-flow-col sm:auto-cols-fr sm:divide-y-0"
     >
       {children}
@@ -167,6 +171,8 @@ function Workflows() {
   const { projectSlug } = Route.useParams();
   const { project, projects } = Route.useRouteContext();
   const router = useRouter();
+  const VIEWS = getViews();
+  const SORTS = getSorts();
   const [pending, setPending] = useState(false);
   const [importing, setImporting] = useState(false);
   const [imported, setImported] = useState<ImportResult | null>(null);
@@ -175,6 +181,7 @@ function Workflows() {
   const [deleting, setDeleting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [moving, setMoving] = useState<{ id: string; name: string }[] | null>(null);
+  const [selecting, setSelecting] = useState(false);
   const targets = projects.filter((p) => p.slug !== projectSlug);
 
   const [query, setQuery] = useState("");
@@ -186,7 +193,7 @@ function Workflows() {
 
   async function onToggle(id: string, next: boolean, published: boolean) {
     if (next && !published) {
-      toast.warning("Publish the workflow before you activate it");
+      toast.warning(m.workflows_publish_first());
       return;
     }
     setOverride((prev) => ({ ...prev, [id]: next }));
@@ -194,7 +201,7 @@ function Workflows() {
       await setActiveFn({ data: { projectSlug, workflowId: id, active: next } });
       await router.invalidate();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not change the state");
+      toast.error(error instanceof Error ? error.message : m.workflows_change_state_failed());
     } finally {
       setOverride((prev) => {
         const { [id]: _done, ...rest } = prev;
@@ -206,11 +213,15 @@ function Workflows() {
   async function onDuplicate(id: string, name: string) {
     try {
       await duplicateWorkflowFn({
-        data: { projectSlug, workflowId: id, name: `${name} copy`.slice(0, 120) },
+        data: {
+          projectSlug,
+          workflowId: id,
+          name: m.workflows_copy_suffix({ name }).slice(0, 120),
+        },
       });
       await router.invalidate();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not duplicate the workflow");
+      toast.error(error instanceof Error ? error.message : m.workflows_duplicate_failed());
     }
   }
 
@@ -226,7 +237,7 @@ function Workflows() {
       link.click();
       URL.revokeObjectURL(url);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not export the workflow");
+      toast.error(error instanceof Error ? error.message : m.workflows_export_failed());
     }
   }
 
@@ -237,7 +248,7 @@ function Workflows() {
       await router.invalidate();
       setToDelete(null);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not delete the workflow");
+      toast.error(error instanceof Error ? error.message : m.workflows_delete_failed());
     } finally {
       setDeleting(false);
     }
@@ -291,6 +302,23 @@ function Workflows() {
       return next;
     });
   const toggleAll = (on: boolean) => setSelected(on ? new Set(visibleIds) : new Set());
+  const stopSelecting = () => {
+    setSelecting(false);
+    setSelected(new Set());
+  };
+  const canSelect = targets.length > 0 && visible.length > 0;
+
+  // Escape leaves select mode, unless a dialog is open (the dialog takes Escape).
+  useEffect(() => {
+    if (!selecting || moving) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setSelecting(false);
+      setSelected(new Set());
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selecting, moving]);
 
   const series = insights?.series ?? [];
   // A flat line for a workflow that did not run, so the rows stay aligned.
@@ -313,8 +341,9 @@ function Workflows() {
   /** Creates a workflow with a free default name. One renames it in the editor. */
   async function onCreate() {
     const taken = new Set(workflows.map((w) => w.name));
-    let name = "Untitled workflow";
-    for (let i = 2; taken.has(name); i++) name = `Untitled workflow ${i}`;
+    const untitled = m.workflows_untitled();
+    let name: string = untitled;
+    for (let i = 2; taken.has(name); i++) name = `${untitled} ${i}`;
     setPending(true);
     try {
       const created = await createWorkflowFn({ data: { projectSlug, name } });
@@ -323,7 +352,7 @@ function Workflows() {
         params: { projectSlug, workflowId: created.id },
       });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not create the workflow");
+      toast.error(error instanceof Error ? error.message : m.workflows_create_failed());
     } finally {
       setPending(false);
     }
@@ -335,52 +364,79 @@ function Workflows() {
         <div className="flex flex-col">
           <h1 className="text-lg font-semibold">
             <span className="text-muted-foreground">{project.name} / </span>
-            Workflows
+            {m.workflows_title()}
           </h1>
           <span className="text-muted-foreground">
-            {workflows.length} total, {activeCount} active
+            {m.workflows_total_active({ total: workflows.length, active: activeCount })}
           </span>
         </div>
-        <div className="flex gap-2">
+        <div className="flex">
           <Button
             type="button"
-            variant="outline"
-            onClick={() => {
-              setImported(null);
-              setImporting(true);
-            }}
+            className="rounded-r-none"
+            disabled={pending}
+            onClick={() => void onCreate()}
           >
-            Import
-          </Button>
-          <Button type="button" disabled={pending} onClick={() => void onCreate()}>
             {pending ? <Spinner /> : <HugeiconsIcon icon={PlusSignIcon} />}
-            New workflow
+            {m.workflows_new()}
           </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  type="button"
+                  size="icon"
+                  className="rounded-l-none border-l border-primary-foreground/20"
+                />
+              }
+              aria-label={m.workflows_options()}
+              title={m.workflows_options()}
+            >
+              <HugeiconsIcon icon={ArrowDown01Icon} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                onClick={() => {
+                  setImported(null);
+                  setImporting(true);
+                }}
+              >
+                <HugeiconsIcon icon={FileImportIcon} />
+                {m.workflows_import()}
+              </DropdownMenuItem>
+              {canSelect && (
+                <DropdownMenuItem onClick={() => setSelecting(true)}>
+                  <HugeiconsIcon icon={FolderTransferIcon} />
+                  {m.workflows_move_workflows()}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
 
       {kpis && (
         <Glance>
           <Stat
-            label="Runs, 24h"
+            label={m.workflows_stat_runs()}
             value={kpis.runs.toLocaleString()}
-            hint={`${kpis.succeeded} ok`}
+            hint={m.workflows_stat_ok({ count: kpis.succeeded })}
           />
           <Stat
-            label="Failure rate"
+            label={m.workflows_stat_failure_rate()}
             value={kpis.failureRate === null ? "–" : formatPercent(kpis.failureRate)}
-            hint={`${kpis.failed} failed`}
+            hint={m.workflows_stat_failed({ count: kpis.failed })}
             bad={kpis.failed > 0 && (kpis.failureRate ?? 0) > 0.1}
           />
           <Stat
-            label="Avg run time"
+            label={m.workflows_stat_avg()}
             value={kpis.avgMs === null ? "–" : formatMs(kpis.avgMs)}
-            hint="finished runs"
+            hint={m.workflows_stat_finished()}
           />
           <Stat
-            label="Run time p95"
+            label={m.workflows_stat_p95()}
             value={kpis.p95Ms === null ? "–" : `~${formatMs(kpis.p95Ms)}`}
-            hint="finished runs"
+            hint={m.workflows_stat_finished()}
           />
         </Glance>
       )}
@@ -388,11 +444,11 @@ function Workflows() {
       {chartData.length > 1 && (kpis?.runs ?? 0) > 0 && (
         <div className="grid gap-3 lg:grid-cols-2">
           <ChartCard
-            title="Runs per hour"
+            title={m.workflows_chart_runs_hour()}
             legend={[
-              { label: "Succeeded", swatch: "bg-emerald-500" },
-              { label: "Failed", swatch: "bg-red-500" },
-              { label: "Other", swatch: "bg-foreground/70" },
+              { label: m.workflows_legend_succeeded(), swatch: "bg-emerald-500" },
+              { label: m.workflows_legend_failed(), swatch: "bg-red-500" },
+              { label: m.workflows_legend_other(), swatch: "bg-foreground/70" },
             ]}
           >
             <BarChart
@@ -400,7 +456,10 @@ function Workflows() {
               xDataKey="name"
               stacked
               aspectRatio="2.2 / 1"
-              aria-label={`Runs for each hour in the last 24 hours. ${kpis?.succeeded ?? 0} succeeded, ${kpis?.failed ?? 0} failed.`}
+              aria-label={m.workflows_chart_runs_label({
+                succeeded: kpis?.succeeded ?? 0,
+                failed: kpis?.failed ?? 0,
+              })}
             >
               <Grid horizontal />
               <Bar dataKey="succeeded" fill="var(--chart-positive)" />
@@ -415,19 +474,19 @@ function Workflows() {
                     rows={[
                       {
                         key: "ok",
-                        label: "Succeeded",
+                        label: m.workflows_legend_succeeded(),
                         value: String(point.succeeded),
                         color: "var(--chart-positive)",
                       },
                       {
                         key: "bad",
-                        label: "Failed",
+                        label: m.workflows_legend_failed(),
                         value: String(point.failed),
                         color: "var(--chart-negative)",
                       },
                       {
                         key: "other",
-                        label: "Other",
+                        label: m.workflows_legend_other(),
                         value: String(point.other),
                         color: "var(--chart-foreground-muted)",
                       },
@@ -438,14 +497,14 @@ function Workflows() {
             </BarChart>
           </ChartCard>
           <ChartCard
-            title="Average run time per hour"
-            legend={[{ label: "Seconds", swatch: "bg-foreground/70" }]}
+            title={m.workflows_chart_avg_hour()}
+            legend={[{ label: m.workflows_legend_seconds(), swatch: "bg-foreground/70" }]}
           >
             <BarChart
               data={chartData}
               xDataKey="name"
               aspectRatio="2.2 / 1"
-              aria-label="Average run time for each hour in the last 24 hours, in seconds."
+              aria-label={m.workflows_chart_avg_label()}
             >
               <Grid horizontal />
               <Bar dataKey="seconds" fill="var(--chart-foreground-muted)" />
@@ -458,7 +517,7 @@ function Workflows() {
                     rows={[
                       {
                         key: "s",
-                        label: "Average",
+                        label: m.workflows_legend_average(),
                         value: formatMs(Number(point.ms)),
                         color: "var(--chart-foreground-muted)",
                       },
@@ -472,7 +531,7 @@ function Workflows() {
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div role="tablist" aria-label="Filter workflows" className="flex gap-1">
+        <div role="tablist" aria-label={m.workflows_filter_label()} className="flex gap-1">
           {VIEWS.map((o) => {
             const on = o.value === view;
             const count = workflows.filter((w) => matches(w, o.value)).length;
@@ -500,8 +559,8 @@ function Workflows() {
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search name or tag"
-            aria-label="Search workflows"
+            placeholder={m.workflows_search_placeholder()}
+            aria-label={m.workflows_search_label()}
             className="min-w-0 flex-1 sm:w-48 sm:flex-none"
           />
           <Select
@@ -512,7 +571,7 @@ function Workflows() {
               if (next) setSort(next.value);
             }}
           >
-            <SelectTrigger aria-label="Sort workflows" className="w-36">
+            <SelectTrigger aria-label={m.workflows_sort_label()} className="w-36">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -530,14 +589,14 @@ function Workflows() {
         <div role="status" className="relative flex flex-col gap-1 rounded-lg border p-3 pr-10">
           <button
             type="button"
-            aria-label="Dismiss"
+            aria-label={m.common_dismiss()}
             onClick={() => setImported(null)}
             className="absolute top-2 right-2 grid size-7 place-items-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
           >
             <HugeiconsIcon icon={Cancel01Icon} className="size-4" />
           </button>
           <span>
-            Imported{" "}
+            {m.workflows_imported_before()}{" "}
             <Link
               to="/p/$projectSlug/workflows/$workflowId"
               params={{ projectSlug, workflowId: imported.id }}
@@ -545,20 +604,20 @@ function Workflows() {
             >
               {imported.name}
             </Link>{" "}
-            as a draft.
+            {m.workflows_imported_after()}
           </span>
           {imported.missingVariables.length > 0 && (
             <span className="text-muted-foreground">
-              Missing variables: {imported.missingVariables.join(", ")}.{" "}
+              {m.workflows_missing_variables({ names: imported.missingVariables.join(", ") })}{" "}
               <Link to="/p/$projectSlug/variables" params={{ projectSlug }} className="font-medium">
-                Create them
+                {m.workflows_create_them()}
               </Link>{" "}
-              before you run the workflow.
+              {m.workflows_before_run()}
             </span>
           )}
           {imported.clearedCredentials.length > 0 && (
             <span className="text-muted-foreground">
-              Pick a credential again on: {imported.clearedCredentials.join(", ")}.
+              {m.workflows_pick_credential({ names: imported.clearedCredentials.join(", ") })}
             </span>
           )}
         </div>
@@ -570,48 +629,25 @@ function Workflows() {
             <EmptyMedia variant="icon">
               <HugeiconsIcon icon={WorkflowSquare10Icon} />
             </EmptyMedia>
-            <EmptyTitle>No workflows yet</EmptyTitle>
-            <EmptyDescription>A workflow runs steps for you when a trigger fires.</EmptyDescription>
+            <EmptyTitle>{m.workflows_empty_title()}</EmptyTitle>
+            <EmptyDescription>{m.workflows_empty_text()}</EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
             <Button type="button" disabled={pending} onClick={() => void onCreate()}>
               {pending ? <Spinner /> : <HugeiconsIcon icon={PlusSignIcon} />}
-              New workflow
+              {m.workflows_new()}
             </Button>
           </EmptyContent>
         </Empty>
       ) : visible.length === 0 ? (
         <Empty>
           <EmptyHeader>
-            <EmptyTitle>No workflows match</EmptyTitle>
-            <EmptyDescription>Change the search or the filter.</EmptyDescription>
+            <EmptyTitle>{m.workflows_no_match_title()}</EmptyTitle>
+            <EmptyDescription>{m.workflows_no_match_text()}</EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (
         <div className="flex flex-col gap-2">
-          {targets.length > 0 && (
-            <div className="flex min-h-8 items-center gap-3 px-5">
-              <Checkbox
-                aria-label="Select all workflows"
-                checked={allChosen}
-                indeterminate={chosen.length > 0 && !allChosen}
-                onCheckedChange={(on) => toggleAll(on)}
-              />
-              <span className="text-muted-foreground">
-                {chosen.length > 0 ? `${chosen.length} selected` : "Select all"}
-              </span>
-              {chosen.length > 0 && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setMoving(chosen.map((w) => ({ id: w.id, name: w.name })))}
-                >
-                  <HugeiconsIcon icon={FolderTransferIcon} />
-                  Move to project
-                </Button>
-              )}
-            </div>
-          )}
           <ul className="divide-y overflow-hidden rounded-xl border">
             {visible.map((w) => {
               const row = rows.get(w.id);
@@ -621,11 +657,11 @@ function Workflows() {
               return (
                 <li
                   key={w.id}
-                  className="group flex items-center transition-colors hover:bg-muted/50"
+                  className={`group flex items-center transition-colors hover:bg-muted/50 ${selecting && selected.has(w.id) ? "bg-muted/50" : ""}`}
                 >
-                  {targets.length > 0 && (
+                  {selecting && (
                     <Checkbox
-                      aria-label={`Select ${w.name}`}
+                      aria-label={m.workflows_select_one({ name: w.name })}
                       className="ml-5"
                       checked={selected.has(w.id)}
                       onCheckedChange={(next) => toggleOne(w.id, next)}
@@ -635,12 +671,20 @@ function Workflows() {
                     to="/p/$projectSlug/workflows/$workflowId"
                     params={{ projectSlug, workflowId: w.id }}
                     className="flex min-w-0 flex-1 items-center justify-between gap-6 py-4 pl-5"
+                    onClick={(event) => {
+                      // In select mode a click on the row selects it and does not open it.
+                      if (!selecting) return;
+                      event.preventDefault();
+                      toggleOne(w.id, !selected.has(w.id));
+                    }}
                   >
                     <span className="flex min-w-0 flex-col gap-1.5">
                       <span className="flex items-center gap-2">
                         <span
                           role="img"
-                          aria-label={on ? "Active" : "Inactive"}
+                          aria-label={
+                            on ? m.workflows_state_active() : m.workflows_state_inactive()
+                          }
                           className={`size-1.5 shrink-0 rounded-full ${on ? "bg-emerald-500" : "bg-muted-foreground/40"}`}
                         />
                         <span
@@ -662,7 +706,11 @@ function Workflows() {
                       className="w-20 shrink-0"
                       title={
                         row?.lastRunAt
-                          ? `${row.runs} runs, ${row.failed} failed, last ${formatAge(now - row.lastRunAt.getTime())} ago`
+                          ? m.workflows_run_summary({
+                              runs: row.runs,
+                              failed: row.failed,
+                              age: formatAge(now - row.lastRunAt.getTime()),
+                            })
                           : undefined
                       }
                     >
@@ -673,21 +721,25 @@ function Workflows() {
                           width={80}
                           height={20}
                           color="var(--chart-positive)"
-                          aria-label={`Runs for each hour: ${trend.join(", ")}`}
+                          aria-label={m.workflows_trend_label({ values: trend.join(", ") })}
                         />
                       )}
                     </span>
                   </Link>
                   <div className="flex items-center gap-4 px-5">
                     <Switch
-                      aria-label={`${on ? "Turn off" : "Turn on"} ${w.name}`}
+                      aria-label={
+                        on
+                          ? m.workflows_turn_off({ name: w.name })
+                          : m.workflows_turn_on({ name: w.name })
+                      }
                       checked={on}
                       onCheckedChange={(next) => void onToggle(w.id, next, w.published)}
                     />
                     <DropdownMenu>
                       <DropdownMenuTrigger
-                        aria-label={`More actions for ${w.name}`}
-                        title="More"
+                        aria-label={m.workflows_more_for({ name: w.name })}
+                        title={m.workflows_more()}
                         className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
                       >
                         <HugeiconsIcon icon={MoreVerticalIcon} className="size-4" />
@@ -702,7 +754,7 @@ function Workflows() {
                           }
                         >
                           <HugeiconsIcon icon={LinkSquare02Icon} />
-                          Open
+                          {m.workflows_action_open()}
                         </DropdownMenuItem>
                         <DropdownMenuItem
                           onClick={() =>
@@ -714,25 +766,25 @@ function Workflows() {
                           }
                         >
                           <HugeiconsIcon icon={Clock01Icon} />
-                          View runs
+                          {m.workflows_action_view_runs()}
                         </DropdownMenuItem>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem onClick={() => void onDuplicate(w.id, w.name)}>
                           <HugeiconsIcon icon={Copy01Icon} />
-                          Duplicate
+                          {m.workflows_action_duplicate()}
                         </DropdownMenuItem>
                         <DropdownMenuItem onClick={() => void onExport(w.id, w.name)}>
                           <HugeiconsIcon icon={Download01Icon} />
-                          Export
+                          {m.workflows_action_export()}
                         </DropdownMenuItem>
                         <DropdownMenuItem onClick={() => setSharing({ id: w.id, name: w.name })}>
                           <HugeiconsIcon icon={Share08Icon} />
-                          Share
+                          {m.workflows_action_share()}
                         </DropdownMenuItem>
                         {targets.length > 0 && (
                           <DropdownMenuItem onClick={() => setMoving([{ id: w.id, name: w.name }])}>
                             <HugeiconsIcon icon={FolderTransferIcon} />
-                            Move to project
+                            {m.workflows_move_to_project()}
                           </DropdownMenuItem>
                         )}
                         <DropdownMenuSeparator />
@@ -741,7 +793,7 @@ function Workflows() {
                           onClick={() => setToDelete({ id: w.id, name: w.name })}
                         >
                           <HugeiconsIcon icon={Delete02Icon} />
-                          Delete
+                          {m.common_delete()}
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -753,6 +805,50 @@ function Workflows() {
         </div>
       )}
 
+      {/* Always mounted, so the bar can transition in and out. inert keeps it out of reach when closed. */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-40 flex justify-center px-4">
+        <div
+          role="toolbar"
+          aria-label={m.workflows_move_workflows()}
+          inert={!selecting}
+          data-open={selecting}
+          className="pointer-events-auto flex translate-y-3 scale-[0.98] items-center gap-1 rounded-xl border bg-background py-1.5 pr-1.5 pl-4 opacity-0 shadow-[0_1px_2px_rgb(0_0_0/0.04),0_8px_24px_-6px_rgb(0_0_0/0.12)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[open=true]:translate-y-0 data-[open=true]:scale-100 data-[open=true]:opacity-100 data-[open=true]:duration-200 motion-reduce:translate-y-0 motion-reduce:scale-100"
+        >
+          <span role="status" className="pr-2 text-muted-foreground tabular-nums">
+            {m.workflows_selected({ count: chosen.length })}
+          </span>
+          <span aria-hidden className="mr-1 h-4 w-px bg-border" />
+          <Button type="button" variant="ghost" onClick={() => toggleAll(!allChosen)}>
+            {/* Both labels share one grid cell, so the button keeps its width when the label changes. */}
+            <span className="grid">
+              <span className={`col-start-1 row-start-1 ${allChosen ? "invisible" : ""}`}>
+                {m.workflows_select_all()}
+              </span>
+              <span className={`col-start-1 row-start-1 ${allChosen ? "" : "invisible"}`}>
+                {m.workflows_select_none()}
+              </span>
+            </span>
+          </Button>
+          <Button
+            type="button"
+            disabled={chosen.length === 0}
+            onClick={() => setMoving(chosen.map((w) => ({ id: w.id, name: w.name })))}
+          >
+            <HugeiconsIcon icon={FolderTransferIcon} />
+            {m.workflows_move_to_project()}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={m.workflows_select_done()}
+            title={m.workflows_select_done()}
+            onClick={stopSelecting}
+          >
+            <HugeiconsIcon icon={Cancel01Icon} />
+          </Button>
+        </div>
+      </div>
       {importing && (
         <ImportDialog
           projectSlug={projectSlug}
@@ -767,7 +863,7 @@ function Workflows() {
           workflows={moving}
           onClose={() => setMoving(null)}
           onMoved={async () => {
-            setSelected(new Set());
+            stopSelecting();
             await router.invalidate();
           }}
         />
@@ -782,10 +878,10 @@ function Workflows() {
       )}
       {toDelete && (
         <ConfirmDialog
-          title={`Delete ${toDelete.name}?`}
-          description="The workflow and its runs are deleted. This cannot be undone."
-          action="Delete"
-          cancel="Keep"
+          title={m.workflows_delete_title({ name: toDelete.name })}
+          description={m.workflows_delete_text()}
+          action={m.common_delete()}
+          cancel={m.workflows_delete_keep()}
           destructive
           busy={deleting}
           onCancel={() => setToDelete(null)}
