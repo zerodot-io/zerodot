@@ -60,6 +60,7 @@ import {
   Delete02Icon,
   Download01Icon,
   FlashIcon,
+  FolderTransferIcon,
   FullScreenIcon,
   MinusSignIcon,
   MoreVerticalIcon,
@@ -118,6 +119,7 @@ import {
   type VariableHint,
   VariablesContext,
 } from "../expression-input";
+import { MoveDialog, type MoveTarget } from "../move-dialog";
 import { NodeIcon } from "../node-icon";
 import { AvailableNodePackages } from "../node-packages";
 import type { TableHint } from "../schema-form";
@@ -252,7 +254,9 @@ export function Editor({
   variables,
   tables,
   otherWorkflows,
+  moveTargets,
 }: {
+  moveTargets: MoveTarget[];
   otherWorkflows: { id: string; name: string }[];
   tables: TableHint[];
   projectSlug: string;
@@ -320,6 +324,7 @@ export function Editor({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [moveOpen, setMoveOpen] = useState(false);
   const [runsOpen, setRunsOpen] = useState(false);
   const [canvasEl, setCanvasEl] = useState<HTMLElement | null>(null);
   const [addQuery, setAddQuery] = useState("");
@@ -1666,8 +1671,34 @@ export function Editor({
                             <HugeiconsIcon icon={Share08Icon} />
                             Share
                           </DropdownMenuItem>
+                          {moveTargets.length > 0 && (
+                            <DropdownMenuItem
+                              onClick={() => {
+                                // Save first: the draft must not stay behind in this project.
+                                void saveNow().then(() => setMoveOpen(true));
+                              }}
+                            >
+                              <HugeiconsIcon icon={FolderTransferIcon} />
+                              Move to project
+                            </DropdownMenuItem>
+                          )}
                         </DropdownMenuContent>
                       </DropdownMenu>
+                      {moveOpen && (
+                        <MoveDialog
+                          projectSlug={projectSlug}
+                          targets={moveTargets}
+                          workflows={[{ id: workflow.id, name: workflow.name }]}
+                          onClose={() => setMoveOpen(false)}
+                          onMoved={() =>
+                            router.navigate({
+                              to: "/p/$projectSlug/workflows",
+                              params: { projectSlug },
+                              search: { all: true },
+                            })
+                          }
+                        />
+                      )}
                       {shareOpen && (
                         <ShareDialog
                           projectSlug={projectSlug}

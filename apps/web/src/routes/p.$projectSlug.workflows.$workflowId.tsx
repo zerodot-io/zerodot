@@ -37,6 +37,7 @@ function EditorPage() {
   // The loader runs on the server for a full page load. The browser gets the extra nodes here.
   addServerCatalog(extra);
   const { projectSlug } = Route.useParams();
+  const { projects } = Route.useRouteContext();
   // Remount on a new workflow so editor state does not leak across workflows.
   return (
     <Editor
@@ -45,6 +46,7 @@ function EditorPage() {
       workflow={workflow}
       credentials={credentials}
       tables={tables}
+      moveTargets={projects.filter((p) => p.slug !== projectSlug)}
       otherWorkflows={workflows
         .filter((w) => w.id !== workflow.id)
         .map((w) => ({ id: w.id, name: w.name }))}

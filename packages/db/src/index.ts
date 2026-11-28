@@ -10,6 +10,7 @@ export * from "./cursor";
 export * from "./instance-settings";
 export * from "./members";
 export * from "./migrate";
+export * from "./move-workflows";
 export * from "./run-blobs";
 export * from "./run-maintenance";
 export * as schema from "./schema";
