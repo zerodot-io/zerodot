@@ -433,6 +433,15 @@ export function Editor({
 
   useEffect(() => () => source.current?.close(), []);
 
+  // Fit when the new nodes have a size. Before that, fitView does not see them.
+  const fitAfterLoad = useRef(false);
+  useEffect(() => {
+    if (!fitAfterLoad.current || nodes.length === 0) return;
+    if (!nodes.every((n) => n.measured?.width)) return;
+    fitAfterLoad.current = false;
+    flowRef.current?.fitView({ padding: 0.3, maxZoom: 1.307, duration: 300 });
+  }, [nodes]);
+
   // An AI client edits the draft through the API. Show the new draft on the canvas at once.
   // Unsaved edits of the user win, so the canvas does not jump under their hands.
   const graphRef = useRef(graph);
@@ -450,9 +459,12 @@ export function Editor({
         if (json === lastSaved.current) return;
         if (JSON.stringify(graphRef.current) !== lastSaved.current) return;
         const flow = toFlow(next);
+        // An agent that fills an empty canvas adds nodes out of view. Show all of them one time.
+        const wasEmpty = graphRef.current.nodes.length === 0;
         lastSaved.current = json;
         setNodes(flow.nodes);
         setEdges(flow.edges);
+        if (wasEmpty && flow.nodes.length > 0) fitAfterLoad.current = true;
       } catch {
         // The next event tries again.
       }
