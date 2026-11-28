@@ -347,5 +347,22 @@
   "curl_auth_basic": "inicio de sesión básico",
   "curl_auth_header": "encabezado de clave de API",
   "curl_auth_notice": "El comando tiene un {kind}. El nodo no lo guardó. Crea una credencial para protegerlo.",
-  "curl_auth_create": "Crear credencial"
+  "curl_auth_create": "Crear credencial",
+  "buildai_button": "Crear con IA",
+  "buildai_title": "Crear con IA",
+  "buildai_intro": "Conecta un agente de IA a este proyecto mediante MCP. El agente puede crear, probar y corregir flujos. No puede publicarlos.",
+  "buildai_create_key": "Crear clave",
+  "buildai_key_name": "Agente de IA",
+  "buildai_key_note": "La clave tiene el rol de miembro y caduca en 90 días.",
+  "buildai_admin_only": "Solo un propietario o un administrador puede crear una clave. Pídele a uno de ellos que conecte un agente.",
+  "buildai_key_once": "Copia la clave ahora. Se muestra una sola vez.",
+  "buildai_client_code": "Claude Code",
+  "buildai_client_cursor": "Cursor",
+  "buildai_client_other": "Otro",
+  "buildai_client_hint_cursor": "Agrega esto a .cursor/mcp.json.",
+  "buildai_client_hint_other": "Usa esto en los ajustes de MCP de tu cliente. Un cliente sin soporte para servidores remotos necesita mcp-remote.",
+  "buildai_prompt_label": "Prompt inicial",
+  "buildai_prompt_new": "Usa el servidor MCP de zerodot. Crea un flujo que [describe tu tarea]. Llama a list_node_types y get_node_type para obtener una configuración válida. Créalo con create_workflow. Ejecuta test_workflow, lee get_run y corrige los errores hasta que la prueba pase. No lo publiques.",
+  "buildai_prompt_edit": "Usa el servidor MCP de zerodot. Cambia el flujo con id {id} para que [describe tu cambio]. Llama a list_node_types y get_node_type para obtener una configuración válida. Actualízalo con update_workflow_draft. Ejecuta test_workflow, lee get_run y corrige los errores hasta que la prueba pase. No lo publiques.",
+  "buildai_failed": "No se pudo crear la clave"
 }

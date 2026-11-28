@@ -62,6 +62,7 @@ import {
   FlashIcon,
   FolderTransferIcon,
   FullScreenIcon,
+  MagicWand01Icon,
   MinusSignIcon,
   MoreVerticalIcon,
   PlayIcon,
@@ -110,6 +111,7 @@ import {
   testWebhookUrlFn,
   updateWorkflowSettingsFn,
 } from "../../server/fns";
+import { BuildWithAiDialog } from "../build-with-ai-dialog";
 import type { SavedCredential } from "../credential-dialog";
 import {
   CredentialsContext,
@@ -250,6 +252,7 @@ const NOOP_TYPE = "flow.noop";
 
 export function Editor({
   projectSlug,
+  canCreateKey,
   workflow,
   credentials: initialCredentials,
   variables,
@@ -257,6 +260,7 @@ export function Editor({
   otherWorkflows,
   moveTargets,
 }: {
+  canCreateKey: boolean;
   moveTargets: MoveTarget[];
   otherWorkflows: { id: string; name: string }[];
   tables: TableHint[];
@@ -271,6 +275,7 @@ export function Editor({
   const [nodes, setNodes, onNodesChange] = useNodesState<ZerodotFlowNode>(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [buildingWithAi, setBuildingWithAi] = useState(false);
   const flowRef = useRef<ReactFlowInstance<ZerodotFlowNode, Edge> | null>(null);
   const fit = useCallback(() => {
     flowRef.current?.fitView({ minZoom: 1.307, maxZoom: 1.307, padding: 0.3, duration: 300 });
@@ -2091,6 +2096,24 @@ export function Editor({
                           </EditorActionsContext.Provider>
                         </NodeStatusContext.Provider>
                       </EdgeCountContext.Provider>
+                      {nodes.every((n) => n.data.graphNode.type.startsWith("trigger.")) && (
+                        <Button
+                          variant="outline"
+                          className="absolute top-4 left-4 z-10 bg-card"
+                          onClick={() => setBuildingWithAi(true)}
+                        >
+                          <HugeiconsIcon icon={MagicWand01Icon} />
+                          {m.buildai_button()}
+                        </Button>
+                      )}
+                      {buildingWithAi && (
+                        <BuildWithAiDialog
+                          projectSlug={projectSlug}
+                          canCreateKey={canCreateKey}
+                          workflowId={workflow.id}
+                          onClose={() => setBuildingWithAi(false)}
+                        />
+                      )}
                       <Button
                         size="icon-lg"
                         variant="outline"

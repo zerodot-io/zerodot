@@ -347,5 +347,22 @@
   "curl_auth_basic": "basic login",
   "curl_auth_header": "API key header",
   "curl_auth_notice": "The command has a {kind}. The node did not save it. Create a credential to keep it safe.",
-  "curl_auth_create": "Create credential"
+  "curl_auth_create": "Create credential",
+  "buildai_button": "Build with AI",
+  "buildai_title": "Build with AI",
+  "buildai_intro": "Connect an AI agent to this project through MCP. The agent can build, test, and fix workflows. It cannot publish them.",
+  "buildai_create_key": "Create key",
+  "buildai_key_name": "AI agent",
+  "buildai_key_note": "The key has the member role and expires in 90 days.",
+  "buildai_admin_only": "Only an owner or an admin can create a key. Ask one of them to connect an agent.",
+  "buildai_key_once": "Copy the key now. It shows only one time.",
+  "buildai_client_code": "Claude Code",
+  "buildai_client_cursor": "Cursor",
+  "buildai_client_other": "Other",
+  "buildai_client_hint_cursor": "Add this to .cursor/mcp.json.",
+  "buildai_client_hint_other": "Use this in the MCP settings of your client. A client that has no support for remote servers needs mcp-remote.",
+  "buildai_prompt_label": "Starter prompt",
+  "buildai_prompt_new": "Use the zerodot MCP server. Build a workflow that [describe your task]. Call list_node_types and get_node_type to get valid config. Create it with create_workflow. Run test_workflow, read get_run, and fix errors until the test passes. Do not publish.",
+  "buildai_prompt_edit": "Use the zerodot MCP server. Change the workflow with id {id} so that [describe your change]. Call list_node_types and get_node_type to get valid config. Update it with update_workflow_draft. Run test_workflow, read get_run, and fix errors until the test passes. Do not publish.",
+  "buildai_failed": "Could not create the key"
 }

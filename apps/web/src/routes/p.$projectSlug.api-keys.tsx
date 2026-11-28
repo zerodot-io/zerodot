@@ -13,6 +13,7 @@ import {
 } from "@zerodot/ui";
 import { useState } from "react";
 import { ApiKeyDialog } from "../components/api-key-dialog";
+import { BuildWithAiDialog } from "../components/build-with-ai-dialog";
 import { formatTime } from "../lib/format";
 import { m } from "../lib/i18n";
 import { deleteApiKeyFn, listApiKeysFn } from "../server/api-key-fns";
@@ -31,6 +32,7 @@ function ApiKeys() {
   const { projectSlug } = Route.useParams();
   const router = useRouter();
   const [creating, setCreating] = useState(false);
+  const [buildingWithAi, setBuildingWithAi] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   if (keys === null) {
@@ -57,7 +59,12 @@ function ApiKeys() {
     <main className="mx-auto flex w-full max-w-4xl flex-col gap-4 p-4">
       <div className="flex items-center justify-between">
         <h1 className="font-semibold">{m.apikeys_title()}</h1>
-        <Button onClick={() => setCreating(true)}>{m.apikeys_new()}</Button>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={() => setBuildingWithAi(true)}>
+            {m.buildai_button()}
+          </Button>
+          <Button onClick={() => setCreating(true)}>{m.apikeys_new()}</Button>
+        </div>
       </div>
       <p className="text-muted-foreground">
         {m.apikeys_intro()}{" "}
@@ -107,6 +114,14 @@ function ApiKeys() {
             ))}
           </TableBody>
         </Table>
+      )}
+      {buildingWithAi && (
+        <BuildWithAiDialog
+          projectSlug={projectSlug}
+          canCreateKey
+          onClose={() => setBuildingWithAi(false)}
+          onCreated={() => void router.invalidate()}
+        />
       )}
       {creating && (
         <ApiKeyDialog

@@ -10,6 +10,7 @@ import {
   FileImportIcon,
   FolderTransferIcon,
   LinkSquare02Icon,
+  MagicWand01Icon,
   MoreVerticalIcon,
   PlusSignIcon,
   Share08Icon,
@@ -44,6 +45,7 @@ import {
 } from "@zerodot/ui";
 import { Bar, BarChart, BarXAxis, ChartTooltip, Grid, LineSparkline } from "@zerodot/ui/charts";
 import { type ReactNode, useEffect, useState } from "react";
+import { BuildWithAiDialog } from "../components/build-with-ai-dialog";
 import { ConfirmDialog } from "../components/confirm-dialog";
 import { ImportDialog, type ImportResult } from "../components/import-dialog";
 import { MoveDialog } from "../components/move-dialog";
@@ -175,6 +177,7 @@ function Workflows() {
   const SORTS = getSorts();
   const [pending, setPending] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [buildingWithAi, setBuildingWithAi] = useState(false);
   const [imported, setImported] = useState<ImportResult | null>(null);
   const [sharing, setSharing] = useState<{ id: string; name: string } | null>(null);
   const [toDelete, setToDelete] = useState<{ id: string; name: string } | null>(null);
@@ -403,6 +406,10 @@ function Workflows() {
               >
                 <HugeiconsIcon icon={FileImportIcon} />
                 {m.workflows_import()}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setBuildingWithAi(true)}>
+                <HugeiconsIcon icon={MagicWand01Icon} />
+                {m.buildai_button()}
               </DropdownMenuItem>
               {canSelect && (
                 <DropdownMenuItem onClick={() => setSelecting(true)}>
@@ -637,6 +644,10 @@ function Workflows() {
               {pending ? <Spinner /> : <HugeiconsIcon icon={PlusSignIcon} />}
               {m.workflows_new()}
             </Button>
+            <Button type="button" variant="outline" onClick={() => setBuildingWithAi(true)}>
+              <HugeiconsIcon icon={MagicWand01Icon} />
+              {m.buildai_button()}
+            </Button>
           </EmptyContent>
         </Empty>
       ) : visible.length === 0 ? (
@@ -854,6 +865,13 @@ function Workflows() {
           projectSlug={projectSlug}
           onClose={() => setImporting(false)}
           onImported={(result) => void onImported(result)}
+        />
+      )}
+      {buildingWithAi && (
+        <BuildWithAiDialog
+          projectSlug={projectSlug}
+          canCreateKey={project.role.split(",").some((r) => r === "owner" || r === "admin")}
+          onClose={() => setBuildingWithAi(false)}
         />
       )}
       {moving && (
