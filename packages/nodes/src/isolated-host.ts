@@ -156,6 +156,7 @@ function nodeManifest(node) {
     defaultConfig: node.defaultConfig,
     credentialTypes: node.credentialTypes,
     credentialRules: node.credentialRules,
+    credentialOptional: node.credentialOptional === true ? true : undefined,
     ports: node.ports,
     join: node.join === true,
     stateful: node.stateful === true,

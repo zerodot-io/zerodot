@@ -54,6 +54,7 @@ export default defineNode({
     maxItems: 100,
   },
   credentialTypes: ["http.basic", "http.bearer", "http.header", "oauth2.generic"],
+  credentialOptional: true,
   ports: { in: [], out: ["out"] },
   subtitle: (config) =>
     typeof config.url === "string" && config.url !== "https://" ? config.url : undefined,

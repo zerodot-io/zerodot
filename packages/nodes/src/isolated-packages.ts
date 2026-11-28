@@ -63,6 +63,7 @@ type NodeManifest = {
   defaultConfig: unknown;
   credentialTypes?: string[];
   credentialRules?: NodeDefinition["credentialRules"];
+  credentialOptional?: boolean;
   ports: NodeDefinition["ports"];
   join: boolean;
   stateful: boolean;
@@ -347,6 +348,7 @@ function nodeFrom(host: PackageHost, manifest: NodeManifest): NodeDefinition {
     defaultConfig: manifest.defaultConfig,
     credentialTypes: manifest.credentialTypes,
     credentialRules: manifest.credentialRules,
+    credentialOptional: manifest.credentialOptional,
     ports: manifest.ports,
     // False, not undefined: an integration node is a tool by default.
     usableAsTool: communityTools() ? manifest.usableAsTool : false,

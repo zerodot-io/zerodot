@@ -116,14 +116,19 @@ export const tools: Tool[] = [
     name: "create_workflow",
     description:
       "Create a workflow. Send a `graph` to set the draft. The graph is checked against " +
-      "the node types (use list_node_types and get_node_type to build a valid one).",
+      "the node types (use list_node_types and get_node_type to build a valid one). " +
+      "`warnings` in the answer list nodes that need a credential and have none: give each " +
+      "`url` to the user, who adds the credential there. You cannot create credentials.",
     shape: s.workflowCreate.shape,
     call: (ctx, args) => invoke(ctx, "POST", "/workflows", { body: args }),
   }),
   tool({
     name: "update_workflow_draft",
     description:
-      "Replace the draft graph of a workflow. The graph is checked against the node types.",
+      "Replace the draft graph of a workflow. The graph is checked against the node types. " +
+      "The answer has `warnings` for nodes that need a credential and have none: the draft is " +
+      "saved anyway. Give each warning `url` to the user, who adds the credential there. " +
+      "Never ask the user for a secret in the chat.",
     shape: { ...idShape, graph: s.workflowCreate.shape.graph.unwrap() },
     call: (ctx, args) =>
       invoke(ctx, "PATCH", "/workflows/:id", {
@@ -229,7 +234,8 @@ export const tools: Tool[] = [
     name: "test_workflow",
     description:
       "Run the draft (or a graph you send) in test mode. Test runs use real credentials and " +
-      "write real data. Read the result with get_run, which shows every node.",
+      "write real data. Read the result with get_run, which shows every node. `warnings` in the " +
+      "answer list nodes that have no credential: give each `url` to the user.",
     shape: {
       ...idShape,
       ...waitShape,
@@ -252,7 +258,9 @@ export const tools: Tool[] = [
   }),
   tool({
     name: "get_run",
-    description: "Get a run with the input, output, and error of each node.",
+    description:
+      "Get a run with the input, output, and error of each node. `warnings` has a link for each " +
+      "node that failed because it has no credential: give it to the user.",
     shape: { id: z.uuid().describe("Run id") },
     readOnly: true,
     call: (ctx, args) => invoke(ctx, "GET", "/runs/:id", { params: { id: args.id } }),

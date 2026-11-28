@@ -295,6 +295,18 @@ export const saveDraftFn = createServerFn({ method: "POST" })
     return { savedAt: row.updatedAt };
   });
 
+/**
+ * Set a credential on one node of the draft, after the user saved it from a link of the API.
+ * The service layer checks the node, the credential type, and that the draft did not change.
+ */
+export const setNodeCredentialFn = createServerFn({ method: "POST" })
+  .validator(workflowInput.extend({ nodeId: z.string().min(1), credentialId: z.string().uuid() }))
+  .handler(async ({ data }) => {
+    const ctx = await serviceContext(data.projectSlug);
+    const { setNodeCredential } = await import("@zerodot/server/api/service.server");
+    return plain(setNodeCredential(ctx, data.workflowId, data.nodeId, data.credentialId));
+  });
+
 const testHookInput = workflowInput.extend({
   nodeId: z.string().min(1),
   /** The path and method of the Webhook node in the editor. They can be newer than the saved draft. */

@@ -53,6 +53,7 @@ export default defineNode({
     fullResponse: false,
   },
   credentialTypes: ["http.basic", "http.bearer", "http.header", "oauth2.generic"],
+  credentialOptional: true,
   ports: { in: ["in"], out: ["out"] },
   subtitle: (config) =>
     typeof config.url === "string" && config.url !== "https://"

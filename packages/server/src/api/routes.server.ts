@@ -4,6 +4,7 @@ import { checkVariableValue, filterSchema, graphSchema, MAX_VARIABLES } from "@z
 import { catalog, credentialTypeCatalog, validateCredentialData } from "@zerodot/nodes";
 import { runStreamKey } from "@zerodot/queue";
 import { z } from "zod";
+import type { CredentialWarning } from "../credential-link";
 import { buildInsights } from "../insights.server";
 import { catalogPackagesForTypes } from "../node-catalog";
 import { searchNodeCatalog } from "../node-lookup.server";
@@ -25,6 +26,7 @@ import * as s from "./schemas";
 import {
   checkedGraphWithHelp,
   createWorkflowShare,
+  credentialWarnings,
   deleteWorkflowShare,
   exportWorkflow,
   getRunDetail,
@@ -36,6 +38,7 @@ import {
   requireWorkflow,
   restoreVersion,
   retryRun,
+  runCredentialWarnings,
   saveDraft,
   setWorkflowActive,
   startAndMaybeWait,
@@ -61,9 +64,11 @@ const importFile = (body: { file?: unknown; url?: string; password?: string }) =
 async function workflowDetail(ctx: ApiContext, id: string) {
   const wf = await requireWorkflow(ctx, id);
   const triggers = await ctx.scope.workflows.triggers([wf.id]);
+  const draftGraph = graphSchema.parse(wf.draftGraph);
   return {
     ...presentWorkflow(wf),
-    draftGraph: graphSchema.parse(wf.draftGraph),
+    draftGraph,
+    warnings: await credentialWarnings(ctx, wf.id, draftGraph),
     triggers: triggers.map((t) => {
       const config = t.config as { nodeId?: string; token?: string };
       return {
@@ -92,9 +97,10 @@ async function runReply(
   run: Parameters<typeof startAndMaybeWait>[1],
   wait: boolean,
   request: Request,
+  warnings: CredentialWarning[] = [],
 ) {
   const { done, outcome } = await startAndMaybeWait(ctx, run, wait, request.signal);
-  return new Reply(done ? 200 : 202, outcome);
+  return new Reply(done ? 200 : 202, warnings.length > 0 ? { ...outcome, warnings } : outcome);
 }
 
 // ---- Workflows ----
@@ -304,7 +310,13 @@ const workflows: Route[] = [
     response: s.publishResult,
     async handler(ctx, { params, body }) {
       const version = await publishWorkflow(ctx, params.id, { graph: body.graph, nodes: true });
-      return { version: version.version, versionId: version.id };
+      const parsed = graphSchema.safeParse(version.graph);
+      const warnings = parsed.success ? await credentialWarnings(ctx, params.id, parsed.data) : [];
+      return {
+        version: version.version,
+        versionId: version.id,
+        ...(warnings.length > 0 ? { warnings } : {}),
+      };
     },
   }),
   defineRoute({
@@ -361,7 +373,11 @@ const workflows: Route[] = [
         nodes: true,
         target: body.toNodeId ? { kind: "to", nodeId: body.toNodeId } : undefined,
       });
-      return runReply(ctx, run, query.wait, request);
+      // The run starts anyway: nodes before the one with no credential still run.
+      const tested = body.graph ?? run.graphSnapshot;
+      const parsed = graphSchema.safeParse(tested);
+      const warnings = parsed.success ? await credentialWarnings(ctx, params.id, parsed.data) : [];
+      return runReply(ctx, run, query.wait, request, warnings);
     },
   }),
 ];
@@ -390,7 +406,19 @@ const runs: Route[] = [
     response: s.runDetail,
     async handler(ctx, { params }) {
       const detail = await getRunDetail(ctx, params.id);
-      return presentRunDetail(detail.run, detail.workflowName, detail.results, detail.names);
+      const warnings = await runCredentialWarnings(
+        ctx,
+        detail.run.workflowId,
+        detail.graph,
+        detail.results,
+      );
+      return presentRunDetail(
+        detail.run,
+        detail.workflowName,
+        detail.results,
+        detail.names,
+        warnings,
+      );
     },
   }),
   defineRoute({

@@ -4,9 +4,10 @@ import { randomBytes } from "node:crypto";
 import { after, before, describe, it, mock } from "node:test";
 import { createDb, forOrganization, useWorkflowShare } from "@zerodot/db";
 import { resetDatabase as reset, seedOrganization } from "@zerodot/db/testing";
-import type { ApiServices } from "./context.server";
+import { type ApiServices, createContext } from "./context.server";
 import { handleApi } from "./handler.server";
 import { handleMcp } from "./mcp.server";
+import { setNodeCredential } from "./service.server";
 
 const url = process.env.DATABASE_URL;
 const BASE = "http://zerodot.test";
@@ -747,6 +748,120 @@ describe("public API", { skip: !url }, () => {
       assert.ok(name && name in schemas, `unresolved reference ${name}`);
     }
     assert.ok(!text.includes("#/$defs"), "no reference may point into $defs");
+  });
+
+  describe("nodes that need a credential", () => {
+    const needsCredential = (credentialId: string | null = null) => ({
+      schema: 1,
+      nodes: [
+        {
+          id: "w",
+          type: "trigger.webhook",
+          name: "Hook",
+          position: { x: 0, y: 0 },
+          config: { authentication: "basic" },
+          credentialId,
+        },
+      ],
+      edges: [],
+    });
+
+    it("saves the draft and warns with a link, in create and update", async () => {
+      const created = await call("POST", "/workflows", {
+        key: adminKey,
+        body: { name: "Needs credential", graph: needsCredential() },
+      });
+      assert.equal(created.status, 201);
+      const warnings = created.json.warnings as Json[];
+      assert.equal(warnings.length, 1);
+      assert.equal(warnings[0]?.code, "credential_missing");
+      assert.equal(warnings[0]?.credentialType, "http.basic");
+      assert.equal(
+        warnings[0]?.url,
+        `${BASE}/p/o1/credentials?new=http.basic&workflow=${created.json.id}&node=w`,
+      );
+      assert.match(String(warnings[0]?.message), /needs a credential of type http\.basic/);
+      const patched = await call("PATCH", `/workflows/${created.json.id}`, {
+        key: adminKey,
+        body: { graph: needsCredential() },
+      });
+      assert.equal(patched.status, 200);
+      assert.equal((patched.json.warnings as Json[]).length, 1);
+      // A graph with no such node has no warning.
+      const clean = await call("POST", "/workflows", {
+        key: adminKey,
+        body: { name: "Clean", graph: graph() },
+      });
+      assert.deepEqual(clean.json.warnings, []);
+    });
+
+    it("attaches warnings to a test run and to a failed run", async () => {
+      const created = await call("POST", "/workflows", {
+        key: adminKey,
+        body: { name: "Test warn", graph: needsCredential() },
+      });
+      const id = String(created.json.id);
+      const run = await call("POST", `/workflows/${id}/test`, { key: adminKey, body: {} });
+      assert.ok([200, 202].includes(run.status));
+      assert.equal((run.json.warnings as Json[]).length, 1);
+      const runId = String(run.json.runId);
+      const handleRow = forOrganization(handle.db, "o1");
+      await handleRow.runs.saveNodeResult(runId, {
+        nodeId: "w",
+        attempt: 1,
+        status: "failed",
+        error: { message: "The node needs a Webhook credential" },
+      });
+      const detail = await call("GET", `/runs/${runId}`, { key: adminKey });
+      const warnings = detail.json.warnings as Json[];
+      assert.equal(warnings.length, 1);
+      assert.equal(warnings[0]?.nodeId, "w");
+    });
+
+    it("sets a credential on the node of the draft", async () => {
+      const credential = await call("POST", "/credentials", {
+        key: adminKey,
+        body: { name: "Basic", type: "http.basic", fields: { username: "u", password: "p" } },
+      });
+      const created = await call("POST", "/workflows", {
+        key: adminKey,
+        body: { name: "Attach", graph: needsCredential() },
+      });
+      const id = String(created.json.id);
+      const events: string[] = [];
+      const ctx = createContext(
+        { ...services, draftChanged: async (_o, w) => void events.push(w) },
+        { organizationId: "o1", role: "admin", userId: null, apiKeyId: null },
+      );
+      const done = await setNodeCredential(ctx, id, "w", String(credential.json.id));
+      assert.equal(done.nodeName, "Hook");
+      assert.deepEqual(events, [id]);
+      const after = await call("GET", `/workflows/${id}`, { key: adminKey });
+      assert.deepEqual(after.json.warnings, []);
+      const node = (after.json.draftGraph as { nodes: Json[] }).nodes[0];
+      assert.equal(node?.credentialId, credential.json.id);
+      // A credential that the node does not accept, and a node that is not there.
+      const bearer = await call("POST", "/credentials", {
+        key: adminKey,
+        body: { name: "Bearer", type: "http.bearer", fields: { token: "t" } },
+      });
+      await assert.rejects(
+        () => setNodeCredential(ctx, id, "w", String(bearer.json.id)),
+        /does not accept/,
+      );
+      await assert.rejects(
+        () => setNodeCredential(ctx, id, "zz", String(credential.json.id)),
+        /not found/i,
+      );
+      // Another project cannot use this credential.
+      const other = createContext(services, {
+        organizationId: "o2",
+        role: "admin",
+        userId: null,
+        apiKeyId: null,
+      });
+      await assert.rejects(() => setNodeCredential(other, id, "w", String(credential.json.id)));
+    });
   });
 
   describe("MCP", () => {

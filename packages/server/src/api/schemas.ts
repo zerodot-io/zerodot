@@ -49,9 +49,28 @@ export const triggerInfo = z.object({
   url: z.string().nullable(),
 });
 
+export const credentialWarning = z.object({
+  code: z.literal("credential_missing"),
+  nodeId: z.string(),
+  nodeName: z.string(),
+  nodeType: z.string(),
+  credentialType: z.string().describe("The type of credential to add"),
+  url: z
+    .string()
+    .describe(
+      "Give this link to the user. They add the credential there, and zerodot sets it on the node.",
+    ),
+  message: z.string(),
+});
+
 export const workflowDetail = workflowSummary.extend({
   draftGraph: graphSchema,
   triggers: z.array(triggerInfo),
+  warnings: z
+    .array(credentialWarning)
+    .describe(
+      "Nodes of the draft that need a credential and have none. The draft is still saved. Give each `url` to the user: an agent cannot create credentials.",
+    ),
 });
 
 export const workflowCreate = z.object({
@@ -167,7 +186,16 @@ export const publishBody = z.object({
   graph: graphSchema.optional(),
 });
 
-export const publishResult = z.object({ version: z.number().int(), versionId: z.uuid() });
+export const publishResult = z.object({
+  version: z.number().int(),
+  versionId: z.uuid(),
+  warnings: z
+    .array(credentialWarning)
+    .optional()
+    .describe(
+      "Nodes that need a credential and have none: the published version fails there. Give each `url` to the user.",
+    ),
+});
 
 export const activateBody = z.object({ active: z.boolean() });
 export const activateResult = z.object({ active: z.boolean() });
@@ -205,6 +233,9 @@ export const runDetail = runSummary.extend({
   triggerInput: z.unknown(),
   error: z.unknown(),
   results: z.array(nodeResult),
+  warnings: z
+    .array(credentialWarning)
+    .describe("Nodes that failed because they have no credential, each with a link to add one."),
 });
 
 export const runsQuery = pageQuery.extend({ workflowId: z.uuid().optional() });
@@ -237,6 +268,12 @@ export const runOutcome = z.object({
   /** Output of the last node that succeeded. Null while the run goes on. */
   output: z.unknown(),
   error: z.unknown(),
+  warnings: z
+    .array(credentialWarning)
+    .optional()
+    .describe(
+      "Nodes that need a credential and have none. Give each `url` to the user: an agent cannot create credentials.",
+    ),
 });
 
 // ---- Credentials ----
