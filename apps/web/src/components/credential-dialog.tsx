@@ -59,6 +59,8 @@ type Props = {
   existing?: SavedCredential;
   /** For a new credential: the types the caller can use. */
   allowedTypes?: string[];
+  /** For a new credential: values to start with. */
+  initialFields?: Record<string, string>;
   onSaved: (credential: SavedCredential) => void;
   /** Shows a Delete button. Called after the credential is gone. */
   onDeleted?: (id: string) => void;
@@ -94,6 +96,7 @@ export function CredentialDialog({
   onOpenChange,
   existing,
   allowedTypes,
+  initialFields,
   onSaved,
   onDeleted,
 }: Props) {
@@ -121,7 +124,7 @@ export function CredentialDialog({
   const [search, setSearch] = useState("");
   const [redirectUrl, setRedirectUrl] = useState<string | null>(null);
   const [name, setName] = useState(existing?.name ?? "");
-  const [fields, setFields] = useState<Record<string, string>>({});
+  const [fields, setFields] = useState<Record<string, string>>(initialFields ?? {});
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   // A new credential becomes a saved one after the first save. The dialog stays open.

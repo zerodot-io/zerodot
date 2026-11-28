@@ -48,6 +48,7 @@ import { McpToolFields } from "../mcp-tool-fields";
 import { NodeIcon } from "../node-icon";
 import { OutputView } from "../output-view";
 import { SchemaForm, type TableHint, type WorkflowHint } from "../schema-form";
+import { CurlImport } from "./curl-import";
 
 export type NodeIO = {
   input?: unknown;
@@ -386,6 +387,9 @@ const NEW_CREDENTIAL = "__new";
 
 /** The MCP node has its own tool picker and argument form. */
 const MCP_NODE = "mcp.call_tool";
+
+/** The HTTP Request node can import a cURL command. */
+const HTTP_NODE = "http.request";
 
 function withoutProperties(schema: unknown, keys: string[]): unknown {
   const { properties = {}, ...rest } = schema as { properties?: Record<string, unknown> };
@@ -868,6 +872,17 @@ export function NodeDialog({
                               }
                             />
                           </Field>
+                        )}
+                        {graphNode.type === HTTP_NODE && !readOnly && (
+                          <CurlImport
+                            key={graphNode.id}
+                            projectSlug={projectSlug}
+                            onConfig={(update) =>
+                              onChange((n) => ({ ...n, config: update(n.config) }))
+                            }
+                            onCredential={(id) => onChange((n) => ({ ...n, credentialId: id }))}
+                            onCredentialCreated={onCredentialCreated}
+                          />
                         )}
                         {entry && !isWebhookNode && credentialTypes.length > 0 && picker}
                         {entry && (

@@ -222,3 +222,5 @@ export function unregisterNodes(types: string[]): void {
   }
 }
 export * from "./credential-test";
+
+export * from "./curl";
