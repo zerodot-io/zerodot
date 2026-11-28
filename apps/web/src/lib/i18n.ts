@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { m } from "../paraglide/messages.js";
+import { getLocale, type Locale, locales, setLocale } from "../paraglide/runtime.js";
+import { setUserLocaleFn } from "../server/locale-fns";
+
+export { getLocale, type Locale, locales, m };
+
+/** The name of a locale in its own language. Shown in the language picker. */
+export function localeName(locale: Locale): string {
+  switch (locale) {
+    case "en":
+      return m.language_name_en({}, { locale });
+    case "es":
+      return m.language_name_es({}, { locale });
+  }
+}
+
+/**
+ * Saves the locale for a signed-in user, then sets the cookie and reloads the page.
+ * A signed-out visitor has only the cookie. The reload makes the server and the browser agree.
+ */
+export async function changeLocale(locale: Locale): Promise<void> {
+  try {
+    await setUserLocaleFn({ data: { locale } });
+  } catch {
+    // The cookie still holds the choice for this browser.
+  }
+  await setLocale(locale);
+}

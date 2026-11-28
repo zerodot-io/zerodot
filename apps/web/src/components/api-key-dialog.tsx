@@ -15,21 +15,27 @@ import {
   SelectValue,
 } from "@zerodot/ui";
 import { type FormEvent, useState } from "react";
+import { m } from "../lib/i18n";
 import { createApiKeyFn } from "../server/api-key-fns";
 
-const EXPIRY = [
-  { value: "never", label: "Never", days: null },
-  { value: "30", label: "30 days", days: 30 },
-  { value: "90", label: "90 days", days: 90 },
-  { value: "365", label: "1 year", days: 365 },
-] as const;
+type Role = "member" | "admin";
 
-const ROLES = [
-  { value: "member", label: "Member: workflows, runs, and rows" },
-  { value: "admin", label: "Admin: also variables, credentials, and tables" },
-] as const;
+/** Functions, not constants: the labels depend on the locale of the request. */
+function getExpiry(): { value: string; label: string; days: number | null }[] {
+  return [
+    { value: "never", label: m.apikey_expiry_never(), days: null },
+    { value: "30", label: m.apikey_expiry_30(), days: 30 },
+    { value: "90", label: m.apikey_expiry_90(), days: 90 },
+    { value: "365", label: m.apikey_expiry_365(), days: 365 },
+  ];
+}
 
-type Role = (typeof ROLES)[number]["value"];
+function getRoles(): { value: Role; label: string }[] {
+  return [
+    { value: "member", label: m.apikey_role_member() },
+    { value: "admin", label: m.apikey_role_admin() },
+  ];
+}
 
 /** Makes a key. The full key shows once, after it is made. */
 export function ApiKeyDialog({
@@ -41,6 +47,8 @@ export function ApiKeyDialog({
   onClose: () => void;
   onCreated: () => void;
 }) {
+  const EXPIRY = getExpiry();
+  const ROLES = getRoles();
   const [name, setName] = useState("");
   const [role, setRole] = useState<Role>("member");
   const [expiry, setExpiry] = useState<string>("90");
@@ -61,7 +69,7 @@ export function ApiKeyDialog({
       setCreated(result.key);
       onCreated();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not create the key");
+      setError(caught instanceof Error ? caught.message : m.apikey_create_failed());
     } finally {
       setPending(false);
     }
@@ -71,13 +79,11 @@ export function ApiKeyDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>{created ? "Copy your key" : "New API key"}</DialogTitle>
+          <DialogTitle>{created ? m.apikey_copy_title() : m.apikeys_new()}</DialogTitle>
         </DialogHeader>
         {created ? (
           <div className="flex flex-col gap-3">
-            <p className="text-muted-foreground">
-              This is the only time you see the key. Store it in a safe place.
-            </p>
+            <p className="text-muted-foreground">{m.apikey_shown_once()}</p>
             <code className="break-all rounded-md bg-muted p-2 font-mono text-xs">{created}</code>
             <div className="flex justify-end gap-2">
               <Button
@@ -87,15 +93,15 @@ export function ApiKeyDialog({
                   setCopied(true);
                 }}
               >
-                {copied ? "Copied" : "Copy"}
+                {copied ? m.common_copied() : m.common_copy()}
               </Button>
-              <Button onClick={onClose}>Done</Button>
+              <Button onClick={onClose}>{m.common_done()}</Button>
             </div>
           </div>
         ) : (
           <form onSubmit={onSubmit} className="flex flex-col gap-3">
             <Field>
-              <FieldLabel htmlFor="api-key-name">Name</FieldLabel>
+              <FieldLabel htmlFor="api-key-name">{m.common_name()}</FieldLabel>
               <Input
                 id="api-key-name"
                 value={name}
@@ -105,7 +111,7 @@ export function ApiKeyDialog({
               />
             </Field>
             <Field>
-              <FieldLabel htmlFor="api-key-role">Role</FieldLabel>
+              <FieldLabel htmlFor="api-key-role">{m.apikeys_role()}</FieldLabel>
               <Select
                 value={role}
                 items={ROLES.map((r) => ({ value: r.value, label: r.label }))}
@@ -124,7 +130,7 @@ export function ApiKeyDialog({
               </Select>
             </Field>
             <Field>
-              <FieldLabel htmlFor="api-key-expiry">Expires</FieldLabel>
+              <FieldLabel htmlFor="api-key-expiry">{m.apikeys_expires()}</FieldLabel>
               <Select
                 value={expiry}
                 items={EXPIRY.map((e) => ({ value: e.value, label: e.label }))}
@@ -149,10 +155,10 @@ export function ApiKeyDialog({
             )}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" onClick={onClose}>
-                Cancel
+                {m.common_cancel()}
               </Button>
               <Button type="submit" disabled={pending}>
-                Create key
+                {m.apikey_create()}
               </Button>
             </div>
           </form>

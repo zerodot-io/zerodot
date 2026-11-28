@@ -6,6 +6,8 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { authClient } from "@zerodot/auth/client";
 import { Button, Card, Field, FieldGroup, FieldLabel, Input, Logo } from "@zerodot/ui";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { m } from "../lib/i18n";
+import { LanguageSelect } from "./language-select";
 
 /** A path on this site, or nothing. A full URL or `//host` would send the user to another site. */
 export function safeRedirect(value: unknown): string | undefined {
@@ -62,7 +64,7 @@ export function AuthForm({
       : await authClient.signIn.email({ email, password });
     setPending(false);
     if (result.error) {
-      setError(result.error.message ?? "Something went wrong");
+      setError(result.error.message ?? m.common_error_generic());
       return;
     }
     await done();
@@ -74,7 +76,7 @@ export function AuthForm({
     const result = await authClient.signIn.passkey();
     setPending(false);
     if (result.error) {
-      setError(result.error.message ?? "Passkey sign-in failed");
+      setError(result.error.message ?? m.auth_passkey_failed());
       return;
     }
     await done();
@@ -85,16 +87,18 @@ export function AuthForm({
       <Card className="w-full max-w-sm p-6">
         <form onSubmit={onSubmit} className="flex flex-col gap-4">
           <Logo className="text-lg" />
-          <h1 className="font-semibold">{isSignUp ? "Create account" : "Sign in"}</h1>
+          <h1 className="font-semibold">
+            {isSignUp ? m.auth_title_sign_up() : m.auth_title_sign_in()}
+          </h1>
           <FieldGroup>
             {isSignUp && (
               <Field>
-                <FieldLabel htmlFor="name">Name</FieldLabel>
+                <FieldLabel htmlFor="name">{m.common_name()}</FieldLabel>
                 <Input id="name" name="name" autoComplete="name" required />
               </Field>
             )}
             <Field>
-              <FieldLabel htmlFor="email">Email</FieldLabel>
+              <FieldLabel htmlFor="email">{m.common_email()}</FieldLabel>
               <Input
                 id="email"
                 name="email"
@@ -104,7 +108,7 @@ export function AuthForm({
               />
             </Field>
             <Field>
-              <FieldLabel htmlFor="password">Password</FieldLabel>
+              <FieldLabel htmlFor="password">{m.common_password()}</FieldLabel>
               <Input
                 id="password"
                 name="password"
@@ -121,7 +125,7 @@ export function AuthForm({
             </p>
           )}
           <Button type="submit" disabled={pending}>
-            {isSignUp ? "Create account" : "Sign in"}
+            {isSignUp ? m.auth_title_sign_up() : m.auth_title_sign_in()}
           </Button>
           {!isSignUp && (
             <Button
@@ -131,21 +135,22 @@ export function AuthForm({
               onClick={() => void onPasskey()}
             >
               <HugeiconsIcon icon={FingerPrintIcon} className="size-4" />
-              Sign in with passkey
+              {m.auth_passkey()}
             </Button>
           )}
           {(isSignUp || signupOpen) && (
             <p className="text-muted-foreground">
-              {isSignUp ? "Have an account? " : "No account? "}
+              {isSignUp ? m.auth_have_account() : m.auth_no_account()}{" "}
               <Link
                 to={isSignUp ? "/sign-in" : "/sign-up"}
                 search={search}
                 className="font-medium text-foreground"
               >
-                {isSignUp ? "Sign in" : "Sign up"}
+                {isSignUp ? m.auth_page_sign_in() : m.auth_page_sign_up()}
               </Link>
             </p>
           )}
+          <LanguageSelect className="w-full" />
         </form>
       </Card>
     </main>

@@ -162,6 +162,13 @@
       "when": 1793341304756,
       "tag": "0022_passkey",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795844987804,
+      "tag": "0023_user_locale",
+      "breakpoints": true
     }
   ]
 }

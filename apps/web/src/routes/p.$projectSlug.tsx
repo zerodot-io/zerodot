@@ -42,15 +42,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   LogoMark,
-  PROJECT_LABEL,
   Tooltip,
 } from "@zerodot/ui";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { AboutDialog } from "../components/about-dialog";
 import { CommandPalette, type PaletteAction } from "../components/command-palette";
 import { FeedbackWidget, openFeedback, setFeedbackUser } from "../components/feedback-widget";
+import { LanguageMenu, LanguageSelect } from "../components/language-select";
 import { NewProjectInput, ProjectDialog } from "../components/project-dialog";
 import { type Release, UpdateNotice } from "../components/update-notice";
+import { m } from "../lib/i18n";
 import { getIsInstanceAdmin, getProjectFn, getUpdateFn } from "../server/fns";
 
 /** The root route has the feedback widget settings. */
@@ -75,16 +76,19 @@ type NavTo =
   | "/p/$projectSlug/api-keys"
   | "/p/$projectSlug/settings";
 
-const navItems: { to: NavTo; label: string; icon: IconSvgElement }[] = [
-  { to: "/p/$projectSlug/workflows", label: "Workflows", icon: WorkflowSquare06Icon },
-  { to: "/p/$projectSlug/runs", label: "Runs", icon: HistoryIcon },
-  { to: "/p/$projectSlug/insights", label: "Insights", icon: ChartColumnIcon },
-  { to: "/p/$projectSlug/credentials", label: "Credentials", icon: VaultIcon },
-  { to: "/p/$projectSlug/variables", label: "Variables", icon: FunctionOfXIcon },
-  { to: "/p/$projectSlug/tables", label: "Data tables", icon: TableIcon },
-  { to: "/p/$projectSlug/api-keys", label: "API keys", icon: Key01Icon },
-  { to: "/p/$projectSlug/settings", label: "Project settings", icon: Settings02Icon },
-];
+/** A function, not a constant: the labels depend on the locale of the request. */
+function getNavItems(): { to: NavTo; label: string; icon: IconSvgElement }[] {
+  return [
+    { to: "/p/$projectSlug/workflows", label: m.nav_workflows(), icon: WorkflowSquare06Icon },
+    { to: "/p/$projectSlug/runs", label: m.nav_runs(), icon: HistoryIcon },
+    { to: "/p/$projectSlug/insights", label: m.nav_insights(), icon: ChartColumnIcon },
+    { to: "/p/$projectSlug/credentials", label: m.nav_credentials(), icon: VaultIcon },
+    { to: "/p/$projectSlug/variables", label: m.nav_variables(), icon: FunctionOfXIcon },
+    { to: "/p/$projectSlug/tables", label: m.nav_tables(), icon: TableIcon },
+    { to: "/p/$projectSlug/api-keys", label: m.nav_api_keys(), icon: Key01Icon },
+    { to: "/p/$projectSlug/settings", label: m.nav_settings(), icon: Settings02Icon },
+  ];
+}
 
 const railItem =
   "flex size-9 items-center justify-center rounded-lg transition-colors duration-150 ease-out";
@@ -114,6 +118,7 @@ function ProjectLayout() {
   const [instanceAdmin, setInstanceAdmin] = useState(false);
   const [releases, setReleases] = useState<Release[]>([]);
   const slug = project.slug;
+  const navItems = getNavItems();
   const { widgetId, system } = rootRoute.useLoaderData();
   const feedbackProperties = useMemo(() => ({ version: __APP_VERSION__, system }), [system]);
 
@@ -162,7 +167,7 @@ function ProjectLayout() {
   const paletteActions: PaletteAction[] = [
     ...navItems.map(({ to, label, icon: Icon }) => ({
       id: `page:${to}`,
-      group: "Pages",
+      group: m.palette_group_pages(),
       label,
       icon: <HugeiconsIcon icon={Icon} className="size-4" />,
       run: () =>
@@ -174,7 +179,7 @@ function ProjectLayout() {
     })),
     ...projects.map((p) => ({
       id: `project:${p.slug}`,
-      group: `${PROJECT_LABEL[0]?.toUpperCase()}${PROJECT_LABEL.slice(1)}s`,
+      group: m.nav_projects(),
       label: p.name,
       icon: <HugeiconsIcon icon={Folder02Icon} className="size-4" />,
       run: () =>
@@ -186,8 +191,8 @@ function ProjectLayout() {
     })),
     {
       id: "new-project",
-      group: "Actions",
-      label: `New ${PROJECT_LABEL}`,
+      group: m.palette_group_actions(),
+      label: m.nav_new_project(),
       icon: <HugeiconsIcon icon={PlusSignIcon} className="size-4" />,
       run: () => setNewProject(true),
     },
@@ -195,8 +200,8 @@ function ProjectLayout() {
       ? [
           {
             id: "system",
-            group: "Actions",
-            label: "System",
+            group: m.palette_group_actions(),
+            label: m.nav_system(),
             icon: <HugeiconsIcon icon={Settings02Icon} className="size-4" />,
             run: () => navigate({ to: "/system" }),
           },
@@ -204,8 +209,8 @@ function ProjectLayout() {
       : []),
     {
       id: "sign-out",
-      group: "Actions",
-      label: "Sign out",
+      group: m.palette_group_actions(),
+      label: m.nav_sign_out(),
       icon: <HugeiconsIcon icon={Logout01Icon} className="size-4" />,
       run: async () => {
         await authClient.signOut();
@@ -229,7 +234,7 @@ function ProjectLayout() {
     <div className="min-h-svh max-md:pb-20 max-md:has-data-editor:pb-0">
       <button
         type="button"
-        aria-label="Open menu"
+        aria-label={m.nav_open_menu()}
         onClick={() => setNavOpen(true)}
         className="fixed bottom-4 left-4 z-20 flex size-11 items-center justify-center rounded-full border bg-card text-muted-foreground shadow-md hover:text-foreground md:hidden"
       >
@@ -248,7 +253,7 @@ function ProjectLayout() {
             <p className="text-muted-foreground">{user.email}</p>
           </div>
           <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-2">
-            <nav aria-label="Project" className="flex flex-col">
+            <nav aria-label={m.nav_project()} className="flex flex-col">
               {navItems.map(({ to, label, icon: Icon }) => (
                 <Fragment key={to}>
                   {to === "/p/$projectSlug/settings" && instanceAdmin && (
@@ -260,7 +265,7 @@ function ProjectLayout() {
                       inactiveProps={sheetInactive}
                     >
                       <HugeiconsIcon icon={PackageIcon} className="size-4" />
-                      Nodes
+                      {m.nav_nodes()}
                     </Link>
                   )}
                   {to === "/p/$projectSlug/workflows" ? (
@@ -293,7 +298,7 @@ function ProjectLayout() {
               ))}
             </nav>
             <div className="flex flex-col border-t pt-2">
-              <p className="px-3 py-2 text-muted-foreground capitalize">{PROJECT_LABEL}s</p>
+              <p className="px-3 py-2 text-muted-foreground">{m.nav_projects()}</p>
               {projects.map((p) => (
                 <Link
                   key={p.slug}
@@ -316,7 +321,7 @@ function ProjectLayout() {
                 className={sheetButton}
               >
                 <HugeiconsIcon icon={PlusSignIcon} className="size-4" />
-                New {PROJECT_LABEL}
+                {m.nav_new_project()}
               </button>
             </div>
             <div className="flex flex-col border-t pt-2">
@@ -330,13 +335,13 @@ function ProjectLayout() {
                   className={sheetButton}
                 >
                   <HugeiconsIcon icon={BubbleChatIcon} className="size-4" />
-                  Send feedback
+                  {m.nav_send_feedback()}
                 </button>
               )}
               {instanceAdmin && (
                 <Link to="/system" onClick={() => setNavOpen(false)} className={sheetButton}>
                   <HugeiconsIcon icon={ServerStack01Icon} className="size-4" />
-                  System
+                  {m.nav_system()}
                 </Link>
               )}
               <button
@@ -348,8 +353,11 @@ function ProjectLayout() {
                 className={sheetButton}
               >
                 <LogoMark className="w-4" />
-                About zerodot
+                {m.nav_about()}
               </button>
+              <div className="px-3 py-1.5">
+                <LanguageSelect className="w-full" />
+              </div>
               {/* The first tap asks to confirm. The second tap signs out. */}
               <button
                 type="button"
@@ -357,7 +365,7 @@ function ProjectLayout() {
                 className={`${sheetButton} ${confirmSignOut ? "text-destructive hover:text-destructive" : ""}`}
               >
                 <HugeiconsIcon icon={Logout01Icon} className="size-4" />
-                {confirmSignOut ? "Tap again to sign out" : "Sign out"}
+                {confirmSignOut ? m.nav_sign_out_tap() : m.nav_sign_out()}
               </button>
             </div>
           </div>
@@ -365,7 +373,7 @@ function ProjectLayout() {
       </Drawer>
       <button
         type="button"
-        aria-label="Show sidebar"
+        aria-label={m.nav_show_sidebar()}
         inert={!hidden}
         onClick={() => setHidden(false)}
         className={`fixed top-1/2 left-3 z-20 flex size-9 -translate-y-1/2 max-md:hidden items-center justify-center rounded-xl border bg-card text-muted-foreground shadow-md hover:text-foreground motion-reduce:transition-none ${animate ? "transition-opacity duration-150 ease-out" : ""} ${hidden ? "opacity-100" : "opacity-0"}`}
@@ -376,11 +384,11 @@ function ProjectLayout() {
         inert={hidden}
         className={`fixed top-1/2 left-3 z-20 flex -translate-y-1/2 items-stretch max-md:hidden rounded-xl border bg-card shadow-md motion-reduce:transition-none ${animate ? "transition-[translate,opacity] duration-150 ease-out" : ""} ${hidden ? "pointer-events-none -translate-x-2 opacity-0" : ""}`}
       >
-        <nav aria-label="Project" className="flex flex-col items-center gap-1 p-1.5">
-          <Tooltip label="About zerodot" side="right">
+        <nav aria-label={m.nav_project()} className="flex flex-col items-center gap-1 p-1.5">
+          <Tooltip label={m.nav_about()} side="right">
             <button
               type="button"
-              aria-label="About zerodot"
+              aria-label={m.nav_about()}
               onClick={() => setAbout(true)}
               className="flex size-9 cursor-pointer items-center justify-center border-b pb-0.5 text-xs"
             >
@@ -391,7 +399,7 @@ function ProjectLayout() {
             <Fragment key={to}>
               {/* Nodes are for the whole instance. The link shows before the project settings. */}
               {to === "/p/$projectSlug/settings" && instanceAdmin && (
-                <Tooltip label="Nodes" side="right">
+                <Tooltip label={m.nav_nodes()} side="right">
                   <Link
                     to="/system/nodes"
                     className={railItem}
@@ -439,7 +447,7 @@ function ProjectLayout() {
               }
             }}
           >
-            <DropdownMenuTrigger aria-label="Account" className={railButton}>
+            <DropdownMenuTrigger aria-label={m.nav_account()} className={railButton}>
               <HugeiconsIcon icon={UserCircleIcon} className="size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent side="right" align="end">
@@ -448,9 +456,9 @@ function ProjectLayout() {
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
-                <DropdownMenuLabel className="flex items-center gap-1.5 capitalize">
+                <DropdownMenuLabel className="flex items-center gap-1.5">
                   <HugeiconsIcon icon={Folder02Icon} className="size-4" />
-                  {PROJECT_LABEL}s
+                  {m.nav_projects()}
                 </DropdownMenuLabel>
                 {/* Tree: the line under the folder icon joins the projects to the label. */}
                 <div className="ml-4 border-l pl-1">
@@ -485,7 +493,7 @@ function ProjectLayout() {
                   ) : (
                     <DropdownMenuItem closeOnClick={false} onClick={() => setCreating(true)}>
                       <HugeiconsIcon icon={PlusSignIcon} className="size-4" />
-                      New {PROJECT_LABEL}
+                      {m.nav_new_project()}
                     </DropdownMenuItem>
                   )}
                 </div>
@@ -494,15 +502,16 @@ function ProjectLayout() {
               {widgetId && (
                 <DropdownMenuItem onClick={openFeedback}>
                   <HugeiconsIcon icon={BubbleChatIcon} className="size-4" />
-                  Send feedback
+                  {m.nav_send_feedback()}
                 </DropdownMenuItem>
               )}
               {instanceAdmin && (
                 <DropdownMenuItem onClick={() => navigate({ to: "/system" })}>
                   <HugeiconsIcon icon={ServerStack01Icon} className="size-4" />
-                  System
+                  {m.nav_system()}
                 </DropdownMenuItem>
               )}
+              <LanguageMenu />
               {/* The first click asks to confirm. The second click signs out. */}
               <DropdownMenuItem
                 closeOnClick={false}
@@ -510,11 +519,11 @@ function ProjectLayout() {
                 onClick={signOut}
               >
                 <HugeiconsIcon icon={Logout01Icon} className="size-4" />
-                {confirmSignOut ? "Click again to sign out" : "Sign out"}
+                {confirmSignOut ? m.nav_sign_out_click() : m.nav_sign_out()}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          <Tooltip label="Hide sidebar" side="right">
+          <Tooltip label={m.nav_hide_sidebar()} side="right">
             <button type="button" onClick={() => setHidden(true)} className={railButton}>
               <HugeiconsIcon icon={SidebarLeft01Icon} className="size-4" />
             </button>

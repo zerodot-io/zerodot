@@ -5,6 +5,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { useNavigate } from "@tanstack/react-router";
 import { Dialog, DialogContent, DialogTitle, Kbd } from "@zerodot/ui";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { m } from "../lib/i18n";
 import { listWorkflowsFn } from "../server/fns";
 
 export type PaletteAction = {
@@ -62,7 +63,7 @@ export function CommandPalette({ slug, actions }: { slug: string; actions: Palet
   const items = useMemo(() => {
     const flows: PaletteAction[] = workflows.map((w) => ({
       id: `wf:${w.id}`,
-      group: "Workflows",
+      group: m.palette_group_workflows(),
       label: w.name,
       icon: <HugeiconsIcon icon={WorkflowSquare10Icon} className="size-4" />,
       run: () =>
@@ -108,7 +109,7 @@ export function CommandPalette({ slug, actions }: { slug: string; actions: Palet
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent showCloseButton={false} className="top-[20%] translate-y-0 gap-0 p-0">
-        <DialogTitle className="sr-only">Command palette</DialogTitle>
+        <DialogTitle className="sr-only">{m.palette_title()}</DialogTitle>
         <input
           autoFocus
           value={query}
@@ -117,12 +118,12 @@ export function CommandPalette({ slug, actions }: { slug: string; actions: Palet
             setIndex(0);
           }}
           onKeyDown={onKeyDown}
-          placeholder="Search pages, workflows, projects…"
-          aria-label="Search"
+          placeholder={m.palette_placeholder()}
+          aria-label={m.ui_search()}
           className="h-12 border-b bg-transparent px-4 text-base text-foreground outline-none placeholder:text-muted-foreground"
         />
         <div ref={listRef} className="max-h-80 overflow-y-auto p-1.5">
-          {items.length === 0 && <p className="px-3 py-6 text-center">No results.</p>}
+          {items.length === 0 && <p className="px-3 py-6 text-center">{m.palette_no_results()}</p>}
           {items.map((item, i) => (
             <div key={item.id}>
               {item.group !== items[i - 1]?.group && (
@@ -142,7 +143,8 @@ export function CommandPalette({ slug, actions }: { slug: string; actions: Palet
           ))}
         </div>
         <div className="flex items-center gap-2 border-t px-4 py-2 text-xs">
-          <Kbd>↑↓</Kbd> move <Kbd>↵</Kbd> open <Kbd>esc</Kbd> close
+          <Kbd>↑↓</Kbd> {m.palette_move()} <Kbd>↵</Kbd> {m.palette_open()} <Kbd>esc</Kbd>{" "}
+          {m.palette_close()}
         </div>
       </DialogContent>
     </Dialog>

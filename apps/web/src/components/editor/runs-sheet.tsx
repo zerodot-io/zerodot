@@ -16,6 +16,7 @@ import {
 } from "@zerodot/ui";
 import { useCallback, useEffect, useState } from "react";
 import { formatDuration, formatTime } from "../../lib/format";
+import { m } from "../../lib/i18n";
 import { listRunsFn } from "../../server/fns";
 import { StatusLabel } from "../status-dot";
 
@@ -44,7 +45,7 @@ export function RunsSheet({
       setRuns(page.items);
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load the runs");
+      setError(e instanceof Error ? e.message : m.runs_sheet_load_failed());
     }
   }, [projectSlug, workflowId]);
 
@@ -70,7 +71,7 @@ export function RunsSheet({
     <Sheet open={open} onOpenChange={onOpenChange} modal={false}>
       <SheetContent container={container}>
         <SheetHeader>
-          <SheetTitle>Runs</SheetTitle>
+          <SheetTitle>{m.runs_title()}</SheetTitle>
         </SheetHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
           {error && (
@@ -81,13 +82,13 @@ export function RunsSheet({
           {runs === null && !error && (
             <p className="flex items-center gap-2 text-muted-foreground">
               <Spinner />
-              Loading runs
+              {m.runs_sheet_loading()}
             </p>
           )}
           {runs?.length === 0 && (
             <Empty>
               <EmptyHeader>
-                <EmptyDescription>No runs yet. Run the workflow to see it here.</EmptyDescription>
+                <EmptyDescription>{m.runs_sheet_empty()}</EmptyDescription>
               </EmptyHeader>
             </Empty>
           )}
@@ -129,7 +130,7 @@ export function RunsSheet({
                 search={{ wf: workflowId }}
                 className="self-start text-muted-foreground transition-colors duration-150 ease-out hover:text-foreground"
               >
-                All runs, with filters
+                {m.runs_sheet_all()}
               </Link>
             </>
           )}

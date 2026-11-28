@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync } from "node:fs";
+import { paraglideVitePlugin } from "@inlang/paraglide-js";
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import viteReact from "@vitejs/plugin-react";
@@ -97,5 +98,20 @@ export default defineConfig({
   resolve: { tsconfigPaths: true },
   // The server loads these at run time. The bundle must not include their native code.
   ssr: { external: SERVER_ONLY_LIST },
-  plugins: [browserCrypto, browserServerOnly, tailwindcss(), tanstackStart(), viteReact()],
+  plugins: [
+    browserCrypto,
+    browserServerOnly,
+    // Compiles messages/*.json into src/paraglide (type-safe message functions).
+    // The locale comes from the saved locale of the user (custom-user, see src/server.ts), then the
+    // cookie, then Accept-Language, then English. No URL prefix.
+    paraglideVitePlugin({
+      project: "./project.inlang",
+      outdir: "./src/paraglide",
+      emitTsDeclarations: true,
+      strategy: ["custom-user", "cookie", "preferredLanguage", "baseLocale"],
+    }),
+    tailwindcss(),
+    tanstackStart(),
+    viteReact(),
+  ],
 });

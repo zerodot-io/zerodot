@@ -9,6 +9,7 @@ import {
   SelectValue,
   Switch,
 } from "@zerodot/ui";
+import { m } from "../lib/i18n";
 import type { ColumnJson } from "../server/table-fns";
 
 export const COLUMN_TYPES: ColumnJson["type"][] = ["string", "number", "boolean", "date", "json"];
@@ -40,7 +41,7 @@ export function ColumnFields({
   return (
     <div className="flex items-center gap-2">
       <Input
-        aria-label="Column key"
+        aria-label={m.column_key()}
         className="min-w-0 flex-1 font-mono"
         placeholder="email"
         value={value.key}
@@ -50,7 +51,7 @@ export function ColumnFields({
         value={value.type}
         onValueChange={(type) => type && onChange({ ...value, type: type as ColumnDraft["type"] })}
       >
-        <SelectTrigger aria-label="Column type" className="w-28">
+        <SelectTrigger aria-label={m.column_type()} className="w-28">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -63,24 +64,24 @@ export function ColumnFields({
       </Select>
       <div className="flex items-center gap-1 text-muted-foreground">
         <Switch
-          aria-label="Required"
+          aria-label={m.column_required()}
           checked={value.required}
           onCheckedChange={(required) => onChange({ ...value, required })}
         />
-        Required
+        {m.column_required()}
       </div>
       <div className="flex items-center gap-1 text-muted-foreground">
         <Switch
-          aria-label="Unique"
+          aria-label={m.column_unique()}
           checked={value.unique}
           disabled={value.type === "json"}
           onCheckedChange={(unique) => onChange({ ...value, unique })}
         />
-        Unique
+        {m.column_unique()}
       </div>
       {onRemove && (
         <Button type="button" variant="ghost" onClick={onRemove}>
-          Remove
+          {m.common_remove()}
         </Button>
       )}
     </div>

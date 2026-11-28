@@ -10,6 +10,7 @@ import {
   projectSettings,
   run,
   trigger,
+  user,
   workflow,
   workflowShare,
 } from "./schema";
@@ -399,4 +400,9 @@ export async function listWorkflowPollSchedules(
       ),
     );
   return rows.map(toPollSchedule);
+}
+
+/** Saves the language a user picked. The caller checks that the locale is supported. */
+export async function setUserLocale(db: Db, userId: string, locale: string): Promise<void> {
+  await db.update(user).set({ locale }).where(eq(user.id, userId));
 }

@@ -90,6 +90,7 @@ import {
   uniqueName,
   type ZerodotFlowNode,
 } from "../../lib/flow";
+import { m } from "../../lib/i18n";
 import type { Json } from "../../lib/json";
 import { arrangeNodes, SUPPLY_GAP } from "../../lib/layout";
 import {
@@ -237,10 +238,10 @@ const supplyOutKind = (
 const hasServiceTest = (type: string) => catalogByType.get(type)?.webhookTest !== undefined;
 
 /** Show a message as a toast with an icon. A null message does nothing. */
-function setMessage(message: string | null) {
+function setMessage(message: string | null, kind: "error" | "success" | "info" = "info") {
   if (!message) return;
-  if (/^could not|not valid|failed/i.test(message)) toast.error(message);
-  else if (/^published/i.test(message)) toast.success(message);
+  if (kind === "error") toast.error(message);
+  else if (kind === "success") toast.success(message);
   else toast.info(message);
 }
 
@@ -402,9 +403,7 @@ export function Editor({
     ];
     if (unknown.length > 0) {
       setSaveState("error");
-      setMessage(
-        `Changes are not saved. Unknown node ${unknown.length === 1 ? "type" : "types"}: ${unknown.join(", ")}. Install the package and reload.`,
-      );
+      setMessage(m.editor_unknown_types({ types: unknown.join(", ") }), "error");
       return;
     }
     setSaveState("saving");
@@ -421,7 +420,7 @@ export function Editor({
         setMessage(null);
       } catch (error) {
         setSaveState("error");
-        setMessage(error instanceof Error ? error.message : "Could not save");
+        setMessage(error instanceof Error ? error.message : m.editor_save_failed(), "error");
       }
     }, 800);
     return () => clearTimeout(timer);
@@ -630,7 +629,7 @@ export function Editor({
       });
     } catch {
       undo();
-      setMessage("Could not save the settings");
+      setMessage(m.editor_save_settings_failed(), "error");
     }
   }
 
@@ -942,9 +941,7 @@ export function Editor({
       const removed = edges.filter(gone).length;
       setEdges((all) => all.filter((e) => !gone(e)));
       if (removed > 0) {
-        setMessage(
-          `Removed ${removed} ${removed === 1 ? "connection" : "connections"} of ports that are gone`,
-        );
+        setMessage(m.editor_connections_removed({ count: removed }));
       }
     }
   }
@@ -1000,8 +997,19 @@ export function Editor({
         }
         break;
       }
-      case "run.finished":
+      case "run.finished": {
         setRunStatus(event.status);
+        if (event.status === "failed" && event.error) {
+          const failedId = event.error.nodeId;
+          const name = failedId
+            ? nodesRef.current.find((n) => n.id === failedId)?.data.graphNode.name
+            : undefined;
+          toast.error(
+            name
+              ? m.editor_node_error({ name, message: event.error.message })
+              : event.error.message,
+          );
+        }
         // A stopped run leaves nodes that did not end. They do not spin any more.
         if (event.status === "cancelled") {
           setStatuses((s) =>
@@ -1015,6 +1023,7 @@ export function Editor({
         }
         source.current?.close();
         break;
+      }
     }
   }
 
@@ -1022,7 +1031,7 @@ export function Editor({
     try {
       return { ok: true, value: JSON.parse(triggerInput) };
     } catch {
-      setMessage("Trigger input is not valid JSON");
+      setMessage(m.editor_trigger_input_invalid(), "error");
       return { ok: false };
     }
   }
@@ -1067,7 +1076,7 @@ export function Editor({
       }
       return started;
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not start the run");
+      toast.error(error instanceof Error ? error.message : m.editor_run_start_failed());
       return undefined;
     }
   }
@@ -1090,7 +1099,7 @@ export function Editor({
       const { status } = await cancelTestRunFn({ data: { projectSlug, runId } });
       setRunStatus(status);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not stop the run");
+      setMessage(error instanceof Error ? error.message : m.editor_run_stop_failed(), "error");
     }
   }
 
@@ -1110,9 +1119,7 @@ export function Editor({
     if (!node) return;
     const input = inputFor(node);
     if (input === undefined) {
-      setMessage(
-        "This node has no input yet. Run the workflow, or pin output on the node before it.",
-      );
+      setMessage(m.editor_no_input());
       return;
     }
     return startRun({ kind: "only", nodeId: node.id, input, outputs: knownOutputs() });
@@ -1169,7 +1176,7 @@ export function Editor({
       setListeningId(nodeId);
       loadTestUrl(nodeId, typeof config.path === "string" ? config.path : undefined);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not listen");
+      setMessage(error instanceof Error ? error.message : m.editor_listen_failed(), "error");
     }
   }
 
@@ -1262,7 +1269,7 @@ export function Editor({
     setEdges(flow.edges);
     setOpenId(null);
     setSaveState("saved");
-    setMessage(`Draft restored from version ${version}`);
+    setMessage(m.editor_draft_restored({ version }));
   }
 
   /** Saves the canvas now when autosave has not run yet, so an export matches the canvas. */
@@ -1292,7 +1299,7 @@ export function Editor({
       link.click();
       URL.revokeObjectURL(url);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not export");
+      setMessage(error instanceof Error ? error.message : m.editor_export_failed(), "error");
     }
   }
 
@@ -1308,20 +1315,20 @@ export function Editor({
       });
       setPublishedJson(lastSaved.current);
       setSaveState("saved");
-      setMessage(`Published version ${result.version}`);
+      setMessage(m.editor_published_version({ version: result.version }), "success");
       await router.invalidate();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not publish");
+      setMessage(error instanceof Error ? error.message : m.editor_publish_failed(), "error");
     }
   }
 
   async function toggleActive(next: boolean) {
     if (next && !hasTrigger) {
-      toast.warning("Add a trigger node before you activate the workflow");
+      toast.warning(m.editor_need_trigger());
       return;
     }
     if (next && !workflow.published) {
-      toast.warning("Publish the workflow before you activate it");
+      toast.warning(m.editor_need_publish());
       return;
     }
     try {
@@ -1329,7 +1336,10 @@ export function Editor({
       setActive(next);
       setMessage(null);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not change the state");
+      setMessage(
+        error instanceof Error ? error.message : m.workflows_change_state_failed(),
+        "error",
+      );
     }
   }
 
@@ -1463,7 +1473,7 @@ export function Editor({
       });
       setName(saved.name);
     } catch {
-      setMessage("Could not rename the workflow");
+      setMessage(m.editor_rename_failed(), "error");
     }
   }
 
@@ -1567,7 +1577,7 @@ export function Editor({
                       search={{ all: true }}
                       className="rounded-md px-1.5 py-0.5 text-muted-foreground transition-colors duration-150 ease-out hover:text-foreground max-md:hidden"
                     >
-                      Workflows
+                      {m.workflows_title()}
                     </Link>
                     <HugeiconsIcon
                       icon={ArrowRight01Icon}
@@ -1577,8 +1587,8 @@ export function Editor({
                     {renaming === null ? (
                       <button
                         type="button"
-                        aria-label="Rename workflow"
-                        title="Rename"
+                        aria-label={m.editor_rename_label()}
+                        title={m.editor_rename()}
                         onClick={() => setRenaming(name)}
                         className="min-w-0 max-w-64 cursor-text truncate rounded-md px-1.5 py-0.5 font-semibold transition-colors duration-150 ease-out hover:bg-muted"
                       >
@@ -1588,7 +1598,7 @@ export function Editor({
                       <input
                         // biome-ignore lint/a11y/noAutofocus: the person just chose to edit the name
                         autoFocus
-                        aria-label="Workflow name"
+                        aria-label={m.editor_name_label()}
                         value={renaming}
                         maxLength={120}
                         onChange={(event) => setRenaming(event.target.value)}
@@ -1618,15 +1628,15 @@ export function Editor({
                       {/* On a phone only the dot shows the save state. */}
                       <span className="max-md:sr-only">
                         {saveState === "saving"
-                          ? "Saving…"
+                          ? m.editor_saving()
                           : saveState === "error"
-                            ? "Not saved"
-                            : "Saved"}
+                            ? m.editor_not_saved()
+                            : m.editor_saved()}
                       </span>
                     </span>
                     <div className="ml-auto flex items-center gap-2">
                       <DropdownMenu>
-                        <Tooltip label="More" side="bottom">
+                        <Tooltip label={m.editor_more()} side="bottom">
                           <DropdownMenuTrigger render={<Button variant="ghost" size="icon" />}>
                             <HugeiconsIcon icon={MoreVerticalIcon} />
                           </DropdownMenuTrigger>
@@ -1640,7 +1650,7 @@ export function Editor({
                             }}
                           >
                             <HugeiconsIcon icon={CheckListIcon} />
-                            Runs
+                            {m.editor_runs()}
                           </DropdownMenuItem>
                           <DropdownMenuItem
                             onClick={() => {
@@ -1650,7 +1660,7 @@ export function Editor({
                             }}
                           >
                             <HugeiconsIcon icon={Clock01Icon} />
-                            Version history
+                            {m.editor_version_history()}
                           </DropdownMenuItem>
                           <DropdownMenuItem
                             onClick={() => {
@@ -1660,16 +1670,16 @@ export function Editor({
                             }}
                           >
                             <HugeiconsIcon icon={Settings02Icon} />
-                            Workflow settings
+                            {m.editor_settings()}
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem onClick={exportFile}>
                             <HugeiconsIcon icon={Download01Icon} />
-                            Export as a file
+                            {m.editor_export_file()}
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => setShareOpen(true)}>
                             <HugeiconsIcon icon={Share08Icon} />
-                            Share
+                            {m.editor_share()}
                           </DropdownMenuItem>
                           {moveTargets.length > 0 && (
                             <DropdownMenuItem
@@ -1726,13 +1736,17 @@ export function Editor({
                       <Sheet open={settingsOpen} onOpenChange={setSettingsOpen} modal={false}>
                         <SheetContent container={canvasEl}>
                           <SheetHeader>
-                            <SheetTitle>Workflow settings</SheetTitle>
+                            <SheetTitle>{m.editor_settings()}</SheetTitle>
                           </SheetHeader>
                           <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4">
                             <section className="flex flex-col gap-4">
-                              <h3 className="font-medium text-muted-foreground">General</h3>
+                              <h3 className="font-medium text-muted-foreground">
+                                {m.editor_settings_general()}
+                              </h3>
                               <Field>
-                                <FieldLabel htmlFor="workflow-description">Description</FieldLabel>
+                                <FieldLabel htmlFor="workflow-description">
+                                  {m.common_description()}
+                                </FieldLabel>
                                 <Textarea
                                   id="workflow-description"
                                   rows={2}
@@ -1751,10 +1765,10 @@ export function Editor({
                                 />
                               </Field>
                               <Field>
-                                <FieldLabel htmlFor="workflow-tags">Tags</FieldLabel>
+                                <FieldLabel htmlFor="workflow-tags">{m.editor_tags()}</FieldLabel>
                                 <Input
                                   id="workflow-tags"
-                                  placeholder="billing, daily"
+                                  placeholder={m.editor_tags_placeholder()}
                                   value={tags}
                                   onChange={(event) => setTags(event.target.value)}
                                   onBlur={() => {
@@ -1776,18 +1790,24 @@ export function Editor({
                                     });
                                   }}
                                 />
-                                <FieldDescription>Separate tags with commas.</FieldDescription>
+                                <FieldDescription>{m.editor_tags_help()}</FieldDescription>
                               </Field>
                             </section>
                             <section className="flex flex-col gap-4">
-                              <h3 className="font-medium text-muted-foreground">Execution</h3>
+                              <h3 className="font-medium text-muted-foreground">
+                                {m.editor_settings_execution()}
+                              </h3>
                               <Field>
-                                <FieldLabel htmlFor="workflow-timezone">Time zone</FieldLabel>
+                                <FieldLabel htmlFor="workflow-timezone">
+                                  {m.settings_timezone_label()}
+                                </FieldLabel>
                                 <TimezoneSelect
                                   id="workflow-timezone"
                                   className="w-full"
                                   value={timezone}
-                                  inheritLabel={`Project (${workflow.projectTimezone || "UTC"})`}
+                                  inheritLabel={m.editor_project_timezone({
+                                    zone: workflow.projectTimezone || "UTC",
+                                  })}
                                   onChange={async (next) => {
                                     const previous = timezone;
                                     setTimezone(next);
@@ -1801,7 +1821,7 @@ export function Editor({
                                       });
                                     } catch {
                                       setTimezone(previous);
-                                      setMessage("Could not save the time zone");
+                                      setMessage(m.editor_save_timezone_failed(), "error");
                                     }
                                   }}
                                 />
@@ -1811,14 +1831,14 @@ export function Editor({
                               </Field>
                               <Field>
                                 <FieldLabel htmlFor="workflow-timeout">
-                                  Timeout (seconds)
+                                  {m.editor_timeout()}
                                 </FieldLabel>
                                 <Input
                                   id="workflow-timeout"
                                   type="number"
                                   min={1}
                                   max={86400}
-                                  placeholder="Default"
+                                  placeholder={m.editor_timeout_default()}
                                   value={timeout}
                                   onChange={(event) => setTimeoutSeconds(event.target.value)}
                                   onBlur={() => {
@@ -1837,23 +1857,21 @@ export function Editor({
                                     });
                                   }}
                                 />
-                                <FieldDescription>
-                                  Stops a run that takes longer. Empty uses the server default.
-                                </FieldDescription>
+                                <FieldDescription>{m.editor_timeout_help()}</FieldDescription>
                               </Field>
                               <Field>
                                 <FieldLabel htmlFor="workflow-error-workflow">
-                                  Error workflow
+                                  {m.editor_error_workflow()}
                                 </FieldLabel>
                                 <Combobox
                                   id="workflow-error-workflow"
                                   className="w-full"
                                   items={[
-                                    { value: NO_ERROR_WORKFLOW, label: "None" },
+                                    { value: NO_ERROR_WORKFLOW, label: m.editor_none() },
                                     ...otherWorkflows.map((w) => ({ value: w.id, label: w.name })),
                                   ]}
                                   value={errorWorkflowId || NO_ERROR_WORKFLOW}
-                                  placeholder="Search workflows"
+                                  placeholder={m.editor_search_workflows()}
                                   onValueChange={(next) => {
                                     const value = next === NO_ERROR_WORKFLOW ? "" : next;
                                     const previous = errorWorkflowId;
@@ -1864,13 +1882,13 @@ export function Editor({
                                   }}
                                 />
                                 <FieldDescription>
-                                  Runs when a live run of this workflow fails. It needs an Error
-                                  Trigger node and a published version. With auto retry on, it runs
-                                  after the last retry fails.
+                                  {m.editor_error_workflow_help()}
                                 </FieldDescription>
                               </Field>
                               <Field>
-                                <FieldLabel htmlFor="workflow-auto-retry">Auto retries</FieldLabel>
+                                <FieldLabel htmlFor="workflow-auto-retry">
+                                  {m.editor_auto_retries()}
+                                </FieldLabel>
                                 <Input
                                   id="workflow-auto-retry"
                                   type="number"
@@ -1893,14 +1911,11 @@ export function Editor({
                                     });
                                   }}
                                 />
-                                <FieldDescription>
-                                  Tries a failed live run again from the failed node, up to this
-                                  many times. 0 turns it off.
-                                </FieldDescription>
+                                <FieldDescription>{m.editor_auto_retries_help()}</FieldDescription>
                               </Field>
                               <Field>
                                 <FieldLabel htmlFor="workflow-auto-retry-wait">
-                                  Wait between retries (seconds)
+                                  {m.editor_retry_wait()}
                                 </FieldLabel>
                                 <Input
                                   id="workflow-auto-retry-wait"
@@ -1928,10 +1943,12 @@ export function Editor({
                               </Field>
                             </section>
                             <section className="flex flex-col gap-4">
-                              <h3 className="font-medium text-muted-foreground">Run data</h3>
+                              <h3 className="font-medium text-muted-foreground">
+                                {m.editor_settings_run_data()}
+                              </h3>
                               <div className="flex items-center justify-between gap-2">
                                 <label htmlFor="workflow-save-success">
-                                  Save data of successful runs
+                                  {m.editor_save_success_data()}
                                 </label>
                                 <Switch
                                   id="workflow-save-success"
@@ -1946,7 +1963,7 @@ export function Editor({
                               </div>
                               <div className="flex items-center justify-between gap-2">
                                 <label htmlFor="workflow-save-failure">
-                                  Save data of failed runs
+                                  {m.editor_save_failure_data()}
                                 </label>
                                 <Switch
                                   id="workflow-save-failure"
@@ -1960,7 +1977,7 @@ export function Editor({
                                 />
                               </div>
                               <p className="text-pretty text-muted-foreground">
-                                Applies to live runs. Test runs always keep their data.
+                                {m.editor_run_data_help()}
                               </p>
                             </section>
                           </div>
@@ -1970,12 +1987,10 @@ export function Editor({
                       <Button
                         onClick={publish}
                         disabled={!hasChanges}
-                        title={
-                          hasChanges ? "Make the draft the live version" : "No changes to publish"
-                        }
+                        title={hasChanges ? m.editor_publish_hint() : m.editor_publish_none()}
                       >
                         <HugeiconsIcon icon={Rocket01Icon} />
-                        Publish
+                        {m.editor_publish()}
                       </Button>
                       <div className="ml-1 flex items-center gap-2">
                         <Switch
@@ -1983,7 +1998,7 @@ export function Editor({
                           checked={active}
                           onCheckedChange={toggleActive}
                         />
-                        <label htmlFor="workflow-active">Active</label>
+                        <label htmlFor="workflow-active">{m.editor_active()}</label>
                       </div>
                     </div>
                   </div>
@@ -2048,22 +2063,22 @@ export function Editor({
                                 showFitView={false}
                                 showInteractive={false}
                               >
-                                <Tooltip label="Zoom in" side="right">
+                                <Tooltip label={m.editor_zoom_in()} side="right">
                                   <ControlButton onClick={() => flowRef.current?.zoomIn()}>
                                     <HugeiconsIcon icon={PlusSignIcon} className="fill-none" />
                                   </ControlButton>
                                 </Tooltip>
-                                <Tooltip label="Zoom out" side="right">
+                                <Tooltip label={m.editor_zoom_out()} side="right">
                                   <ControlButton onClick={() => flowRef.current?.zoomOut()}>
                                     <HugeiconsIcon icon={MinusSignIcon} className="fill-none" />
                                   </ControlButton>
                                 </Tooltip>
-                                <Tooltip label="Fit view" side="right">
+                                <Tooltip label={m.editor_fit_view()} side="right">
                                   <ControlButton onClick={fit}>
                                     <HugeiconsIcon icon={FullScreenIcon} className="fill-none" />
                                   </ControlButton>
                                 </Tooltip>
-                                <Tooltip label="Auto arrange" side="right">
+                                <Tooltip label={m.editor_auto_arrange()} side="right">
                                   <ControlButton onClick={arrangeAndFit}>
                                     <HugeiconsIcon
                                       icon={WorkflowSquare10Icon}
@@ -2080,8 +2095,8 @@ export function Editor({
                         size="icon-lg"
                         variant="outline"
                         className="group absolute top-4 right-4 z-10 rounded-full bg-card shadow-md hover:border-primary hover:bg-primary hover:text-primary-foreground"
-                        aria-label="Add node"
-                        title="Add node (Tab)"
+                        aria-label={m.editor_add_node()}
+                        title={m.editor_add_node_tab()}
                         onClick={() => setAddOpen(true)}
                       >
                         <HugeiconsIcon icon={PlusSignIcon} />
@@ -2102,8 +2117,8 @@ export function Editor({
                                 <Button
                                   size="icon-lg"
                                   className="shrink-0 rounded-full shadow-md"
-                                  aria-label="Stop workflow"
-                                  title="Stop workflow"
+                                  aria-label={m.editor_stop_workflow()}
+                                  title={m.editor_stop_workflow()}
                                   onClick={stopRun}
                                 >
                                   <HugeiconsIcon icon={StopIcon} className="fill-current" />
@@ -2112,8 +2127,8 @@ export function Editor({
                                 <Button
                                   size="icon-lg"
                                   className="shrink-0 rounded-full shadow-md"
-                                  aria-label="Execute workflow"
-                                  title="Execute workflow"
+                                  aria-label={m.editor_execute_workflow()}
+                                  title={m.editor_execute_workflow()}
                                   onClick={testRun}
                                 >
                                   <HugeiconsIcon icon={PlayIcon} />
@@ -2124,8 +2139,8 @@ export function Editor({
                                   size="icon-lg"
                                   variant="outline"
                                   className="shrink-0 rounded-full bg-card shadow-md"
-                                  aria-label="Clear results"
-                                  title="Clear results"
+                                  aria-label={m.editor_clear_results()}
+                                  title={m.editor_clear_results()}
                                   onClick={clearResults}
                                 >
                                   <HugeiconsIcon icon={Delete02Icon} />
@@ -2152,7 +2167,7 @@ export function Editor({
                                   <span className="relative inline-flex size-2 rounded-full bg-primary" />
                                 </span>
                                 <span className="flex min-w-0 flex-1 flex-col">
-                                  <span>Listening for test event</span>
+                                  <span>{m.editor_listening()}</span>
                                   {listeningId && testUrls[listeningId] && (
                                     <code className="truncate text-muted-foreground text-xs">
                                       {testUrls[listeningId]}
@@ -2162,8 +2177,8 @@ export function Editor({
                                 <Button
                                   size="icon-lg"
                                   className="shrink-0 rounded-full"
-                                  aria-label="Stop listening"
-                                  title="Stop listening"
+                                  aria-label={m.editor_stop_listening()}
+                                  title={m.editor_stop_listening()}
                                   onClick={stopListening}
                                 >
                                   <HugeiconsIcon icon={StopIcon} className="fill-current" />
@@ -2200,7 +2215,7 @@ export function Editor({
                             <Button
                               variant="ghost"
                               size="icon"
-                              aria-label="Back to all nodes"
+                              aria-label={m.editor_back_to_nodes()}
                               onClick={() => openApp(null)}
                             >
                               <HugeiconsIcon icon={ArrowLeft01Icon} />
@@ -2216,12 +2231,16 @@ export function Editor({
                             <SheetTitle>{addApp}</SheetTitle>
                           </div>
                         ) : (
-                          <SheetTitle>Add node</SheetTitle>
+                          <SheetTitle>{m.editor_add_node()}</SheetTitle>
                         )}
                         <Input
                           autoFocus
-                          placeholder={addApp ? `Search ${addApp} nodes` : "Search nodes"}
-                          aria-label="Search nodes"
+                          placeholder={
+                            addApp
+                              ? m.editor_search_app_nodes({ app: addApp })
+                              : m.editor_search_nodes()
+                          }
+                          aria-label={m.editor_search_nodes()}
                           value={addQuery}
                           onChange={(event) => {
                             setAddQuery(event.target.value);
@@ -2385,7 +2404,7 @@ export function Editor({
                           />
                         )}
                         {addGroups.length === 0 && (addApp || addSupply || addConsumer) && (
-                          <p className="px-2 text-muted-foreground">No nodes found</p>
+                          <p className="px-2 text-muted-foreground">{m.editor_no_nodes_found()}</p>
                         )}
                       </div>
                     </SheetContent>

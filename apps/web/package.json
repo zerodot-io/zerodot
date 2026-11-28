@@ -7,7 +7,8 @@
     "dev": "vite dev",
     "build": "vite build && rm -rf dist/server/drizzle && cp -R ../../packages/db/drizzle dist/server/drizzle",
     "start": "vite preview --host 0.0.0.0 --port 3000",
-    "check-types": "tsc -p tsconfig.json",
+    "i18n": "paraglide-js compile --project ./project.inlang --outdir ./src/paraglide --emit-ts-declarations --strategy custom-user cookie preferredLanguage baseLocale",
+    "check-types": "pnpm run i18n && tsc -p tsconfig.json",
     "test": "tsx --test --test-concurrency=1 src/lib/*.test.ts"
   },
   "dependencies": {
@@ -17,6 +18,7 @@
     "@codemirror/view": "^6.43.15",
     "@hugeicons/core-free-icons": "^4.4.0",
     "@hugeicons/react": "^1.1.10",
+    "@inlang/paraglide-js": "^3.2.2",
     "@modelcontextprotocol/sdk": "1.32.1",
     "@tailwindcss/vite": "^4.3.3",
     "@tanstack/react-router": "1.170.46",
@@ -40,6 +42,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@inlang/plugin-message-format": "^4.6.2",
     "@types/node": "26.6.5",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",

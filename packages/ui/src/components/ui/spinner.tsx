@@ -1,5 +1,6 @@
 import { cva, type VariantProps } from "class-variance-authority";
 
+import { useUiLabels } from "../../lib/labels";
 import { cn } from "../../lib/utils";
 
 const spinnerVariants = cva("shrink-0 animate-spin", {
@@ -25,10 +26,11 @@ function Spinner({
   VariantProps<typeof spinnerVariants> & {
     track?: boolean;
   }) {
+  const { loading } = useUiLabels();
   return (
     <svg
       role="status"
-      aria-label="Loading"
+      aria-label={loading}
       data-slot="spinner"
       xmlns="http://www.w3.org/2000/svg"
       width="20"

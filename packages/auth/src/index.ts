@@ -48,7 +48,11 @@ export function createAuth({
     database: drizzleAdapter(db, { provider: "pg", schema }),
     emailAndPassword: { enabled: true, requireEmailVerification: false },
     // Emails are not verified, so a change takes effect at once.
-    user: { changeEmail: { enabled: true, updateEmailWithoutVerification: true } },
+    user: {
+      changeEmail: { enabled: true, updateEmailWithoutVerification: true },
+      // The language the user picked. Only the web server function sets it, after it checks the value.
+      additionalFields: { locale: { type: "string", required: false, input: false } },
+    },
     databaseHooks: {
       user: {
         create: {

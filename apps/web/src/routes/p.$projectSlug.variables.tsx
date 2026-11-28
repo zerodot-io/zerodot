@@ -13,10 +13,11 @@ import {
 } from "@zerodot/ui";
 import { useState } from "react";
 import { VariableDialog, type VariableItem } from "../components/variable-dialog";
+import { m } from "../lib/i18n";
 import { deleteVariableFn, listVariablesFn, variableUsageFn } from "../server/settings-fns";
 
 export const Route = createFileRoute("/p/$projectSlug/variables")({
-  head: () => ({ meta: [{ title: "Variables · zerodot" }] }),
+  head: () => ({ meta: [{ title: m.title_page({ page: m.variables_title() }) }] }),
   loader: ({ params }) => listVariablesFn({ data: { projectSlug: params.projectSlug } }),
   component: Variables,
 });
@@ -40,27 +41,26 @@ function Variables() {
     const users = await variableUsageFn({ data: { projectSlug, key: item.key } });
     const warning =
       users.length > 0
-        ? `"${item.key}" is used by: ${users.map((w) => w.name).join(", ")}. Those workflows will fail. `
+        ? m.variables_used_by({ key: item.key, workflows: users.map((w) => w.name).join(", ") })
         : "";
-    if (!window.confirm(`${warning}Delete "${item.key}"?`)) return;
+    if (!window.confirm(`${warning}${m.variables_confirm_delete({ key: item.key })}`)) return;
     try {
       await deleteVariableFn({ data: { projectSlug, key: item.key } });
       await router.invalidate();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not delete");
+      setMessage(error instanceof Error ? error.message : m.common_could_not_delete());
     }
   }
 
   return (
     <main className="mx-auto flex w-full max-w-4xl flex-col gap-4 p-4">
       <div className="flex items-center justify-between">
-        <h1 className="font-semibold">Variables</h1>
-        {canEdit && <Button onClick={() => setEditing("new")}>New variable</Button>}
+        <h1 className="font-semibold">{m.variables_title()}</h1>
+        {canEdit && <Button onClick={() => setEditing("new")}>{m.variables_new()}</Button>}
       </div>
       <p className="text-muted-foreground">
-        Fixed values that workflows share. Read them with{" "}
-        <code className="font-mono text-xs">{"{{ $vars.name }}"}</code>. Workflows cannot change
-        them.
+        {m.variables_intro_before()} <code className="font-mono text-xs">{"{{ $vars.name }}"}</code>
+        . {m.variables_intro_after()}
       </p>
       {message && (
         <p role="alert" className="text-destructive">
@@ -68,15 +68,15 @@ function Variables() {
         </p>
       )}
       {variables.length === 0 ? (
-        <p className="text-muted-foreground">No variables yet.</p>
+        <p className="text-muted-foreground">{m.variables_empty()}</p>
       ) : (
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Key</TableHead>
-              <TableHead>Type</TableHead>
-              <TableHead>Value</TableHead>
-              <TableHead>Description</TableHead>
+              <TableHead>{m.variables_key()}</TableHead>
+              <TableHead>{m.common_type()}</TableHead>
+              <TableHead>{m.variables_value()}</TableHead>
+              <TableHead>{m.common_description()}</TableHead>
               <TableHead />
             </TableRow>
           </TableHeader>
@@ -93,10 +93,10 @@ function Variables() {
                   {canEdit && (
                     <>
                       <Button variant="ghost" onClick={() => setEditing(v)}>
-                        Edit
+                        {m.common_edit()}
                       </Button>
                       <Button variant="ghost" onClick={() => remove(v)}>
-                        Delete
+                        {m.common_delete()}
                       </Button>
                     </>
                   )}

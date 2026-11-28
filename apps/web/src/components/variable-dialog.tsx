@@ -17,6 +17,7 @@ import {
   Textarea,
 } from "@zerodot/ui";
 import { type FormEvent, useState } from "react";
+import { m } from "../lib/i18n";
 import type { Json } from "../lib/json";
 import { createVariableFn, updateVariableFn } from "../server/settings-fns";
 
@@ -59,12 +60,12 @@ export function VariableDialog({
       const n = Number(text);
       return text.trim() !== "" && Number.isFinite(n)
         ? { value: n }
-        : { problem: "Enter a number" };
+        : { problem: m.variable_enter_number() };
     }
     try {
       return { value: JSON.parse(text) as Json };
     } catch {
-      return { problem: "This is not valid JSON" };
+      return { problem: m.variable_invalid_json() };
     }
   }
 
@@ -84,7 +85,7 @@ export function VariableDialog({
       onSaved();
       onClose();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not save");
+      setError(caught instanceof Error ? caught.message : m.settings_save_failed());
     } finally {
       setPending(false);
     }
@@ -94,11 +95,11 @@ export function VariableDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>{existing ? "Edit variable" : "New variable"}</DialogTitle>
+          <DialogTitle>{existing ? m.variable_edit_title() : m.variables_new()}</DialogTitle>
         </DialogHeader>
         <form onSubmit={onSubmit} className="flex flex-col gap-3">
           <Field>
-            <FieldLabel htmlFor="variable-key">Key</FieldLabel>
+            <FieldLabel htmlFor="variable-key">{m.variables_key()}</FieldLabel>
             <Input
               id="variable-key"
               value={key}
@@ -109,7 +110,7 @@ export function VariableDialog({
             />
           </Field>
           <Field>
-            <FieldLabel htmlFor="variable-type">Type</FieldLabel>
+            <FieldLabel htmlFor="variable-type">{m.common_type()}</FieldLabel>
             <Select value={type} onValueChange={(value) => value && setType(value as VariableType)}>
               <SelectTrigger id="variable-type">
                 <SelectValue />
@@ -124,7 +125,7 @@ export function VariableDialog({
             </Select>
           </Field>
           <Field>
-            <FieldLabel htmlFor="variable-value">Value</FieldLabel>
+            <FieldLabel htmlFor="variable-value">{m.variables_value()}</FieldLabel>
             {type === "boolean" ? (
               <Switch id="variable-value" checked={flag} onCheckedChange={setFlag} />
             ) : type === "json" ? (
@@ -145,16 +146,14 @@ export function VariableDialog({
             )}
           </Field>
           <Field>
-            <FieldLabel htmlFor="variable-description">Description</FieldLabel>
+            <FieldLabel htmlFor="variable-description">{m.common_description()}</FieldLabel>
             <Input
               id="variable-description"
               value={description}
               onChange={(event) => setDescription(event.target.value)}
             />
           </Field>
-          <p className="text-muted-foreground">
-            Not for secrets. Values show in the UI and in run data. Use a credential for a secret.
-          </p>
+          <p className="text-muted-foreground">{m.variable_not_for_secrets()}</p>
           {error && (
             <p role="alert" className="text-destructive">
               {error}
@@ -162,10 +161,10 @@ export function VariableDialog({
           )}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" onClick={onClose}>
-              Cancel
+              {m.common_cancel()}
             </Button>
             <Button type="submit" disabled={pending}>
-              Save
+              {m.common_save()}
             </Button>
           </div>
         </form>

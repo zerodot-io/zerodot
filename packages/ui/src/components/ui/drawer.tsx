@@ -2,6 +2,7 @@ import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import * as React from "react";
 import { Drawer as DrawerPrimitive } from "vaul";
+import { useUiLabels } from "../../lib/labels";
 import { cn } from "../../lib/utils";
 import { Button } from "./button";
 
@@ -44,6 +45,7 @@ function DrawerContent({
   showCloseButton = true,
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Content> & { showCloseButton?: boolean }) {
+  const { close } = useUiLabels();
   const [content, setContent] = React.useState<HTMLDivElement | null>(null);
   const timer = React.useRef<ReturnType<typeof setTimeout>>(undefined);
   // The same step back as vaul NestedRoot.
@@ -89,7 +91,7 @@ function DrawerContent({
           <DrawerPrimitive.Close asChild>
             <Button variant="ghost" className="absolute top-3 right-2" size="icon-xs">
               <HugeiconsIcon icon={Cancel01Icon} />
-              <span className="sr-only">Close</span>
+              <span className="sr-only">{close}</span>
             </Button>
           </DrawerPrimitive.Close>
         )}

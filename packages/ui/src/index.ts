@@ -10,6 +10,7 @@ export * from "./components/ui/label";
 export * from "./components/ui/logo";
 export * from "./components/ui/popover";
 export * from "./components/ui/separator";
+export * from "./lib/labels";
 export * from "./lib/use-mobile";
 export * from "./lib/utils";
 
