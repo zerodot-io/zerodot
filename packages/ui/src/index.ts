@@ -17,6 +17,7 @@ export * from "./lib/utils";
 export const PROJECT_LABEL = "project";
 export * from "./components/ui/alert-dialog";
 export * from "./components/ui/badge";
+export * from "./components/ui/checkbox";
 export * from "./components/ui/dialog";
 export * from "./components/ui/drawer";
 export * from "./components/ui/empty";

@@ -6,6 +6,7 @@ import {
   Copy01Icon,
   Delete02Icon,
   Download01Icon,
+  FolderTransferIcon,
   LinkSquare02Icon,
   MoreVerticalIcon,
   PlusSignIcon,
@@ -17,6 +18,7 @@ import { createFileRoute, Link, redirect, useRouter } from "@tanstack/react-rout
 import {
   Badge,
   Button,
+  Checkbox,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -42,6 +44,7 @@ import { Bar, BarChart, BarXAxis, ChartTooltip, Grid, LineSparkline } from "@zer
 import { type ReactNode, useState } from "react";
 import { ConfirmDialog } from "../components/confirm-dialog";
 import { ImportDialog, type ImportResult } from "../components/import-dialog";
+import { MoveDialog } from "../components/move-dialog";
 import { ShareDialog } from "../components/share-dialog";
 import { FEED_TOOLTIP, TooltipPanel } from "../components/tooltip-panel";
 import { formatAge } from "../lib/admin-format";
@@ -162,7 +165,7 @@ function Glance({ children }: { children: ReactNode }) {
 function Workflows() {
   const { workflows, insights } = Route.useLoaderData();
   const { projectSlug } = Route.useParams();
-  const { project } = Route.useRouteContext();
+  const { project, projects } = Route.useRouteContext();
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -170,6 +173,9 @@ function Workflows() {
   const [sharing, setSharing] = useState<{ id: string; name: string } | null>(null);
   const [toDelete, setToDelete] = useState<{ id: string; name: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [moving, setMoving] = useState<{ id: string; name: string }[] | null>(null);
+  const targets = projects.filter((p) => p.slug !== projectSlug);
 
   const [query, setQuery] = useState("");
   const [view, setView] = useState<View>("all");
@@ -273,6 +279,18 @@ function Workflows() {
           return a.name.localeCompare(b.name);
       }
     });
+
+  const visibleIds = visible.map((w) => w.id);
+  const chosen = visible.filter((w) => selected.has(w.id));
+  const allChosen = visible.length > 0 && chosen.length === visible.length;
+  const toggleOne = (id: string, on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  const toggleAll = (on: boolean) => setSelected(on ? new Set(visibleIds) : new Set());
 
   const series = insights?.series ?? [];
   // A flat line for a workflow that did not run, so the rows stay aligned.
@@ -570,128 +588,169 @@ function Workflows() {
           </EmptyHeader>
         </Empty>
       ) : (
-        <ul className="divide-y overflow-hidden rounded-xl border">
-          {visible.map((w) => {
-            const row = rows.get(w.id);
-            const on = isActive(w);
-            const trend = row?.trend ?? idleTrend;
-            const ran = (row?.runs ?? 0) > 0;
-            return (
-              <li
-                key={w.id}
-                className="group flex items-center transition-colors hover:bg-muted/50"
-              >
-                <Link
-                  to="/p/$projectSlug/workflows/$workflowId"
-                  params={{ projectSlug, workflowId: w.id }}
-                  className="flex min-w-0 flex-1 items-center justify-between gap-6 py-4 pl-5"
+        <div className="flex flex-col gap-2">
+          {targets.length > 0 && (
+            <div className="flex min-h-8 items-center gap-3 px-5">
+              <Checkbox
+                aria-label="Select all workflows"
+                checked={allChosen}
+                indeterminate={chosen.length > 0 && !allChosen}
+                onCheckedChange={(on) => toggleAll(on)}
+              />
+              <span className="text-muted-foreground">
+                {chosen.length > 0 ? `${chosen.length} selected` : "Select all"}
+              </span>
+              {chosen.length > 0 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setMoving(chosen.map((w) => ({ id: w.id, name: w.name })))}
                 >
-                  <span className="flex min-w-0 flex-col gap-1.5">
-                    <span className="flex items-center gap-2">
-                      <span
-                        role="img"
-                        aria-label={on ? "Active" : "Inactive"}
-                        className={`size-1.5 shrink-0 rounded-full ${on ? "bg-emerald-500" : "bg-muted-foreground/40"}`}
-                      />
-                      <span className={`truncate font-medium ${on ? "" : "text-muted-foreground"}`}>
-                        {w.name}
-                      </span>
-                      {w.tags.map((tag) => (
-                        <Badge key={tag} variant="outline">
-                          {tag}
-                        </Badge>
-                      ))}
-                    </span>
-                    {w.description && (
-                      <span className="truncate text-muted-foreground">{w.description}</span>
-                    )}
-                  </span>
-                  <span
-                    className="w-20 shrink-0"
-                    title={
-                      row?.lastRunAt
-                        ? `${row.runs} runs, ${row.failed} failed, last ${formatAge(now - row.lastRunAt.getTime())} ago`
-                        : undefined
-                    }
+                  <HugeiconsIcon icon={FolderTransferIcon} />
+                  Move to project
+                </Button>
+              )}
+            </div>
+          )}
+          <ul className="divide-y overflow-hidden rounded-xl border">
+            {visible.map((w) => {
+              const row = rows.get(w.id);
+              const on = isActive(w);
+              const trend = row?.trend ?? idleTrend;
+              const ran = (row?.runs ?? 0) > 0;
+              return (
+                <li
+                  key={w.id}
+                  className="group flex items-center transition-colors hover:bg-muted/50"
+                >
+                  {targets.length > 0 && (
+                    <Checkbox
+                      aria-label={`Select ${w.name}`}
+                      className="ml-5"
+                      checked={selected.has(w.id)}
+                      onCheckedChange={(next) => toggleOne(w.id, next)}
+                    />
+                  )}
+                  <Link
+                    to="/p/$projectSlug/workflows/$workflowId"
+                    params={{ projectSlug, workflowId: w.id }}
+                    className="flex min-w-0 flex-1 items-center justify-between gap-6 py-4 pl-5"
                   >
-                    {ran && (
-                      <LineSparkline
-                        data={trend.map((runs) => ({ runs }))}
-                        dataKey="runs"
-                        width={80}
-                        height={20}
-                        color="var(--chart-positive)"
-                        aria-label={`Runs for each hour: ${trend.join(", ")}`}
-                      />
-                    )}
-                  </span>
-                </Link>
-                <div className="flex items-center gap-4 px-5">
-                  <Switch
-                    aria-label={`${on ? "Turn off" : "Turn on"} ${w.name}`}
-                    checked={on}
-                    onCheckedChange={(next) => void onToggle(w.id, next, w.published)}
-                  />
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      aria-label={`More actions for ${w.name}`}
-                      title="More"
-                      className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+                    <span className="flex min-w-0 flex-col gap-1.5">
+                      <span className="flex items-center gap-2">
+                        <span
+                          role="img"
+                          aria-label={on ? "Active" : "Inactive"}
+                          className={`size-1.5 shrink-0 rounded-full ${on ? "bg-emerald-500" : "bg-muted-foreground/40"}`}
+                        />
+                        <span
+                          className={`truncate font-medium ${on ? "" : "text-muted-foreground"}`}
+                        >
+                          {w.name}
+                        </span>
+                        {w.tags.map((tag) => (
+                          <Badge key={tag} variant="outline">
+                            {tag}
+                          </Badge>
+                        ))}
+                      </span>
+                      {w.description && (
+                        <span className="truncate text-muted-foreground">{w.description}</span>
+                      )}
+                    </span>
+                    <span
+                      className="w-20 shrink-0"
+                      title={
+                        row?.lastRunAt
+                          ? `${row.runs} runs, ${row.failed} failed, last ${formatAge(now - row.lastRunAt.getTime())} ago`
+                          : undefined
+                      }
                     >
-                      <HugeiconsIcon icon={MoreVerticalIcon} className="size-4" />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem
-                        onClick={() =>
-                          void router.navigate({
-                            to: "/p/$projectSlug/workflows/$workflowId",
-                            params: { projectSlug, workflowId: w.id },
-                          })
-                        }
+                      {ran && (
+                        <LineSparkline
+                          data={trend.map((runs) => ({ runs }))}
+                          dataKey="runs"
+                          width={80}
+                          height={20}
+                          color="var(--chart-positive)"
+                          aria-label={`Runs for each hour: ${trend.join(", ")}`}
+                        />
+                      )}
+                    </span>
+                  </Link>
+                  <div className="flex items-center gap-4 px-5">
+                    <Switch
+                      aria-label={`${on ? "Turn off" : "Turn on"} ${w.name}`}
+                      checked={on}
+                      onCheckedChange={(next) => void onToggle(w.id, next, w.published)}
+                    />
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        aria-label={`More actions for ${w.name}`}
+                        title="More"
+                        className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
                       >
-                        <HugeiconsIcon icon={LinkSquare02Icon} />
-                        Open
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        onClick={() =>
-                          void router.navigate({
-                            to: "/p/$projectSlug/runs",
-                            params: { projectSlug },
-                            search: { wf: w.id },
-                          })
-                        }
-                      >
-                        <HugeiconsIcon icon={Clock01Icon} />
-                        View runs
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem onClick={() => void onDuplicate(w.id, w.name)}>
-                        <HugeiconsIcon icon={Copy01Icon} />
-                        Duplicate
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => void onExport(w.id, w.name)}>
-                        <HugeiconsIcon icon={Download01Icon} />
-                        Export
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => setSharing({ id: w.id, name: w.name })}>
-                        <HugeiconsIcon icon={Share08Icon} />
-                        Share
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        variant="destructive"
-                        onClick={() => setToDelete({ id: w.id, name: w.name })}
-                      >
-                        <HugeiconsIcon icon={Delete02Icon} />
-                        Delete
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                        <HugeiconsIcon icon={MoreVerticalIcon} className="size-4" />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem
+                          onClick={() =>
+                            void router.navigate({
+                              to: "/p/$projectSlug/workflows/$workflowId",
+                              params: { projectSlug, workflowId: w.id },
+                            })
+                          }
+                        >
+                          <HugeiconsIcon icon={LinkSquare02Icon} />
+                          Open
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() =>
+                            void router.navigate({
+                              to: "/p/$projectSlug/runs",
+                              params: { projectSlug },
+                              search: { wf: w.id },
+                            })
+                          }
+                        >
+                          <HugeiconsIcon icon={Clock01Icon} />
+                          View runs
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onClick={() => void onDuplicate(w.id, w.name)}>
+                          <HugeiconsIcon icon={Copy01Icon} />
+                          Duplicate
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => void onExport(w.id, w.name)}>
+                          <HugeiconsIcon icon={Download01Icon} />
+                          Export
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => setSharing({ id: w.id, name: w.name })}>
+                          <HugeiconsIcon icon={Share08Icon} />
+                          Share
+                        </DropdownMenuItem>
+                        {targets.length > 0 && (
+                          <DropdownMenuItem onClick={() => setMoving([{ id: w.id, name: w.name }])}>
+                            <HugeiconsIcon icon={FolderTransferIcon} />
+                            Move to project
+                          </DropdownMenuItem>
+                        )}
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          variant="destructive"
+                          onClick={() => setToDelete({ id: w.id, name: w.name })}
+                        >
+                          <HugeiconsIcon icon={Delete02Icon} />
+                          Delete
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       )}
 
       {importing && (
@@ -699,6 +758,18 @@ function Workflows() {
           projectSlug={projectSlug}
           onClose={() => setImporting(false)}
           onImported={(result) => void onImported(result)}
+        />
+      )}
+      {moving && (
+        <MoveDialog
+          projectSlug={projectSlug}
+          targets={targets}
+          workflows={moving}
+          onClose={() => setMoving(null)}
+          onMoved={async () => {
+            setSelected(new Set());
+            await router.invalidate();
+          }}
         />
       )}
       {sharing && (

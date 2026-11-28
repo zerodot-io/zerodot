@@ -469,6 +469,82 @@ export const deleteWorkflowFn = createServerFn({ method: "POST" })
     return plain(deleteWorkflow(ctx, data.workflowId));
   });
 
+const moveInput = slugInput.extend({
+  targetSlug: z.string().min(1),
+  workflowIds: z.array(z.string().uuid()).min(1).max(500),
+});
+
+/** The user and both projects of a move. The user must be a member of both. */
+async function moveContext(data: z.infer<typeof moveInput>) {
+  const { requireProject, projectsFor } = await import("./session.server");
+  const ctx = await requireProject(data.projectSlug);
+  if (!ctx) throw new Error("Not found");
+  const target = (await projectsFor(ctx.user.id)).find((p) => p.slug === data.targetSlug);
+  if (!target) throw new Error("Not found");
+  return {
+    ctx,
+    target,
+    input: {
+      userId: ctx.user.id,
+      sourceOrganizationId: ctx.project.organizationId,
+      targetOrganizationId: target.organizationId,
+      workflowIds: data.workflowIds,
+    },
+  };
+}
+
+/** A move error that the user can fix gets its message in the browser. */
+async function moveErrors<T>(work: Promise<T>): Promise<T> {
+  const { MoveError } = await import("@zerodot/db");
+  try {
+    return await work;
+  } catch (error) {
+    if (error instanceof MoveError) throw new Error(error.message);
+    throw error;
+  }
+}
+
+/** What the target project lacks for the workflows that move. Changes nothing. */
+export const previewMoveFn = createServerFn({ method: "POST" })
+  .validator(moveInput)
+  .handler(async ({ data }) => {
+    const { ctx, input } = await moveContext(data);
+    const { previewWorkflowMove } = await import("@zerodot/db");
+    return moveErrors(previewWorkflowMove(ctx.db, input));
+  });
+
+/**
+ * Moves workflows to another project. Active workflows are turned off first, so their schedulers
+ * and external webhooks stop. Then one transaction moves the rows.
+ */
+export const moveWorkflowsFn = createServerFn({ method: "POST" })
+  .validator(moveInput)
+  .handler(async ({ data }) => {
+    const { ctx, target, input } = await moveContext(data);
+    const { previewWorkflowMove, moveWorkflows } = await import("@zerodot/db");
+    // The preview checks the user and the ids. Nothing is turned off when a check fails.
+    const preview = await moveErrors(previewWorkflowMove(ctx.db, input));
+    const service = await serviceContext(data.projectSlug);
+    const { setWorkflowActive } = await import("@zerodot/server/api/service.server");
+    const wasActive = preview.workflows.filter((p) => p.active);
+    for (const w of wasActive) await plain(setWorkflowActive(service, w.workflowId, false));
+    let moved: string[];
+    try {
+      ({ moved } = await moveErrors(moveWorkflows(ctx.db, input)));
+    } catch (error) {
+      if (wasActive.length === 0) throw error;
+      const reason = error instanceof Error ? error.message : "The move failed";
+      throw new Error(
+        `${wasActive.length} active workflows were turned off. They were not moved. ${reason}`,
+      );
+    }
+    return {
+      moved,
+      target: { slug: target.slug, name: target.name },
+      wasActive: wasActive.length,
+    };
+  });
+
 const testTargetInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("to"), nodeId: z.string().min(1) }),
   z.object({
