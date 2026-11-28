@@ -11,6 +11,7 @@
       "!packages/ui/src/styles.css",
       "!packages/ui/src/components/charts",
       "!**/node_modules",
+      "!**/.zerodot",
       "!pnpm-lock.yaml",
       "!packages/db/drizzle/meta"
     ]
