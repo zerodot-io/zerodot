@@ -864,6 +864,142 @@ describe("public API", { skip: !url }, () => {
     });
   });
 
+  describe("wait for setup", () => {
+    const hook = (credentialId: string | null = null) => ({
+      schema: 1,
+      nodes: [
+        {
+          id: "w",
+          type: "trigger.webhook",
+          name: "Hook",
+          position: { x: 0, y: 0 },
+          config: { authentication: "basic" },
+          credentialId,
+        },
+      ],
+      edges: [],
+    });
+
+    it("is ready at once when nothing is missing", async () => {
+      const created = await call("POST", "/workflows", {
+        key: memberKey,
+        body: { name: "Ready", graph: graph() },
+      });
+      const started = Date.now();
+      const result = await call("GET", `/workflows/${created.json.id}/wait-for-setup`, {
+        key: memberKey,
+      });
+      assert.equal(result.status, 200);
+      assert.equal(result.json.ready, true);
+      assert.ok(Date.now() - started < 1500, "must not wait when ready");
+      assert.deepEqual(result.json.missing, { nodeTypes: [], credentials: [] });
+      assert.match(String(result.json.next), /test_workflow/);
+    });
+
+    it("is not ready after the timeout, with the credential link", async () => {
+      const created = await call("POST", "/workflows", {
+        key: memberKey,
+        body: { name: "Not ready", graph: hook() },
+      });
+      const result = await call(
+        "GET",
+        `/workflows/${created.json.id}/wait-for-setup?timeoutSeconds=1`,
+        { key: memberKey },
+      );
+      assert.equal(result.status, 200);
+      assert.equal(result.json.ready, false);
+      const missing = result.json.missing as { credentials: Json[]; nodeTypes: Json[] };
+      assert.equal(missing.credentials.length, 1);
+      assert.equal(missing.credentials[0]?.credentialType, "http.basic");
+      assert.match(String(missing.credentials[0]?.url), /credentials\?new=http\.basic/);
+      assert.match(String(result.json.next), /wait_for_setup/);
+    });
+
+    it("becomes ready when the credential is added during the wait", async () => {
+      const created = await call("POST", "/workflows", {
+        key: adminKey,
+        body: { name: "Soon ready", graph: hook() },
+      });
+      const id = String(created.json.id);
+      const credential = await call("POST", "/credentials", {
+        key: adminKey,
+        body: { name: "Soon", type: "http.basic", fields: { username: "u", password: "p" } },
+      });
+      const waiting = call("GET", `/workflows/${id}/wait-for-setup?timeoutSeconds=10`, {
+        key: adminKey,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await setNodeCredential(
+        createContext(services, {
+          organizationId: "o1",
+          role: "admin",
+          userId: null,
+          apiKeyId: null,
+        }),
+        id,
+        "w",
+        String(credential.json.id),
+      );
+      const result = await waiting;
+      assert.equal(result.json.ready, true);
+    });
+
+    it("reports a node type that is not installed, and works as an MCP tool", async () => {
+      const created = await call("POST", "/workflows", {
+        key: memberKey,
+        body: { name: "Missing type", graph: graph() },
+      });
+      const id = String(created.json.id);
+      const g = graph();
+      const second = g.nodes[1];
+      if (second) second.type = "not.installed";
+      await forOrganization(handle.db, "o1").workflows.saveDraft(id, g);
+      const response = await handleMcp(
+        services,
+        new Request(`${BASE}/mcp`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            authorization: `Bearer ${memberKey}`,
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "wait_for_setup", arguments: { id, timeoutSeconds: 1 } },
+          }),
+        }),
+      );
+      const reply = JSON.parse(await response.text()) as {
+        result: { isError?: boolean; content: { text: string }[] };
+      };
+      assert.equal(reply.result.isError, undefined);
+      const data = JSON.parse(reply.result.content[0]?.text ?? "null") as {
+        ready: boolean;
+        missing: { nodeTypes: { type: string; message: string }[] };
+      };
+      assert.equal(data.ready, false);
+      assert.equal(data.missing.nodeTypes[0]?.type, "not.installed");
+      assert.ok(data.missing.nodeTypes[0]?.message);
+    });
+
+    it("needs the workflow to exist and a valid timeout", async () => {
+      const none = await call(
+        "GET",
+        "/workflows/00000000-0000-4000-8000-000000000000/wait-for-setup",
+        { key: memberKey },
+      );
+      assert.equal(none.status, 404);
+      const bad = await call(
+        "GET",
+        "/workflows/00000000-0000-4000-8000-000000000000/wait-for-setup?timeoutSeconds=99",
+        { key: memberKey },
+      );
+      assert.equal(bad.status, 400);
+    });
+  });
+
   describe("MCP", () => {
     let id = 0;
     async function rpc(key: string | null, method: string, params: Json = {}) {

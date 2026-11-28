@@ -10,6 +10,7 @@ import {
   workflowExportSchema,
 } from "@zerodot/engine";
 import { z } from "zod";
+import { WAIT_DEFAULT_SECONDS, WAIT_MAX_SECONDS, WAIT_MIN_SECONDS } from "../setup-status";
 
 /** Shapes shared by the REST routes, the OpenAPI document, and the MCP tools. */
 
@@ -326,6 +327,41 @@ export const nodeType = z.object({
 
 export const nodeCatalogQuery = z.object({
   query: z.string().max(200).optional().describe("Words to look for. Empty lists the first 20."),
+});
+
+export const setupQuery = z.object({
+  timeoutSeconds: z.coerce
+    .number()
+    .int()
+    .min(WAIT_MIN_SECONDS)
+    .max(WAIT_MAX_SECONDS)
+    .default(WAIT_DEFAULT_SECONDS)
+    .describe("Seconds to wait for the setup. 1 to 55, default 45."),
+});
+
+export const setupResult = z.object({
+  ready: z.boolean(),
+  waitedSeconds: z.number(),
+  missing: z.object({
+    nodeTypes: z.array(
+      z.object({
+        type: z.string(),
+        package: z.string().optional(),
+        installUrl: z.string().optional(),
+        message: z.string(),
+      }),
+    ),
+    credentials: z.array(
+      z.object({
+        nodeId: z.string(),
+        nodeName: z.string(),
+        credentialType: z.string(),
+        url: z.string(),
+        message: z.string(),
+      }),
+    ),
+  }),
+  next: z.string().describe("What to do next"),
 });
 
 export const nodeCatalogResult = z.object({

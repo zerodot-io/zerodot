@@ -23,7 +23,13 @@ import * as s from "./schemas";
  */
 
 type Query = Record<string, string | string[]>;
-type Call = { params?: Record<string, string>; query?: Query; body?: unknown };
+type Call = {
+  params?: Record<string, string>;
+  query?: Query;
+  body?: unknown;
+  /** Aborts the call when the client goes away. Routes read it from `request.signal`. */
+  signal?: AbortSignal;
+};
 
 function routeFor(method: Route["method"], path: string): Route {
   const found = routes.find((r) => r.method === method && r.path === path);
@@ -39,7 +45,7 @@ async function invoke(ctx: ApiContext, method: Route["method"], path: string, ca
     params: call.params ?? {},
     query: call.query ?? {},
     body: call.body,
-    request: new Request("http://zerodot.invalid/mcp"),
+    request: new Request("http://zerodot.invalid/mcp", { signal: call.signal }),
   };
   const result = await route.run(ctx, raw);
   if (result instanceof Reply) return result.body;
@@ -64,7 +70,7 @@ type Tool = {
   /** Needs the `admin` role. Other keys do not see the tool. */
   admin: boolean;
   readOnly: boolean;
-  call(ctx: ApiContext, args: unknown): Promise<unknown>;
+  call(ctx: ApiContext, args: unknown, signal?: AbortSignal): Promise<unknown>;
 };
 
 function tool<S extends z.ZodRawShape>(def: {
@@ -73,7 +79,7 @@ function tool<S extends z.ZodRawShape>(def: {
   shape: S;
   admin?: boolean;
   readOnly?: boolean;
-  call(ctx: ApiContext, args: z.output<z.ZodObject<S>>): Promise<unknown>;
+  call(ctx: ApiContext, args: z.output<z.ZodObject<S>>, signal?: AbortSignal): Promise<unknown>;
 }): Tool {
   const schema = z.object(def.shape);
   return {
@@ -82,7 +88,7 @@ function tool<S extends z.ZodRawShape>(def: {
     shape: def.shape,
     admin: def.admin ?? false,
     readOnly: def.readOnly ?? false,
-    call: (ctx, args) => def.call(ctx, schema.parse(args)),
+    call: (ctx, args, signal) => def.call(ctx, schema.parse(args), signal),
   };
 }
 
@@ -118,7 +124,7 @@ export const tools: Tool[] = [
       "Create a workflow. Send a `graph` to set the draft. The graph is checked against " +
       "the node types (use list_node_types and get_node_type to build a valid one). " +
       "`warnings` in the answer list nodes that need a credential and have none: give each " +
-      "`url` to the user, who adds the credential there. You cannot create credentials.",
+      "`url` to the user, who adds the credential there. Then call wait_for_setup. You cannot create credentials.",
     shape: s.workflowCreate.shape,
     call: (ctx, args) => invoke(ctx, "POST", "/workflows", { body: args }),
   }),
@@ -128,12 +134,31 @@ export const tools: Tool[] = [
       "Replace the draft graph of a workflow. The graph is checked against the node types. " +
       "The answer has `warnings` for nodes that need a credential and have none: the draft is " +
       "saved anyway. Give each warning `url` to the user, who adds the credential there. " +
-      "Never ask the user for a secret in the chat.",
+      "Then call wait_for_setup. Never ask the user for a secret in the chat.",
     shape: { ...idShape, graph: s.workflowCreate.shape.graph.unwrap() },
     call: (ctx, args) =>
       invoke(ctx, "PATCH", "/workflows/:id", {
         params: { id: args.id },
         body: { graph: args.graph },
+      }),
+  }),
+  tool({
+    name: "wait_for_setup",
+    description:
+      "Call this after you give the user an install or credential link. It waits until the " +
+      "user finishes. If ready is false, call it again, up to 10 times, then stop and tell " +
+      "the user. It holds up to `timeoutSeconds` (default 45). When ready is true, continue " +
+      "with the work: do not ask the user to say that they are done. Read only.",
+    shape: {
+      ...idShape,
+      timeoutSeconds: s.setupQuery.shape.timeoutSeconds.optional(),
+    },
+    readOnly: true,
+    call: (ctx, args, signal) =>
+      invoke(ctx, "GET", "/workflows/:id/wait-for-setup", {
+        params: { id: args.id },
+        query: toQuery({ timeoutSeconds: args.timeoutSeconds }),
+        signal,
       }),
   }),
   tool({
@@ -321,7 +346,7 @@ export const tools: Tool[] = [
     description:
       "Search node packages that are not installed yet (main catalog and community registries). " +
       "Call it when a node type is missing from list_node_types. Read only: you cannot install. " +
-      "Give the installUrl to the user: an instance admin installs the package.",
+      "Give the installUrl to the user: an instance admin installs the package. Then call wait_for_setup.",
     shape: { query: s.nodeCatalogQuery.shape.query },
     readOnly: true,
     call: (ctx, args) =>
@@ -459,10 +484,10 @@ export function createMcpServer(ctx: ApiContext): McpServer {
         inputSchema: def.shape,
         annotations: { readOnlyHint: def.readOnly, destructiveHint: false },
       },
-      async (args) => {
+      async (args, extra) => {
         const startedAt = Date.now();
         try {
-          const result = await def.call(ctx, args);
+          const result = await def.call(ctx, args, extra.signal);
           log(ctx, def.name, startedAt, true);
           return { content: [{ type: "text" as const, text: text(result) }] };
         } catch (error) {

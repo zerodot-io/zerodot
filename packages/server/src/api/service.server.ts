@@ -22,6 +22,15 @@ import {
 import { ZodError } from "zod";
 import { type CredentialWarning, credentialWarning } from "../credential-link";
 import { missingTypeHelp } from "../node-lookup.server";
+import {
+  clampWaitSeconds,
+  createWaitCounter,
+  nextStep,
+  plainTypeMessage,
+  uninstalledTypes,
+  WAIT_MAX_PER_KEY,
+  WAIT_POLL_MS,
+} from "../setup-status";
 import { fetchSharedFile, ShareFetchError } from "../share-fetch";
 import { hashSharePassword } from "../share-password";
 import type { ApiContext } from "./context.server";
@@ -141,6 +150,111 @@ export async function credentialWarnings(
   return findMissingCredentials(graph, registry, existing)
     .filter((m) => !only || only.has(m.nodeId))
     .map((m) => credentialWarning(m, ctx.services.baseUrl, slug ?? "", workflowId));
+}
+
+const waitCounter = createWaitCounter(WAIT_MAX_PER_KEY);
+
+export type SetupStatus = {
+  ready: boolean;
+  waitedSeconds: number;
+  missing: {
+    nodeTypes: {
+      type: string;
+      package?: string;
+      installUrl?: string;
+      message: string;
+    }[];
+    credentials: {
+      nodeId: string;
+      nodeName: string;
+      credentialType: string;
+      url: string;
+      message: string;
+    }[];
+  };
+  next: string;
+};
+
+/**
+ * Waits until the draft has every node type installed and every credential set, or the timeout
+ * passes. Read only. It reads the draft and the credentials every 2 seconds, and holds no
+ * database connection between two reads. The node types come from the live registry. The
+ * catalog is read once, at the end, and only when something is still missing. The wait ends
+ * when `signal` aborts.
+ */
+export async function waitForSetup(
+  ctx: ApiContext,
+  workflowId: string,
+  timeoutSeconds: number | undefined,
+  signal?: AbortSignal,
+): Promise<SetupStatus> {
+  const seconds = clampWaitSeconds(timeoutSeconds);
+  const keyName = ctx.principal.apiKeyId ?? `user:${ctx.principal.userId ?? "none"}`;
+  const release = waitCounter.acquire(keyName);
+  if (!release) {
+    throw new ApiError(
+      429,
+      "too_many_waits",
+      `This key has ${WAIT_MAX_PER_KEY} waits open. Wait for one to end, then try again`,
+      { retryAfterSeconds: 5 },
+    );
+  }
+  const startedAt = Date.now();
+  const deadline = startedAt + seconds * 1000;
+  try {
+    for (;;) {
+      const wf = await requireWorkflow(ctx, workflowId);
+      const graph = graphSchema.parse(wf.draftGraph);
+      const types = uninstalledTypes(graph, (type) => registry.has(type));
+      const credentials = await credentialWarnings(ctx, workflowId, graph);
+      const ready = types.length === 0 && credentials.length === 0;
+      const left = deadline - Date.now();
+      if (ready || left <= 0 || signal?.aborted) {
+        return {
+          ready,
+          waitedSeconds: Math.round((Date.now() - startedAt) / 1000),
+          missing: {
+            nodeTypes: ready ? [] : await typeGaps(ctx, types),
+            credentials: credentials.map((c) => ({
+              nodeId: c.nodeId,
+              nodeName: c.nodeName,
+              credentialType: c.credentialType,
+              url: c.url,
+              message: c.message,
+            })),
+          },
+          next: nextStep(ready),
+        };
+      }
+      await sleep(Math.min(WAIT_POLL_MS, left), signal);
+    }
+  } finally {
+    release();
+  }
+}
+
+/** The help for node types that are not installed. One catalog read. A failed read gives plain text. */
+async function typeGaps(
+  ctx: ApiContext,
+  types: string[],
+): Promise<SetupStatus["missing"]["nodeTypes"]> {
+  if (types.length === 0) return [];
+  let found: Awaited<ReturnType<typeof missingTypeHelp>>["help"] = [];
+  try {
+    found = (await missingTypeHelp(ctx.services.db, ctx.services.baseUrl, types)).help;
+  } catch {
+    found = [];
+  }
+  return types.map((type) => {
+    const hit = found.find((item) => item.type === type);
+    if (!hit) return { type, message: plainTypeMessage(type) };
+    return {
+      type,
+      package: hit.package.name,
+      ...(hit.package.installUrl ? { installUrl: hit.package.installUrl } : {}),
+      message: hit.message,
+    };
+  });
 }
 
 /**

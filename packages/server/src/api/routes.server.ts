@@ -46,6 +46,7 @@ import {
   startTestRun,
   updateWorkflowShare,
   type WorkflowShare,
+  waitForSetup,
 } from "./service.server";
 
 const iso = (d: Date) => d.toISOString();
@@ -242,6 +243,19 @@ const workflows: Route[] = [
     params: s.idParam,
     response: s.workflowDetail,
     handler: (ctx, { params }) => workflowDetail(ctx, params.id),
+  }),
+  defineRoute({
+    method: "GET",
+    path: "/workflows/:id/wait-for-setup",
+    summary: "Wait until the draft has its node packages and credentials",
+    description:
+      "Read only. Holds the request, up to `timeoutSeconds` (default 45, at most 55), until every node type of the draft is installed and every node that needs a credential has one. `missing` lists what is left, with the install and credential links. `ready: false` means the time ended: call it again. A key can have 3 waits open at once.",
+    tag: "Workflows",
+    params: s.idParam,
+    query: s.setupQuery,
+    response: s.setupResult,
+    handler: (ctx, { params, query, request }) =>
+      waitForSetup(ctx, params.id, query.timeoutSeconds, request.signal),
   }),
   defineRoute({
     method: "PATCH",
