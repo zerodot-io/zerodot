@@ -11,13 +11,14 @@ import {
   Spinner,
 } from "@zerodot/ui";
 import type { ReactNode } from "react";
+import { m } from "../lib/i18n";
 
 /** Asks once before an action that is hard to undo. It stays open while the action runs. */
 export function ConfirmDialog({
   title,
   description,
   action,
-  cancel = "Cancel",
+  cancel,
   destructive = false,
   busy,
   onCancel,
@@ -40,7 +41,7 @@ export function ConfirmDialog({
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>{cancel}</AlertDialogCancel>
+          <AlertDialogCancel disabled={busy}>{cancel ?? m.common_cancel()}</AlertDialogCancel>
           <AlertDialogAction
             variant={destructive ? "destructive" : "default"}
             disabled={busy}

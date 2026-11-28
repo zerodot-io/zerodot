@@ -11,6 +11,7 @@ import {
   Input,
 } from "@zerodot/ui";
 import { type FormEvent, useState } from "react";
+import { m } from "../lib/i18n";
 
 function slugFor(name: string) {
   const base = name
@@ -25,7 +26,7 @@ function slugFor(name: string) {
 async function createProject(name: string): Promise<{ slug: string } | { error: string }> {
   const slug = slugFor(name);
   const { error } = await authClient.organization.create({ name: name.trim(), slug });
-  if (error) return { error: error.message ?? "Could not create the project" };
+  if (error) return { error: error.message ?? m.project_create_failed() };
   return { slug };
 }
 
@@ -66,8 +67,8 @@ export function NewProjectInput({
         autoFocus
         maxLength={60}
         disabled={pending}
-        aria-label="Project name"
-        placeholder="Project name"
+        aria-label={m.project_name()}
+        placeholder={m.project_name()}
         onChange={(event) => setName(event.target.value)}
         onKeyDown={(event) => {
           event.stopPropagation();
@@ -111,28 +112,28 @@ export function ProjectDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>New project</DialogTitle>
+          <DialogTitle>{m.project_new_title()}</DialogTitle>
         </DialogHeader>
         <form onSubmit={onSubmit} className="flex flex-col gap-3">
           <Field>
-            <FieldLabel htmlFor="project-name">Name</FieldLabel>
+            <FieldLabel htmlFor="project-name">{m.common_name()}</FieldLabel>
             <Input
               id="project-name"
               value={name}
               required
               autoFocus
               maxLength={60}
-              placeholder="Marketing"
+              placeholder={m.project_name_placeholder()}
               onChange={(event) => setName(event.target.value)}
             />
           </Field>
           {error && <p className="text-destructive">{error}</p>}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={onClose}>
-              Cancel
+              {m.common_cancel()}
             </Button>
             <Button type="submit" disabled={pending || name.trim() === ""}>
-              Create
+              {m.common_create()}
             </Button>
           </div>
         </form>

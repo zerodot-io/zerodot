@@ -5,6 +5,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { Button } from "@zerodot/ui";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { m } from "../lib/i18n";
 import { type Block, cleanReleaseNotes, type Inline, parseMarkdown } from "../lib/markdown";
 import { getUpdateFn } from "../server/fns";
 
@@ -130,24 +131,24 @@ export function UpdateNotice({ releases }: { releases: Release[] }) {
     <>
       {/* One box for the toast and the window. The width and the body rows morph between them. */}
       <section
-        aria-label={open ? "What's new" : "Update available"}
+        aria-label={open ? m.update_whats_new() : m.update_available_short()}
         inert={view === "closed"}
         className={`fixed right-4 bottom-10 z-50 flex max-w-[calc(100vw-2rem)] origin-bottom-right flex-col overflow-hidden rounded-xl bg-popover text-foreground shadow-elevation-xl ring-1 ring-foreground/10 transition-[width,opacity,translate,scale,visibility] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none ${open ? "w-96" : "w-72"} ${view === "closed" ? "invisible translate-y-2 scale-95 opacity-0" : ""}`}
       >
         <header className="flex items-center justify-between gap-2 py-1 pr-1 pl-3">
           <h2 role="status" className="truncate font-medium">
-            {open ? "What's new" : `Update available: v${latest.version}`}
+            {open ? m.update_whats_new() : m.about_update_available({ version: latest.version })}
           </h2>
           <span className="flex shrink-0 items-center gap-1">
             {!open && (
               <Button size="xs" variant="outline" onClick={() => setView("open")}>
-                View
+                {m.update_view()}
               </Button>
             )}
             <Button
               variant="ghost"
               size="icon-xs"
-              aria-label="Close"
+              aria-label={m.ui_close()}
               onClick={() => setView("closed")}
             >
               <HugeiconsIcon icon={Cancel01Icon} />
@@ -166,7 +167,7 @@ export function UpdateNotice({ releases }: { releases: Release[] }) {
       </section>
       <button
         type="button"
-        aria-label={`Update available: v${latest.version}`}
+        aria-label={m.about_update_available({ version: latest.version })}
         aria-expanded={open}
         onClick={() => setView((v) => (v === "closed" ? "toast" : "closed"))}
         className="fixed right-2 bottom-2 z-40 grid size-5 place-items-center"

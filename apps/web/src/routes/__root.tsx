@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
-import { Toaster, TooltipProvider } from "@zerodot/ui";
+import { Toaster, TooltipProvider, UiLabelsProvider } from "@zerodot/ui";
 import appCss from "../app.css?url";
+import { getLocale, m } from "../lib/i18n";
 import { getFeedbackWidgetFn } from "../server/feedback-fns";
 
 export const Route = createRootRoute({
@@ -11,7 +12,7 @@ export const Route = createRootRoute({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "zerodot" },
+      { title: m.app_title() },
     ],
     links: [
       { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
@@ -23,15 +24,24 @@ export const Route = createRootRoute({
 
 function RootDocument() {
   return (
-    <html lang="en">
+    <html lang={getLocale()}>
       <head>
         <HeadContent />
       </head>
       <body>
-        <TooltipProvider>
-          <Outlet />
-        </TooltipProvider>
-        <Toaster />
+        <UiLabelsProvider
+          labels={{
+            close: m.ui_close(),
+            loading: m.ui_loading(),
+            showOptions: m.ui_show_options(),
+            search: m.ui_search(),
+          }}
+        >
+          <TooltipProvider>
+            <Outlet />
+          </TooltipProvider>
+          <Toaster />
+        </UiLabelsProvider>
         <Scripts />
       </body>
     </html>

@@ -3,21 +3,27 @@
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { Button, Field, FieldLabel, Input } from "@zerodot/ui";
 import { type FormEvent, useState } from "react";
+import { MembersSection } from "../components/members-section";
 import { TimezoneSelect } from "../components/timezone-select";
+import { m } from "../lib/i18n";
+import { listMembersFn } from "../server/members-fns";
 import { getSettingsFn, setSettingsFn } from "../server/settings-fns";
 
 export const Route = createFileRoute("/p/$projectSlug/settings")({
-  head: () => ({ meta: [{ title: "Project settings · zerodot" }] }),
+  head: () => ({ meta: [{ title: m.title_page({ page: m.settings_title() }) }] }),
   loader: async ({ params }) => {
     const data = { projectSlug: params.projectSlug };
-    const settings = await getSettingsFn({ data });
-    return { settings };
+    const [settings, members] = await Promise.all([
+      getSettingsFn({ data }),
+      listMembersFn({ data }),
+    ]);
+    return { settings, members };
   },
   component: Settings,
 });
 
 function Settings() {
-  const { settings } = Route.useLoaderData();
+  const { settings, members } = Route.useLoaderData();
   const { projectSlug } = Route.useParams();
   const { project } = Route.useRouteContext();
   const router = useRouter();
@@ -31,7 +37,7 @@ function Settings() {
     setMessage(null);
     const value = days.trim() === "" ? null : Number(days);
     if (value !== null && (!Number.isInteger(value) || value < 1 || value > 3650)) {
-      setMessage("Enter a whole number from 1 to 3650, or leave the field empty");
+      setMessage(m.settings_retention_invalid());
       return;
     }
     try {
@@ -43,34 +49,33 @@ function Settings() {
         },
       });
       await router.invalidate();
-      setMessage("Saved");
+      setMessage(m.common_saved());
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not save");
+      setMessage(error instanceof Error ? error.message : m.settings_save_failed());
     }
   }
 
   return (
     <main className="mx-auto flex w-full max-w-2xl flex-col gap-8 px-6 py-8">
-      <h1 className="text-xl font-semibold tracking-tight">Project settings</h1>
+      <h1 className="text-xl font-semibold tracking-tight">{m.settings_title()}</h1>
       <form onSubmit={onSubmit} className="flex flex-col gap-4">
         <Field>
-          <FieldLabel htmlFor="run-retention">Keep production runs (days)</FieldLabel>
+          <FieldLabel htmlFor="run-retention">{m.settings_retention_label()}</FieldLabel>
           <Input
             id="run-retention"
             className="w-48"
             inputMode="numeric"
-            placeholder="Server default"
+            placeholder={m.settings_retention_placeholder()}
             value={days}
             disabled={!canEdit}
             onChange={(event) => setDays(event.target.value)}
           />
         </Field>
         <p className="max-w-prose text-pretty text-sm text-muted-foreground">
-          A daily job deletes finished production runs older than this. Test runs, insight rollups,
-          and data tables follow other rules. Leave the field empty to use the server default.
+          {m.settings_retention_help()}
         </p>
         <Field>
-          <FieldLabel htmlFor="project-timezone">Time zone</FieldLabel>
+          <FieldLabel htmlFor="project-timezone">{m.settings_timezone_label()}</FieldLabel>
           <TimezoneSelect
             id="project-timezone"
             value={timezone}
@@ -79,15 +84,13 @@ function Settings() {
           />
         </Field>
         <p className="max-w-prose text-pretty text-sm text-muted-foreground">
-          Schedule triggers use this time zone. A workflow or a Schedule node can use its own.
+          {m.settings_timezone_help()}
         </p>
         <div className="flex items-center gap-3">
           {canEdit ? (
-            <Button type="submit">Save</Button>
+            <Button type="submit">{m.common_save()}</Button>
           ) : (
-            <span className="text-muted-foreground">
-              Only an owner or an admin can change this.
-            </span>
+            <span className="text-muted-foreground">{m.settings_owner_only()}</span>
           )}
           {message && (
             <span role="status" className="text-muted-foreground">
@@ -96,6 +99,7 @@ function Settings() {
           )}
         </div>
       </form>
+      <MembersSection projectSlug={projectSlug} data={members} />
     </main>
   );
 }

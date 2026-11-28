@@ -13,15 +13,11 @@ import {
   ItemTitle,
   Logo,
 } from "@zerodot/ui";
+import { m } from "../lib/i18n";
 
 /** The page of a release on GitHub. */
 export const releaseUrl = (version: string) =>
   `https://github.com/zerodot-io/zerodot/releases/tag/v${version}`;
-
-const INFO: { label: string; value: string }[] = [
-  { label: "Version", value: __APP_VERSION__ },
-  { label: "License", value: "AGPL-3.0-only" },
-];
 
 /** The product name, the version, and the license. */
 export function AboutDialog({
@@ -34,7 +30,11 @@ export function AboutDialog({
   update?: string | null;
   onClose: () => void;
 }) {
-  const rows = [...INFO, { label: "Project", value: project }];
+  const rows = [
+    { label: m.about_version(), value: __APP_VERSION__ },
+    { label: m.about_license(), value: "AGPL-3.0-only" },
+    { label: m.about_project(), value: project },
+  ];
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-w-sm">
@@ -42,7 +42,7 @@ export function AboutDialog({
           <DialogTitle>
             <Logo className="text-xl" />
           </DialogTitle>
-          <DialogDescription>Minimal, self-hosted workflow automation.</DialogDescription>
+          <DialogDescription>{m.about_tagline()}</DialogDescription>
         </DialogHeader>
         <ItemGroup>
           {rows.map((row, i) => (
@@ -64,7 +64,7 @@ export function AboutDialog({
             rel="noopener noreferrer"
             className="text-sm font-medium underline underline-offset-4"
           >
-            Update available: v{update}
+            {m.about_update_available({ version: update })}
           </a>
         )}
       </DialogContent>

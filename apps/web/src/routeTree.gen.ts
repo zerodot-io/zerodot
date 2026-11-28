@@ -14,6 +14,7 @@ import { Route as HealthzRouteImport } from './routes/healthz'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
 import { Route as SystemRouteImport } from './routes/system'
+import { Route as InviteInvitationIdRouteImport } from './routes/invite.$invitationId'
 import { Route as PProjectSlugRouteImport } from './routes/p.$projectSlug'
 import { Route as ShareTokenRouteImport } from './routes/share.$token'
 import { Route as SystemNodesRouteImport } from './routes/system_.nodes'
@@ -52,6 +53,11 @@ const SignUpRoute = SignUpRouteImport.update({
 const SystemRoute = SystemRouteImport.update({
   id: '/system',
   path: '/system',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InviteInvitationIdRoute = InviteInvitationIdRouteImport.update({
+  id: '/invite/$invitationId',
+  path: '/invite/$invitationId',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PProjectSlugRoute = PProjectSlugRouteImport.update({
@@ -134,6 +140,7 @@ export interface FileRoutesByFullPath {
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
   '/system': typeof SystemRoute
+  '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/p/$projectSlug': typeof PProjectSlugRouteWithChildren
   '/share/$token': typeof ShareTokenRoute
   '/system/nodes': typeof SystemNodesRoute
@@ -155,6 +162,7 @@ export interface FileRoutesByTo {
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
   '/system': typeof SystemRoute
+  '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/p/$projectSlug': typeof PProjectSlugRouteWithChildren
   '/share/$token': typeof ShareTokenRoute
   '/system/nodes': typeof SystemNodesRoute
@@ -177,6 +185,7 @@ export interface FileRoutesById {
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
   '/system': typeof SystemRoute
+  '/invite/$invitationId': typeof InviteInvitationIdRoute
   '/p/$projectSlug': typeof PProjectSlugRouteWithChildren
   '/share/$token': typeof ShareTokenRoute
   '/system_/nodes': typeof SystemNodesRoute
@@ -200,6 +209,7 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-up'
     | '/system'
+    | '/invite/$invitationId'
     | '/p/$projectSlug'
     | '/share/$token'
     | '/system/nodes'
@@ -221,6 +231,7 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-up'
     | '/system'
+    | '/invite/$invitationId'
     | '/p/$projectSlug'
     | '/share/$token'
     | '/system/nodes'
@@ -242,6 +253,7 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-up'
     | '/system'
+    | '/invite/$invitationId'
     | '/p/$projectSlug'
     | '/share/$token'
     | '/system_/nodes'
@@ -264,6 +276,7 @@ export interface RootRouteChildren {
   SignInRoute: typeof SignInRoute
   SignUpRoute: typeof SignUpRoute
   SystemRoute: typeof SystemRoute
+  InviteInvitationIdRoute: typeof InviteInvitationIdRoute
   PProjectSlugRoute: typeof PProjectSlugRouteWithChildren
   ShareTokenRoute: typeof ShareTokenRoute
   SystemNodesRoute: typeof SystemNodesRoute
@@ -304,6 +317,13 @@ declare module '@tanstack/react-router' {
       path: '/system'
       fullPath: '/system'
       preLoaderRoute: typeof SystemRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/invite/$invitationId': {
+      id: '/invite/$invitationId'
+      path: '/invite/$invitationId'
+      fullPath: '/invite/$invitationId'
+      preLoaderRoute: typeof InviteInvitationIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/p/$projectSlug': {
@@ -445,6 +465,7 @@ const rootRouteChildren: RootRouteChildren = {
   SignInRoute: SignInRoute,
   SignUpRoute: SignUpRoute,
   SystemRoute: SystemRoute,
+  InviteInvitationIdRoute: InviteInvitationIdRoute,
   PProjectSlugRoute: PProjectSlugRouteWithChildren,
   ShareTokenRoute: ShareTokenRoute,
   SystemNodesRoute: SystemNodesRoute,

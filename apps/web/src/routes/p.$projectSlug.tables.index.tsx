@@ -4,10 +4,11 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@zerodot/ui";
 import { useState } from "react";
 import { TableDialog } from "../components/table-dialog";
+import { m } from "../lib/i18n";
 import { listTablesFn } from "../server/table-fns";
 
 export const Route = createFileRoute("/p/$projectSlug/tables/")({
-  head: () => ({ meta: [{ title: "Data tables · zerodot" }] }),
+  head: () => ({ meta: [{ title: m.title_page({ page: m.tables_title() }) }] }),
   loader: ({ params }) => listTablesFn({ data: { projectSlug: params.projectSlug } }),
   component: Tables,
 });
@@ -23,22 +24,20 @@ function Tables() {
   return (
     <main className="mx-auto flex w-full max-w-4xl flex-col gap-6 p-4">
       <div className="flex items-center justify-between">
-        <h1 className="font-semibold text-lg">Data tables</h1>
-        {canEdit && <Button onClick={() => setCreating(true)}>New table</Button>}
+        <h1 className="font-semibold text-lg">{m.tables_title()}</h1>
+        {canEdit && <Button onClick={() => setCreating(true)}>{m.tables_new()}</Button>}
       </div>
-      <p className="text-muted-foreground">
-        Small tables that workflows read and write. Use them for seen ids, counters, and queues.
-      </p>
+      <p className="text-muted-foreground">{m.tables_intro()}</p>
       {tables.length === 0 ? (
-        <p className="text-muted-foreground">No tables yet.</p>
+        <p className="text-muted-foreground">{m.tables_empty()}</p>
       ) : (
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead>Columns</TableHead>
-              <TableHead>Rows</TableHead>
-              <TableHead>Description</TableHead>
+              <TableHead>{m.common_name()}</TableHead>
+              <TableHead>{m.tables_columns()}</TableHead>
+              <TableHead>{m.tables_rows()}</TableHead>
+              <TableHead>{m.common_description()}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>

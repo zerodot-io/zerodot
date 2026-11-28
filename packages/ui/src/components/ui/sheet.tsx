@@ -2,6 +2,7 @@ import { Dialog as SheetPrimitive } from "@base-ui/react/dialog";
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import type * as React from "react";
+import { useUiLabels } from "../../lib/labels";
 import { useIsMobile } from "../../lib/use-mobile";
 import { cn } from "../../lib/utils";
 import { Button } from "./button";
@@ -49,6 +50,7 @@ function SheetContent({
   container?: HTMLElement | null;
 }) {
   const mobile = useInDrawer();
+  const { close } = useUiLabels();
   if (mobile) return <DrawerContent>{children}</DrawerContent>;
   const contained = container !== undefined;
   if (contained && !container) return null;
@@ -75,7 +77,7 @@ function SheetContent({
           render={<Button variant="ghost" className="absolute top-2 right-2" size="icon-xs" />}
         >
           <HugeiconsIcon icon={Cancel01Icon} />
-          <span className="sr-only">Close</span>
+          <span className="sr-only">{close}</span>
         </SheetPrimitive.Close>
       </SheetPrimitive.Popup>
     </SheetPrimitive.Portal>

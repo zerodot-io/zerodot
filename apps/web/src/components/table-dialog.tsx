@@ -10,6 +10,7 @@ import {
   Input,
 } from "@zerodot/ui";
 import { type FormEvent, useState } from "react";
+import { m } from "../lib/i18n";
 import { createTableFn, type TableSummary } from "../server/table-fns";
 import { type ColumnDraft, ColumnFields, emptyColumn } from "./column-fields";
 
@@ -39,7 +40,7 @@ export function TableDialog({
       onCreated(table);
       onClose();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not create the table");
+      setError(caught instanceof Error ? caught.message : m.table_create_failed());
     } finally {
       setPending(false);
     }
@@ -49,11 +50,11 @@ export function TableDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>New data table</DialogTitle>
+          <DialogTitle>{m.table_new_title()}</DialogTitle>
         </DialogHeader>
         <form onSubmit={onSubmit} className="flex flex-col gap-3">
           <Field>
-            <FieldLabel htmlFor="table-name">Name</FieldLabel>
+            <FieldLabel htmlFor="table-name">{m.common_name()}</FieldLabel>
             <Input
               id="table-name"
               value={name}
@@ -63,7 +64,7 @@ export function TableDialog({
             />
           </Field>
           <Field>
-            <FieldLabel htmlFor="table-description">Description</FieldLabel>
+            <FieldLabel htmlFor="table-description">{m.common_description()}</FieldLabel>
             <Input
               id="table-description"
               value={description}
@@ -71,7 +72,7 @@ export function TableDialog({
             />
           </Field>
           <div className="flex flex-col gap-2">
-            <span className="font-medium">Columns</span>
+            <span className="font-medium">{m.tables_columns()}</span>
             {columns.map((column, index) => (
               <ColumnFields
                 // biome-ignore lint/suspicious/noArrayIndexKey: the list has no ids, rows are edited in place
@@ -93,12 +94,10 @@ export function TableDialog({
                 variant="ghost"
                 onClick={() => setColumns((all) => [...all, emptyColumn()])}
               >
-                Add column
+                {m.table_add_column()}
               </Button>
             </div>
-            <p className="text-muted-foreground">
-              Every row also has id, createdAt, and updatedAt.
-            </p>
+            <p className="text-muted-foreground">{m.table_system_columns()}</p>
           </div>
           {error && (
             <p role="alert" className="text-destructive">
@@ -107,10 +106,10 @@ export function TableDialog({
           )}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" onClick={onClose}>
-              Cancel
+              {m.common_cancel()}
             </Button>
             <Button type="submit" disabled={pending}>
-              Create table
+              {m.table_create()}
             </Button>
           </div>
         </form>

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { Combobox } from "@zerodot/ui";
+import { m } from "../lib/i18n";
 
 const INHERIT = "__inherit";
 
@@ -55,7 +56,7 @@ export function TimezoneSelect({
       items={items}
       value={value || (inheritLabel ? INHERIT : "UTC")}
       disabled={disabled}
-      placeholder="Search time zones"
+      placeholder={m.timezone_search()}
       onValueChange={(next) => onChange(next === INHERIT ? "" : next)}
     />
   );

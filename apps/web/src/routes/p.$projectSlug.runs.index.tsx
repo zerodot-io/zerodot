@@ -15,8 +15,9 @@ import {
   TableHeader,
   TableRow,
 } from "@zerodot/ui";
-import { StatusLabel } from "../components/status-dot";
+import { StatusLabel, statusName } from "../components/status-dot";
 import { formatDuration, formatTime } from "../lib/format";
+import { m } from "../lib/i18n";
 import { useRefreshOnEvents } from "../lib/use-event-source";
 import { listRunsFn, listWorkflowsFn } from "../server/fns";
 
@@ -32,13 +33,13 @@ type Search = {
 };
 
 export const Route = createFileRoute("/p/$projectSlug/runs/")({
-  head: () => ({ meta: [{ title: "Runs · zerodot" }] }),
+  head: () => ({ meta: [{ title: m.title_page({ page: m.runs_title() }) }] }),
   validateSearch: (raw: Record<string, unknown>): Search => ({
     wf: typeof raw.wf === "string" ? raw.wf : undefined,
     status: STATUSES.find((s) => s === raw.status),
     trigger:
       typeof raw.trigger === "string" && TRIGGERS.includes(raw.trigger) ? raw.trigger : undefined,
-    mode: MODES.find((m) => m === raw.mode),
+    mode: MODES.find((mode) => mode === raw.mode),
   }),
   loaderDeps: ({ search }) => search,
   loader: async ({ params, deps }) => {
@@ -58,6 +59,23 @@ export const Route = createFileRoute("/p/$projectSlug/runs/")({
   },
   component: Runs,
 });
+
+function triggerName(trigger: string): string {
+  switch (trigger) {
+    case "webhook":
+      return m.runs_trigger_webhook();
+    case "cron":
+      return m.runs_trigger_cron();
+    case "poll":
+      return m.runs_trigger_poll();
+    case "listen":
+      return m.runs_trigger_listen();
+    case "manual":
+      return m.runs_trigger_manual();
+    default:
+      return trigger;
+  }
+}
 
 function FilterSelect({
   label,
@@ -109,58 +127,61 @@ function Runs() {
   return (
     <main className="mx-auto flex w-full max-w-4xl flex-col gap-4 p-4">
       <div className="flex items-center justify-between gap-2">
-        <h1 className="font-semibold">Runs</h1>
+        <h1 className="font-semibold">{m.runs_title()}</h1>
         {search.wf && workflows.some((w) => w.id === search.wf) && (
           <Link
             to="/p/$projectSlug/workflows/$workflowId"
             params={{ projectSlug, workflowId: search.wf }}
             className="text-muted-foreground transition-colors duration-150 ease-out hover:text-foreground"
           >
-            Open in editor
+            {m.runs_open_editor()}
           </Link>
         )}
       </div>
       <div className="flex flex-wrap gap-2">
         <FilterSelect
-          label="Workflow"
-          all="All workflows"
+          label={m.runs_filter_workflow()}
+          all={m.runs_filter_all_workflows()}
           options={workflows.map((w) => ({ value: w.id, label: w.name }))}
           value={search.wf}
           onChange={(wf) => set({ wf })}
         />
         <FilterSelect
-          label="Status"
-          all="All statuses"
-          options={STATUSES.map((s) => ({ value: s, label: s }))}
+          label={m.runs_filter_status()}
+          all={m.runs_filter_all_statuses()}
+          options={STATUSES.map((s) => ({ value: s, label: statusName(s) }))}
           value={search.status}
           onChange={(status) => set({ status: STATUSES.find((s) => s === status) })}
         />
         <FilterSelect
-          label="Trigger"
-          all="All triggers"
-          options={TRIGGERS.map((t) => ({ value: t, label: t }))}
+          label={m.runs_filter_trigger()}
+          all={m.runs_filter_all_triggers()}
+          options={TRIGGERS.map((t) => ({ value: t, label: triggerName(t) }))}
           value={search.trigger}
           onChange={(trigger) => set({ trigger })}
         />
         <FilterSelect
-          label="Mode"
-          all="All modes"
-          options={MODES.map((m) => ({ value: m, label: m }))}
+          label={m.runs_filter_mode()}
+          all={m.runs_filter_all_modes()}
+          options={MODES.map((mode) => ({
+            value: mode,
+            label: mode === "test" ? m.runs_mode_test() : m.runs_mode_production(),
+          }))}
           value={search.mode}
-          onChange={(mode) => set({ mode: MODES.find((m) => m === mode) })}
+          onChange={(mode) => set({ mode: MODES.find((candidate) => candidate === mode) })}
         />
       </div>
       {items.length === 0 ? (
-        <p className="text-muted-foreground">{filtered ? "No runs match." : "No runs yet."}</p>
+        <p className="text-muted-foreground">{filtered ? m.runs_none_match() : m.runs_none()}</p>
       ) : (
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Workflow</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Trigger</TableHead>
-              <TableHead>Started</TableHead>
-              <TableHead>Duration</TableHead>
+              <TableHead>{m.runs_filter_workflow()}</TableHead>
+              <TableHead>{m.common_status()}</TableHead>
+              <TableHead>{m.runs_filter_trigger()}</TableHead>
+              <TableHead>{m.runs_col_started()}</TableHead>
+              <TableHead>{m.runs_col_duration()}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -176,7 +197,7 @@ function Runs() {
                   </Link>
                   {run.mode === "test" && (
                     <Badge variant="secondary" className="ml-2">
-                      test
+                      {m.runs_mode_test()}
                     </Badge>
                   )}
                 </TableCell>
@@ -184,7 +205,7 @@ function Runs() {
                   <StatusLabel status={run.status} />
                 </TableCell>
                 <TableCell className="text-muted-foreground">
-                  {run.triggerName ?? run.triggerType}
+                  {run.triggerName ?? triggerName(run.triggerType)}
                 </TableCell>
                 <TableCell className="text-muted-foreground">
                   {formatTime(run.startedAt ?? run.createdAt)}

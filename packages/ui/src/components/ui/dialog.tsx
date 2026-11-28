@@ -3,6 +3,7 @@ import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { cva, type VariantProps } from "class-variance-authority";
 import type * as React from "react";
+import { useUiLabels } from "../../lib/labels";
 import { useIsMobile } from "../../lib/use-mobile";
 import { cn } from "../../lib/utils";
 import { Button } from "./button";
@@ -100,6 +101,7 @@ function DialogContent({
   VariantProps<typeof dialogContentVariants> & {
     showCloseButton?: boolean;
   }) {
+  const { close } = useUiLabels();
   if (useInDrawer()) {
     return (
       <DrawerContent showCloseButton={showCloseButton}>
@@ -133,7 +135,7 @@ function DialogContent({
             render={<Button variant="ghost" className="absolute top-2 right-2" size="icon-xs" />}
           >
             <HugeiconsIcon icon={Cancel01Icon} />
-            <span className="sr-only">Close</span>
+            <span className="sr-only">{close}</span>
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Popup>
@@ -156,6 +158,7 @@ function DialogFooter({
   showCloseButton?: boolean;
 }) {
   const inDrawer = useInDrawer();
+  const { close } = useUiLabels();
   return (
     <div
       data-slot="dialog-footer"
@@ -169,10 +172,12 @@ function DialogFooter({
       {showCloseButton &&
         (inDrawer ? (
           <DrawerClose asChild>
-            <Button variant="outline">Close</Button>
+            <Button variant="outline">{close}</Button>
           </DrawerClose>
         ) : (
-          <DialogPrimitive.Close render={<Button variant="outline" />}>Close</DialogPrimitive.Close>
+          <DialogPrimitive.Close render={<Button variant="outline" />}>
+            {close}
+          </DialogPrimitive.Close>
         ))}
     </div>
   );
