@@ -8,6 +8,7 @@ export * from "./client";
 export * from "./crypto";
 export * from "./cursor";
 export * from "./instance-settings";
+export * from "./members";
 export * from "./migrate";
 export * from "./run-blobs";
 export * from "./run-maintenance";

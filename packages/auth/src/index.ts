@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { passkey } from "@better-auth/passkey";
-import { type Db, firstOrganizationId, hasPendingInvitation, schema } from "@zerodot/db";
+import {
+  type Db,
+  firstOrganizationId,
+  hasPendingInvitation,
+  PERSONAL_SLUG_PREFIX,
+  schema,
+} from "@zerodot/db";
 import { type BetterAuthPlugin, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError } from "better-auth/api";
@@ -21,8 +27,11 @@ export type AuthOptions = {
 const PERSONAL_PROJECT_NAME = "Personal";
 
 function personalSlug() {
-  return `personal-${crypto.randomUUID().slice(0, 8)}`;
+  return `${PERSONAL_SLUG_PREFIX}${crypto.randomUUID().slice(0, 8)}`;
 }
+
+/** An invitation stays valid for this long. */
+const INVITATION_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 export function createAuth({
   db,
@@ -71,7 +80,14 @@ export function createAuth({
       },
     },
     plugins: [
-      organization(),
+      organization({
+        invitationExpiresIn: INVITATION_TTL_SECONDS,
+        // A new invite for the same address cancels the open one. One open invite per address.
+        cancelPendingInvitationsOnReInvite: true,
+        // No email provider yet. The admin copies the invite link from the project settings.
+        // To send email later, send the link `${baseURL}/invite/${data.id}` to `data.email` here.
+        sendInvitationEmail: async () => {},
+      }),
       // Only a signed-in user can add a passkey, so passkeys do not go around the signup switch.
       passkey({ rpID: new URL(baseURL).hostname, rpName: "zerodot", origin: baseURL }),
       ...extraPlugins,
