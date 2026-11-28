@@ -3,21 +3,26 @@
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { Button, Field, FieldLabel, Input } from "@zerodot/ui";
 import { type FormEvent, useState } from "react";
+import { MembersSection } from "../components/members-section";
 import { TimezoneSelect } from "../components/timezone-select";
+import { listMembersFn } from "../server/members-fns";
 import { getSettingsFn, setSettingsFn } from "../server/settings-fns";
 
 export const Route = createFileRoute("/p/$projectSlug/settings")({
   head: () => ({ meta: [{ title: "Project settings · zerodot" }] }),
   loader: async ({ params }) => {
     const data = { projectSlug: params.projectSlug };
-    const settings = await getSettingsFn({ data });
-    return { settings };
+    const [settings, members] = await Promise.all([
+      getSettingsFn({ data }),
+      listMembersFn({ data }),
+    ]);
+    return { settings, members };
   },
   component: Settings,
 });
 
 function Settings() {
-  const { settings } = Route.useLoaderData();
+  const { settings, members } = Route.useLoaderData();
   const { projectSlug } = Route.useParams();
   const { project } = Route.useRouteContext();
   const router = useRouter();
@@ -96,6 +101,7 @@ function Settings() {
           )}
         </div>
       </form>
+      <MembersSection projectSlug={projectSlug} data={members} />
     </main>
   );
 }
