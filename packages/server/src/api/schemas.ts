@@ -287,6 +287,41 @@ export const nodeType = z.object({
   configSchema: z.unknown(),
 });
 
+export const nodeCatalogQuery = z.object({
+  query: z.string().max(200).optional().describe("Words to look for. Empty lists the first 20."),
+});
+
+export const nodeCatalogResult = z.object({
+  packages: z.array(
+    z.object({
+      name: z.string(),
+      label: z.string(),
+      summary: z.string(),
+      version: z.string(),
+      compatible: z.boolean().describe("False when the newest version needs a newer zerodot"),
+      installed: z.boolean(),
+      registry: z.object({
+        name: z.string(),
+        url: z.string(),
+        trust: z
+          .enum(["official", "verified", "community"])
+          .describe("official: main catalog. verified: community, reviewed by zerodot."),
+      }),
+      nodes: z.array(z.object({ type: z.string(), label: z.string() })),
+      installUrl: z
+        .string()
+        .nullable()
+        .describe("Give this link to an instance admin. Null when installed."),
+    }),
+  ),
+  total: z.number().describe("How many packages matched. At most 20 are listed."),
+  failed: z
+    .array(z.object({ name: z.string(), url: z.string(), error: z.string() }))
+    .describe("Lists that could not be read. Other lists still answer."),
+  installEnabled: z.boolean(),
+  communityEnabled: z.boolean(),
+});
+
 export const typeParams = z.object({ type: z.string().min(1) });
 
 // ---- API keys ----

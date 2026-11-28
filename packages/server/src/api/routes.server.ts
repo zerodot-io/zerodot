@@ -6,6 +6,7 @@ import { runStreamKey } from "@zerodot/queue";
 import { z } from "zod";
 import { buildInsights } from "../insights.server";
 import { catalogPackagesForTypes } from "../node-catalog";
+import { searchNodeCatalog } from "../node-lookup.server";
 import { streamEvents } from "../stream.server";
 import type { ApiContext } from "./context.server";
 import { badRequest, conflict, forbidden, notFound } from "./errors";
@@ -22,7 +23,7 @@ import {
 import { defineRoute, Reply, type Route } from "./route";
 import * as s from "./schemas";
 import {
-  checkedGraph,
+  checkedGraphWithHelp,
   createWorkflowShare,
   deleteWorkflowShare,
   exportWorkflow,
@@ -122,7 +123,9 @@ const workflows: Route[] = [
     body: s.workflowCreate,
     response: s.workflowDetail,
     async handler(ctx, { body }) {
-      const graph = body.graph ? checkedGraph(body.graph, { nodes: true }) : undefined;
+      const graph = body.graph
+        ? await checkedGraphWithHelp(ctx, body.graph, { nodes: true })
+        : undefined;
       const row = await ctx.scope.workflows.create({ name: body.name });
       if (graph) await saveDraft(ctx, row.id, graph, { nodes: true });
       return new Reply(201, await workflowDetail(ctx, row.id));
@@ -518,6 +521,18 @@ const credentials: Route[] = [
     async handler() {
       return { items: catalog };
     },
+  }),
+  defineRoute({
+    method: "GET",
+    path: "/node-catalog",
+    summary: "Search the node packages that one can install",
+    description:
+      "Read only. Searches the main catalog and every community registry of the instance by name, label, summary, description, and node types. Use it when a node type is not in the node types list. Nothing is installed: only an instance admin can install a package, with the `installUrl`. The same package name shows once, from the main catalog first.",
+    tag: "Node types",
+    query: s.nodeCatalogQuery,
+    response: s.nodeCatalogResult,
+    handler: (ctx, { query }) =>
+      searchNodeCatalog(ctx.services.db, ctx.services.baseUrl, query.query ?? ""),
   }),
   defineRoute({
     method: "GET",

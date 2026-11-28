@@ -13,6 +13,7 @@ import {
 } from "@zerodot/engine";
 import { openCredential, registry, validateCron, validateGraphNodes } from "@zerodot/nodes";
 import { ZodError } from "zod";
+import { missingTypeHelp } from "../node-lookup.server";
 import { fetchSharedFile, ShareFetchError } from "../share-fetch";
 import { hashSharePassword } from "../share-password";
 import type { ApiContext } from "./context.server";
@@ -40,10 +41,57 @@ export function checkedGraph(graph: Graph, options: { nodes: boolean }): Graph {
   if (options.nodes) {
     const problems = validateGraphNodes(graph);
     if (problems.length > 0) {
-      throw badRequest(`The graph is not valid: ${problems[0]}`, { problems });
+      const unknownNodeTypes = [
+        ...new Set(graph.nodes.filter((n) => !registry.get(n.type)).map((n) => n.type)),
+      ];
+      throw badRequest(`The graph is not valid: ${problems[0]}`, {
+        problems,
+        ...(unknownNodeTypes.length > 0 ? { unknownNodeTypes } : {}),
+      });
     }
   }
   return graph;
+}
+
+/**
+ * Like `checkedGraph`, but a graph with node types that are not installed gets help: the node
+ * package that gives each type, from the catalog and the community registries, and a link for an
+ * instance admin. Read only. When the lists are not reachable, the plain error stays.
+ */
+export async function checkedGraphWithHelp(
+  ctx: ApiContext,
+  graph: Graph,
+  options: { nodes: boolean },
+): Promise<Graph> {
+  try {
+    return checkedGraph(graph, options);
+  } catch (error) {
+    const details =
+      error instanceof ApiError ? (error.details as { unknownNodeTypes?: string[] }) : null;
+    const types = details?.unknownNodeTypes;
+    if (!(error instanceof ApiError) || !types || types.length === 0) throw error;
+    try {
+      const { help, failed } = await missingTypeHelp(ctx.services.db, ctx.services.baseUrl, types);
+      if (help.length === 0) throw error;
+      throw badRequest(`${error.message}. ${help.map((item) => item.message).join(" ")}`, {
+        ...(error.details as object),
+        missingPackages: help.map((item) => ({
+          type: item.type,
+          package: item.package.name,
+          version: item.package.version,
+          compatible: item.package.compatible,
+          registry: item.package.registry,
+          installed: item.package.installed,
+          installUrl: item.package.installUrl,
+          message: item.message,
+        })),
+        ...(failed.length > 0 ? { unreachableLists: failed } : {}),
+      });
+    } catch (inner) {
+      if (inner instanceof ApiError) throw inner;
+      throw error;
+    }
+  }
 }
 
 /**
@@ -77,7 +125,10 @@ export async function saveDraft(
   graph: Graph,
   options: { nodes: boolean },
 ) {
-  const row = await ctx.scope.workflows.saveDraft(workflowId, checkedGraph(graph, options));
+  const row = await ctx.scope.workflows.saveDraft(
+    workflowId,
+    await checkedGraphWithHelp(ctx, graph, options),
+  );
   if (!row) throw notFound("Workflow");
   await ctx.services.draftChanged(ctx.principal.organizationId, workflowId);
   return row;
@@ -90,7 +141,7 @@ export async function publishWorkflow(
   input: { graph?: Graph; nodes: boolean },
 ) {
   const wf = await requireWorkflow(ctx, workflowId);
-  const graph = checkedGraph(input.graph ?? graphSchema.parse(wf.draftGraph), {
+  const graph = await checkedGraphWithHelp(ctx, input.graph ?? graphSchema.parse(wf.draftGraph), {
     nodes: input.nodes,
   });
   await checkCredentials(ctx, graph);
@@ -577,7 +628,7 @@ export async function startTestRun(
   input: { graph?: Graph; input?: unknown; nodes: boolean; target?: ExecuteTarget },
 ) {
   const wf = await requireWorkflow(ctx, workflowId);
-  const graph = checkedGraph(input.graph ?? graphSchema.parse(wf.draftGraph), {
+  const graph = await checkedGraphWithHelp(ctx, input.graph ?? graphSchema.parse(wf.draftGraph), {
     nodes: input.nodes,
   });
   await checkCredentials(ctx, graph);

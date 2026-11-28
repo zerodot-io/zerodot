@@ -309,6 +309,17 @@ export const tools: Tool[] = [
     },
   }),
   tool({
+    name: "search_node_catalog",
+    description:
+      "Search node packages that are not installed yet (main catalog and community registries). " +
+      "Call it when a node type is missing from list_node_types. Read only: you cannot install. " +
+      "Give the installUrl to the user: an instance admin installs the package.",
+    shape: { query: s.nodeCatalogQuery.shape.query },
+    readOnly: true,
+    call: (ctx, args) =>
+      invoke(ctx, "GET", "/node-catalog", { query: toQuery({ query: args.query }) }),
+  }),
+  tool({
     name: "get_node_type",
     description: "Get one node type with the JSON Schema of its config and a default config.",
     shape: { type: z.string().min(1).describe("For example http.request") },

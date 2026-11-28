@@ -2,25 +2,44 @@
 import { createFileRoute, notFound, redirect } from "@tanstack/react-router";
 import { NodePackagesSection } from "../components/node-packages";
 import { SystemHeader } from "../components/system-header";
+import { m } from "../lib/i18n";
 import { getHomeFn, getIsInstanceAdmin } from "../server/fns";
+
+type Search = { install?: string };
 
 export const Route = createFileRoute("/system_/nodes")({
   head: () => ({ meta: [{ title: "Node packages · zerodot" }] }),
-  beforeLoad: async () => {
+  // `install` is a package name. An admin gets the install dialog for it, never an auto install.
+  validateSearch: (raw: Record<string, unknown>): Search => ({
+    install:
+      typeof raw.install === "string" && /^(@[a-z0-9._~-]+\/)?[a-z0-9._~-]+$/.test(raw.install)
+        ? raw.install.slice(0, 214)
+        : undefined,
+  }),
+  beforeLoad: async ({ search }) => {
     const home = await getHomeFn();
     if (!home.signedIn) throw redirect({ to: "/sign-in" });
-    if (!(await getIsInstanceAdmin())) throw notFound();
-    return { homeSlug: home.slug };
+    const isAdmin = await getIsInstanceAdmin();
+    // A person who is not an admin sees who to ask, but only when the link names a package.
+    if (!isAdmin && !search.install) throw notFound();
+    return { homeSlug: home.slug, isAdmin };
   },
   component: SystemNodes,
 });
 
 function SystemNodes() {
-  const { homeSlug } = Route.useRouteContext();
+  const { homeSlug, isAdmin } = Route.useRouteContext();
+  const { install } = Route.useSearch();
   return (
     <main className="reveal mx-auto flex w-full max-w-5xl flex-col gap-8 p-6">
       <SystemHeader homeSlug={homeSlug} />
-      <NodePackagesSection />
+      {isAdmin ? (
+        <NodePackagesSection install={install} />
+      ) : (
+        <p className="max-w-prose text-pretty text-muted-foreground">
+          {m.nodes_link_ask_admin({ name: install ?? "" })}
+        </p>
+      )}
     </main>
   );
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, mock } from "node:test";
 import { createDb, forOrganization, useWorkflowShare } from "@zerodot/db";
 import { resetDatabase as reset, seedOrganization } from "@zerodot/db/testing";
 import type { ApiServices } from "./context.server";
@@ -195,6 +195,89 @@ describe("public API", { skip: !url }, () => {
       (await call("GET", "/workflows?limit=100", { key: adminKey })).json.items as unknown[]
     ).length;
     assert.equal(after, before, "a bad graph must not leave a workflow behind");
+  });
+
+  describe("missing node packages", () => {
+    const CATALOG = "http://catalog.test/catalog.json";
+    const previous = process.env.ZERODOT_NODE_CATALOG_URL;
+    const real = globalThis.fetch;
+    let catalogUp = true;
+    before(() => {
+      process.env.ZERODOT_NODE_CATALOG_URL = CATALOG;
+      globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        if (String(input) !== CATALOG) return real(input, init);
+        if (!catalogUp) return new Response("no", { status: 503 });
+        return Response.json({
+          packages: [
+            {
+              name: "@zerodot/slack",
+              label: "Slack",
+              summary: "Send Slack messages",
+              version: "1.2.0",
+              sdk: "^1.0",
+              nodes: [{ type: "slack.send", label: "Send message" }],
+            },
+          ],
+        });
+      }) as typeof fetch;
+    });
+    after(() => {
+      globalThis.fetch = real;
+      if (previous === undefined) delete process.env.ZERODOT_NODE_CATALOG_URL;
+      else process.env.ZERODOT_NODE_CATALOG_URL = previous;
+      mock.restoreAll();
+    });
+
+    const slackGraph = () => {
+      const g = graph();
+      const second = g.nodes[1];
+      if (second) second.type = "slack.send";
+      return g;
+    };
+
+    it("names the package and the install link in the error", async () => {
+      const result = await call("POST", "/workflows", {
+        key: memberKey,
+        body: { name: "Slack flow", graph: slackGraph() },
+      });
+      assert.equal(result.status, 400);
+      const error = result.json.error as { message: string; details: Json };
+      assert.match(error.message, /@zerodot\/slack 1\.2\.0/);
+      assert.match(error.message, /zerodot\.test\/system\/nodes\?install=%40zerodot%2Fslack/);
+      const missing = error.details.missingPackages as Json[];
+      assert.equal(missing[0]?.package, "@zerodot/slack");
+      assert.equal(missing[0]?.compatible, true);
+    });
+
+    it("keeps the plain error when the catalog is down", async () => {
+      catalogUp = false;
+      // Another address has no cache entry.
+      process.env.ZERODOT_NODE_CATALOG_URL = "http://catalog.test/down.json";
+      try {
+        const result = await call("POST", "/workflows", {
+          key: memberKey,
+          body: { name: "Slack flow", graph: slackGraph() },
+        });
+        assert.equal(result.status, 400);
+        const error = result.json.error as { message: string; details: Json };
+        assert.match(error.message, /unknown node type "slack\.send"/);
+        assert.equal(error.details.missingPackages, undefined);
+      } finally {
+        catalogUp = true;
+        process.env.ZERODOT_NODE_CATALOG_URL = CATALOG;
+      }
+    });
+
+    it("searches the catalog with a member key, read only", async () => {
+      const found = await call("GET", "/node-catalog?query=SLACK", { key: memberKey });
+      assert.equal(found.status, 200);
+      const packages = found.json.packages as Json[];
+      assert.equal(packages[0]?.name, "@zerodot/slack");
+      assert.equal(packages[0]?.installed, false);
+      assert.match(String(packages[0]?.installUrl), /\/system\/nodes\?install=%40zerodot%2Fslack$/);
+      assert.equal(((packages[0]?.registry ?? {}) as Json).trust, "official");
+      assert.equal((await call("POST", "/node-catalog", { key: adminKey })).status, 405);
+    });
   });
 
   it("runs the workflow lifecycle: draft, publish, activate, run, idempotency", async () => {
