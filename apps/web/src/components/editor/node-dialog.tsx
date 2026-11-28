@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import {
+  Alert02Icon,
   ArrowDown01Icon,
   FlashIcon,
   Loading03Icon,
@@ -42,7 +43,7 @@ import {
 import { type CSSProperties, type ReactNode, useRef, useState } from "react";
 import { catalogByType, type ZerodotFlowNode } from "../../lib/flow";
 import { CredentialDialog, type SavedCredential } from "../credential-dialog";
-import { ExpressionInput, FromAIContext } from "../expression-input";
+import { ExpressionInput, FromAIContext, ReadOnlyContext } from "../expression-input";
 import { McpToolFields } from "../mcp-tool-fields";
 import { NodeIcon } from "../node-icon";
 import { OutputView } from "../output-view";
@@ -53,6 +54,8 @@ export type NodeIO = {
   output?: unknown;
   port?: string | null;
   error?: { message: string; path?: string };
+  /** What a Code node logged. A run page has it. */
+  logs?: { level: string; message: string }[];
 };
 
 type GraphNode = ZerodotFlowNode["data"]["graphNode"];
@@ -548,6 +551,8 @@ type Props = {
   onExecuteStep: () => void;
   /** True while a run that the dialog started is going. */
   busy: boolean;
+  /** Show the node of a past run: no edits, no runs, no pins. */
+  readOnly?: boolean;
 };
 
 /** Opens on double click: input, parameters and settings, output. */
@@ -572,6 +577,7 @@ export function NodeDialog({
   onChange,
   onExecuteStep,
   busy,
+  readOnly = false,
 }: Props) {
   const graphNode = node?.data.graphNode;
   const entry = graphNode ? catalogByType.get(graphNode.type) : undefined;
@@ -628,7 +634,8 @@ export function NodeDialog({
       />
     ) : null;
   const pinned = graphNode?.pinned ?? null;
-  const output = io?.output !== undefined ? io.output : pinned?.data;
+  // A past run shows what the node gave then, not the data pinned now.
+  const output = io?.output !== undefined ? io.output : readOnly ? undefined : pinned?.data;
 
   return (
     <Dialog open={node !== null} onOpenChange={(open) => !open && close()}>
@@ -642,13 +649,17 @@ export function NodeDialog({
                   src={entry?.iconUrl}
                   category={entry?.category}
                 />
-                <Input
-                  aria-label="Node name"
-                  value={graphNode.name}
-                  className="h-6 w-72 border-transparent bg-transparent font-semibold shadow-none max-md:w-0 max-md:flex-1"
-                  onChange={(event) => onChange((n) => ({ ...n, name: event.target.value }))}
-                />
-                {!isSupply && (
+                {readOnly ? (
+                  <span className="min-w-0 truncate font-semibold">{graphNode.name}</span>
+                ) : (
+                  <Input
+                    aria-label="Node name"
+                    value={graphNode.name}
+                    className="h-6 w-72 border-transparent bg-transparent font-semibold shadow-none max-md:w-0 max-md:flex-1"
+                    onChange={(event) => onChange((n) => ({ ...n, name: event.target.value }))}
+                  />
+                )}
+                {!isSupply && !readOnly && (
                   <Button size="xs" className="ml-auto" disabled={busy} onClick={onExecuteStep}>
                     {busy ? (
                       <HugeiconsIcon icon={Loading03Icon} className="animate-spin" />
@@ -690,7 +701,7 @@ export function NodeDialog({
                 )}
                 style={mobile ? undefined : { width: inputWidth }}
               >
-                {isTrigger ? (
+                {isTrigger && !readOnly ? (
                   listening ? (
                     <EmptyState
                       icon={
@@ -743,7 +754,9 @@ export function NodeDialog({
                             <p className="text-muted-foreground">Not connected</p>
                           ) : value === undefined ? (
                             <p className="text-muted-foreground">
-                              {io?.input === undefined ? "Run a test to see the input" : "No data"}
+                              {io?.input === undefined && !readOnly
+                                ? "Run a test to see the input"
+                                : "No data"}
                             </p>
                           ) : (
                             <OutputView value={value} />
@@ -752,21 +765,23 @@ export function NodeDialog({
                       );
                     })}
                   </div>
-                ) : !hasInput && !isSupply ? (
+                ) : !hasInput && !isSupply && !isTrigger ? (
                   <EmptyState icon={<NoInputArt />} title="No input connected" />
                 ) : io?.input === undefined && isSupply ? (
                   <EmptyState
                     icon={<HugeiconsIcon icon={Logout03Icon} className="size-5" />}
                     title="No calls yet"
                   >
-                    <p>Run the workflow. The last call from the node it supplies shows here.</p>
+                    {!readOnly && (
+                      <p>Run the workflow. The last call from the node it supplies shows here.</p>
+                    )}
                   </EmptyState>
                 ) : io?.input === undefined ? (
                   <EmptyState
                     icon={<HugeiconsIcon icon={Logout03Icon} className="size-5" />}
                     title="No input data"
                   >
-                    <p>Run a test to see the input.</p>
+                    {!readOnly && <p>Run a test to see the input.</p>}
                   </EmptyState>
                 ) : (
                   <OutputView value={io.input} dragRoot="$input" />
@@ -803,7 +818,7 @@ export function NodeDialog({
                       {name}
                     </button>
                   ))}
-                  {isTrigger && testUrl && (
+                  {isTrigger && testUrl && !readOnly && (
                     <Button
                       size="sm"
                       variant={listening ? "outline" : "default"}
@@ -815,76 +830,81 @@ export function NodeDialog({
                     </Button>
                   )}
                 </div>
-                <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
-                  {tab === "parameters" ? (
-                    <>
-                      {testUrl && !serviceHint && (
-                        <WebhookUrls
-                          testUrl={testUrl}
-                          productionUrl={webhookUrl}
-                          method={
-                            typeof graphNode.config.httpMethod === "string"
-                              ? graphNode.config.httpMethod
-                              : "POST"
-                          }
-                        />
-                      )}
-                      {asTool && (
-                        <Field>
-                          <FieldLabel htmlFor="tool-description">Tool description</FieldLabel>
-                          <Textarea
-                            id="tool-description"
-                            rows={2}
-                            placeholder={
-                              entry
-                                ? toolDescription({ config: graphNode.config }, entry)
-                                : "What the tool does, for the model"
-                            }
-                            value={graphNode.toolDescription ?? ""}
-                            onChange={(event) =>
-                              onChange((n) => ({
-                                ...n,
-                                toolDescription: event.target.value || undefined,
-                              }))
+                <ReadOnlyContext.Provider value={readOnly}>
+                  <fieldset
+                    disabled={readOnly}
+                    className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4"
+                  >
+                    {tab === "parameters" ? (
+                      <>
+                        {testUrl && !serviceHint && (
+                          <WebhookUrls
+                            testUrl={testUrl}
+                            productionUrl={webhookUrl}
+                            method={
+                              typeof graphNode.config.httpMethod === "string"
+                                ? graphNode.config.httpMethod
+                                : "POST"
                             }
                           />
-                        </Field>
-                      )}
-                      {entry && !isWebhookNode && credentialTypes.length > 0 && picker}
-                      {entry && (
-                        <FromAIContext.Provider value={asTool}>
-                          <SchemaForm
-                            tables={tables}
-                            workflows={workflows}
-                            defaultTimezone={defaultTimezone}
-                            after={
-                              isWebhookNode && credentialTypes.length > 0
-                                ? { authentication: picker }
-                                : undefined
-                            }
-                            schema={
-                              graphNode.type === MCP_NODE
-                                ? withoutProperties(entry.configSchema, ["tool", "arguments"])
-                                : entry.configSchema
-                            }
-                            value={graphNode.config}
+                        )}
+                        {asTool && (
+                          <Field>
+                            <FieldLabel htmlFor="tool-description">Tool description</FieldLabel>
+                            <Textarea
+                              id="tool-description"
+                              rows={2}
+                              placeholder={
+                                entry
+                                  ? toolDescription({ config: graphNode.config }, entry)
+                                  : "What the tool does, for the model"
+                              }
+                              value={graphNode.toolDescription ?? ""}
+                              onChange={(event) =>
+                                onChange((n) => ({
+                                  ...n,
+                                  toolDescription: event.target.value || undefined,
+                                }))
+                              }
+                            />
+                          </Field>
+                        )}
+                        {entry && !isWebhookNode && credentialTypes.length > 0 && picker}
+                        {entry && (
+                          <FromAIContext.Provider value={asTool}>
+                            <SchemaForm
+                              tables={tables}
+                              workflows={workflows}
+                              defaultTimezone={defaultTimezone}
+                              after={
+                                isWebhookNode && credentialTypes.length > 0
+                                  ? { authentication: picker }
+                                  : undefined
+                              }
+                              schema={
+                                graphNode.type === MCP_NODE
+                                  ? withoutProperties(entry.configSchema, ["tool", "arguments"])
+                                  : entry.configSchema
+                              }
+                              value={graphNode.config}
+                              onChange={(config) => onChange((n) => ({ ...n, config }))}
+                            />
+                          </FromAIContext.Provider>
+                        )}
+                        {graphNode.type === MCP_NODE && (
+                          <McpToolFields
+                            projectSlug={projectSlug}
+                            credentialId={graphNode.credentialId}
+                            config={graphNode.config}
                             onChange={(config) => onChange((n) => ({ ...n, config }))}
                           />
-                        </FromAIContext.Provider>
-                      )}
-                      {graphNode.type === MCP_NODE && (
-                        <McpToolFields
-                          projectSlug={projectSlug}
-                          credentialId={graphNode.credentialId}
-                          config={graphNode.config}
-                          onChange={(config) => onChange((n) => ({ ...n, config }))}
-                        />
-                      )}
-                    </>
-                  ) : (
-                    <Settings node={graphNode} onChange={onChange} />
-                  )}
-                </div>
+                        )}
+                      </>
+                    ) : (
+                      <Settings node={graphNode} onChange={onChange} />
+                    )}
+                  </fieldset>
+                </ReadOnlyContext.Provider>
               </section>
 
               <ResizeHandle
@@ -913,26 +933,38 @@ export function NodeDialog({
                     icon={<HugeiconsIcon icon={Login03Icon} className="size-5" />}
                     title="No calls yet"
                   />
+                ) : output === undefined && io?.error ? (
+                  <EmptyState
+                    icon={<HugeiconsIcon icon={Alert02Icon} className="size-5 text-destructive" />}
+                    title="Node failed"
+                  >
+                    <p role="alert" className="max-w-md font-mono break-words text-destructive">
+                      {io.error.message}
+                    </p>
+                    {io.error.path && <p>At {io.error.path}</p>}
+                  </EmptyState>
                 ) : output === undefined ? (
                   <EmptyState
                     icon={<HugeiconsIcon icon={Login03Icon} className="size-5" />}
                     title="No output data"
                   >
-                    <p>
-                      Run a test, or{" "}
-                      <button
-                        type="button"
-                        className="font-medium text-foreground underline underline-offset-2"
-                        onClick={() => setMocking(true)}
-                      >
-                        set mock data
-                      </button>
-                      .
-                    </p>
+                    {!readOnly && (
+                      <p>
+                        Run a test, or{" "}
+                        <button
+                          type="button"
+                          className="font-medium text-foreground underline underline-offset-2"
+                          onClick={() => setMocking(true)}
+                        >
+                          set mock data
+                        </button>
+                        .
+                      </p>
+                    )}
                   </EmptyState>
                 ) : (
                   <>
-                    {pinned && (
+                    {pinned && !readOnly && (
                       <span className="text-muted-foreground">
                         Pinned. Test runs skip this node.
                       </span>
@@ -941,7 +973,7 @@ export function NodeDialog({
                       value={output}
                       actions={
                         // A supply node is no step, so its data cannot be pinned.
-                        isSupply ? undefined : (
+                        isSupply || readOnly ? undefined : (
                           <Button
                             variant={pinned ? "default" : "outline"}
                             size="xs"
@@ -959,11 +991,33 @@ export function NodeDialog({
                     />
                   </>
                 )}
-                {io?.error && (
+                {io?.error && output !== undefined && (
                   <p role="alert" className="text-destructive">
                     {io.error.message}
                     {io.error.path ? ` (at ${io.error.path})` : ""}
                   </p>
+                )}
+                {io?.logs && io.logs.length > 0 && (
+                  <section className="flex flex-col gap-1">
+                    <h3 className="font-medium text-muted-foreground">Logs</h3>
+                    <pre className="max-h-64 overflow-auto rounded-md border bg-card p-2 font-mono whitespace-pre-wrap">
+                      {io.logs.map((entry, i) => (
+                        <div
+                          // biome-ignore lint/suspicious/noArrayIndexKey: the list does not change
+                          key={i}
+                          className={
+                            entry.level === "error"
+                              ? "text-destructive"
+                              : entry.level === "warn" || entry.level === "debug"
+                                ? "text-muted-foreground"
+                                : undefined
+                          }
+                        >
+                          {entry.message}
+                        </div>
+                      ))}
+                    </pre>
+                  </section>
                 )}
               </Pane>
             </div>

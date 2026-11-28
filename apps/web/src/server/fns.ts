@@ -728,10 +728,12 @@ export const getRunFn = createServerFn({ method: "GET" })
     const ctx = await projectOrThrow(data.projectSlug);
     const run = await ctx.scope.runs.get(data.runId);
     if (!run) throw new Error("Not found");
-    const [wf, results, version] = await Promise.all([
-      (await orgScope(ctx)).workflows.get(run.workflowId),
+    const org = await orgScope(ctx);
+    const [wf, results, version, settings] = await Promise.all([
+      org.workflows.get(run.workflowId),
       ctx.scope.runs.results(run.id),
-      run.versionId ? (await orgScope(ctx)).workflows.getVersion(run.versionId) : null,
+      run.versionId ? org.workflows.getVersion(run.versionId) : null,
+      org.settings.get(),
     ]);
     const graph = graphSchema.parse(version?.graph ?? run.graphSnapshot);
     return {
@@ -739,6 +741,8 @@ export const getRunFn = createServerFn({ method: "GET" })
         id: run.id,
         workflowId: run.workflowId,
         workflowName: wf?.name ?? "",
+        // A Schedule node without its own time zone uses this one.
+        timezone: wf?.timezone || settings.timezone || "UTC",
         mode: run.mode,
         status: run.status,
         triggerType: run.triggerType,

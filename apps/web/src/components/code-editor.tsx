@@ -4,7 +4,7 @@ import { javascript, javascriptLanguage } from "@codemirror/lang-javascript";
 import { EditorView } from "@codemirror/view";
 import CodeMirror from "@uiw/react-codemirror";
 import { useContext, useMemo } from "react";
-import { VariablesContext } from "./expression-input";
+import { ReadOnlyContext, VariablesContext } from "./expression-input";
 
 const GLOBALS = [
   { label: "$input", detail: "data from the previous node" },
@@ -36,6 +36,7 @@ export function CodeEditor({
   onChange: (value: string) => void;
 }) {
   const variables = useContext(VariablesContext);
+  const readOnly = useContext(ReadOnlyContext);
   const extensions = useMemo(
     () => [
       javascript(),
@@ -72,6 +73,8 @@ export function CodeEditor({
           javascriptLanguage.data.of({ autocomplete: hints }),
         ]}
         basicSetup={{ foldGutter: false, highlightActiveLine: false }}
+        readOnly={readOnly}
+        editable={!readOnly}
         onChange={onChange}
       />
     </div>

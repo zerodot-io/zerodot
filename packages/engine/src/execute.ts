@@ -170,8 +170,43 @@ function toError(error: unknown): { message: string; path?: string } {
   if (error instanceof ExpressionError) {
     return error.path ? { message: error.detail, path: error.path } : { message: error.detail };
   }
-  if (error instanceof Error) return { message: error.message };
+  if (error instanceof Error) return { message: withCause(error) };
   return { message: String(error) };
+}
+
+/** Plain text for network error codes that a `fetch` cause carries. */
+const NETWORK_CODES: Record<string, string> = {
+  ENOTFOUND: "host not found",
+  EAI_AGAIN: "DNS lookup failed",
+  ECONNREFUSED: "connection refused",
+  ECONNRESET: "connection reset",
+  ETIMEDOUT: "connection timed out",
+  UND_ERR_CONNECT_TIMEOUT: "connection timed out",
+  UND_ERR_HEADERS_TIMEOUT: "no response headers in time",
+  UND_ERR_SOCKET: "socket closed",
+  CERT_HAS_EXPIRED: "TLS certificate expired",
+  DEPTH_ZERO_SELF_SIGNED_CERT: "self-signed TLS certificate",
+  SELF_SIGNED_CERT_IN_CHAIN: "self-signed TLS certificate",
+  UNABLE_TO_VERIFY_LEAF_SIGNATURE: "TLS certificate not trusted",
+  ERR_TLS_CERT_ALTNAME_INVALID: "TLS certificate does not match the host",
+};
+
+/**
+ * The message of an error and of its causes. `fetch` throws only "fetch failed" and keeps the
+ * real reason (such as `getaddrinfo ENOTFOUND host`) in `cause`.
+ */
+function withCause(error: Error): string {
+  const parts = [error.message];
+  let cause: unknown = error.cause;
+  for (let depth = 0; cause instanceof Error && depth < 3; depth++) {
+    const code = "code" in cause && typeof cause.code === "string" ? cause.code : undefined;
+    const text = cause.message || code;
+    if (text && !parts.some((p) => p.includes(text))) parts.push(text);
+    const plain = code ? NETWORK_CODES[code] : undefined;
+    if (plain && !parts.includes(plain)) parts.push(plain);
+    cause = cause.cause;
+  }
+  return parts.join(": ");
 }
 
 /** Text values of a credential. They must not appear in a stored error. */

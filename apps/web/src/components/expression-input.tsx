@@ -39,6 +39,8 @@ export const NodeOutputsContext = createContext<Record<string, unknown>>({});
 export const InputDataContext = createContext<unknown>(undefined);
 /** True in the form of a node that runs as a tool: a field can let the model fill it. */
 export const FromAIContext = createContext(false);
+/** True where the fields only show values, as on a run page. */
+export const ReadOnlyContext = createContext(false);
 
 type Suggestion = { label: string; insert: string; hint: string };
 

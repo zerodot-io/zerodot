@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { ArrowDown01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@hugeicons/react";
 import { cn } from "@zerodot/ui";
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { extend, startDrag } from "./drag-path";
 import { Marked } from "./search-highlight";
 
@@ -49,7 +51,17 @@ function highlight(text: string, offset: number): ReactNode[] {
   return nodes;
 }
 
-type Line = { text: string; depth: number; path?: string };
+type Line = {
+  text: string;
+  depth: number;
+  path?: string;
+  /** On an opening line: the index of its closing line. */
+  end?: number;
+  /** On an opening line: the label to show when the block is collapsed. */
+  count?: string;
+  /** On an opening line: the text of its closing line. */
+  close?: string;
+};
 
 /** The lines of `JSON.stringify(value, null, 2)`. A line with a key knows its expression path. */
 function toLines(value: unknown, root?: string, indexes?: number[]): Line[] {
@@ -74,7 +86,10 @@ function toLines(value: unknown, root?: string, indexes?: number[]): Line[] {
         lines.push({ text: `${prefix}${open}${close}${comma}`, depth, path: own });
         return;
       }
-      lines.push({ text: `${prefix}${open}`, depth, path: own });
+
+      const count = `${entries.length} ${list ? "item" : "key"}${entries.length === 1 ? "" : "s"}`;
+      const opener: Line = { text: `${prefix}${open}`, depth, path: own, count };
+      lines.push(opener);
       entries.forEach(([childKey, child], index) => {
         const childPath =
           path === undefined
@@ -94,6 +109,8 @@ function toLines(value: unknown, root?: string, indexes?: number[]): Line[] {
           index < entries.length - 1 ? "," : "",
         );
       });
+      opener.end = lines.length;
+      opener.close = `${close}${comma}`;
       lines.push({ text: `${close}${comma}`, depth });
       return;
     }
@@ -109,7 +126,7 @@ function toLines(value: unknown, root?: string, indexes?: number[]): Line[] {
 
 /**
  * A value as JSON text, with syntax colors and a dashed guide for each indent level.
- * With `root`, every key line can be dragged out as an expression.
+ * Each object and array can collapse to one line. With `root`, every key line can be dragged out as an expression.
  */
 export function JsonView({
   value,
@@ -125,12 +142,27 @@ export function JsonView({
 }) {
   const lines = useMemo(() => {
     let offset = 0;
-    return toLines(value, root, indexes).map(({ text, depth, path }) => {
-      const row = { depth, path, nodes: highlight(text, offset), offset };
-      offset += text.length + 1;
+    return toLines(value, root, indexes).map((line, index) => {
+      const row = { ...line, index, nodes: highlight(line.text, offset), offset };
+      offset += line.text.length + 1;
       return row;
     });
   }, [value, root, indexes]);
+  const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(new Set());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: new lines reset the collapsed blocks
+  useEffect(() => setCollapsed(new Set()), [lines]);
+  const toggle = (index: number) =>
+    setCollapsed((previous) => {
+      const next = new Set(previous);
+      if (!next.delete(index)) next.add(index);
+      return next;
+    });
+  let skip = -1;
+  const visible = lines.filter((row) => {
+    if (row.index <= skip) return false;
+    if (row.end !== undefined && collapsed.has(row.index)) skip = row.end;
+    return true;
+  });
   return (
     <pre
       style={{ fontFamily: JSON_FONT }}
@@ -139,36 +171,68 @@ export function JsonView({
         className,
       )}
     >
-      {lines.map(({ depth, nodes, offset, path }) => (
-        <div key={offset} className="flex">
-          <span
-            aria-hidden
-            className="shrink-0"
-            style={{
-              width: `${depth * 2}ch`,
-              backgroundImage:
-                "repeating-linear-gradient(to right, color-mix(in oklab, currentColor 20%, transparent) 0 1px, transparent 1px 2ch)",
-            }}
-          />
-          {/* biome-ignore lint/a11y/noStaticElementInteractions: mouse drag has no keyboard form */}
-          <span
-            draggable={root !== undefined && path !== undefined}
-            onDragStart={
-              root === undefined || path === undefined
-                ? undefined
-                : (event) => startDrag(event, path)
-            }
-            className={cn(
-              "min-w-0 whitespace-pre-wrap break-all rounded-sm",
-              root !== undefined &&
-                path !== undefined &&
-                "cursor-grab hover:bg-primary/15 active:cursor-grabbing",
+      {visible.map(({ index, depth, nodes, offset, path, end, count, close }) => {
+        const folded = end !== undefined && collapsed.has(index);
+        return (
+          <div key={offset} className="group/line flex">
+            {end === undefined ? (
+              <span aria-hidden className="w-4 shrink-0" />
+            ) : (
+              <button
+                type="button"
+                aria-label={folded ? "Expand" : "Collapse"}
+                aria-expanded={!folded}
+                onClick={() => toggle(index)}
+                className={cn(
+                  "flex h-6 w-4 shrink-0 items-center text-muted-foreground hover:text-foreground",
+                  !folded && "opacity-0 focus-visible:opacity-100 group-hover/line:opacity-100",
+                )}
+              >
+                <HugeiconsIcon
+                  icon={folded ? ArrowRight01Icon : ArrowDown01Icon}
+                  className="size-3"
+                />
+              </button>
             )}
-          >
-            {nodes}
-          </span>
-        </div>
-      ))}
+            <span
+              aria-hidden
+              className="shrink-0"
+              style={{
+                width: `${depth * 2}ch`,
+                backgroundImage:
+                  "repeating-linear-gradient(to right, color-mix(in oklab, currentColor 20%, transparent) 0 1px, transparent 1px 2ch)",
+              }}
+            />
+            {/* biome-ignore lint/a11y/noStaticElementInteractions: mouse drag has no keyboard form */}
+            <span
+              draggable={root !== undefined && path !== undefined}
+              onDragStart={
+                root === undefined || path === undefined
+                  ? undefined
+                  : (event) => startDrag(event, path)
+              }
+              className={cn(
+                "min-w-0 whitespace-pre-wrap break-all rounded-sm",
+                root !== undefined &&
+                  path !== undefined &&
+                  "cursor-grab hover:bg-primary/15 active:cursor-grabbing",
+              )}
+            >
+              {nodes}
+              {folded && (
+                <button
+                  type="button"
+                  onClick={() => toggle(index)}
+                  className={cn(PUNCTUATION, "hover:text-foreground")}
+                >
+                  {` … ${count} `}
+                  {close}
+                </button>
+              )}
+            </span>
+          </div>
+        );
+      })}
     </pre>
   );
 }
