@@ -319,6 +319,8 @@
   "editor_saving": "Guardando…",
   "editor_not_saved": "Sin guardar",
   "editor_saved": "Guardado",
+  "editor_changed_by_api": "Cambiado por la API",
+  "editor_test_run_from_api": "Prueba desde la API",
   "runs_sheet_load_failed": "No se pudieron cargar las ejecuciones",
   "runs_sheet_loading": "Cargando ejecuciones",
   "runs_sheet_empty": "Aún no hay ejecuciones. Ejecuta el flujo para verlas aquí.",

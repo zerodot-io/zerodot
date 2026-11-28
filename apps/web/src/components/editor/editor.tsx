@@ -360,6 +360,13 @@ export function Editor({
   const [runStatus, setRunStatus] = useState<string | null>(null);
   const [active, setActive] = useState(workflow.active);
   const source = useRef<EventSource | null>(null);
+  /** True while this editor starts its own run. A run.started that comes in then is not external. */
+  const starting = useRef(false);
+  /** Runs that this editor started itself. */
+  const ownRuns = useRef(new Set<string>());
+  /** A change or a test run that came from the API. It shows next to the save state. */
+  const [apiNote, setApiNote] = useState<"draft" | "run" | null>(null);
+  const apiNoteTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [testUrls, setTestUrls] = useState<Record<string, string>>({});
   /** The trigger node that waits for a test event. */
   const [listeningId, setListeningId] = useState<string | null>(null);
@@ -431,7 +438,13 @@ export function Editor({
     return () => clearTimeout(timer);
   }, [graph, projectSlug, workflow.id, afterSaves]);
 
-  useEffect(() => () => source.current?.close(), []);
+  useEffect(
+    () => () => {
+      source.current?.close();
+      clearTimeout(apiNoteTimer.current);
+    },
+    [],
+  );
 
   // Fit when the new nodes have a size. Before that, fitView does not see them.
   const fitAfterLoad = useRef(false);
@@ -465,9 +478,21 @@ export function Editor({
         setNodes(flow.nodes);
         setEdges(flow.edges);
         if (wasEmpty && flow.nodes.length > 0) fitAfterLoad.current = true;
+        setApiNote("draft");
+        clearTimeout(apiNoteTimer.current);
+        apiNoteTimer.current = setTimeout(
+          () => setApiNote((note) => (note === "draft" ? null : note)),
+          4000,
+        );
       } catch {
         // The next event tries again.
       }
+    });
+    // A test run that the API starts. Show it live, as the run of the user.
+    events.addEventListener("run.started", (event) => {
+      const message = event as MessageEvent<string>;
+      const data = JSON.parse(message.data) as Extract<RunEvent, { type: "run.started" }>;
+      watchExternalRunRef.current(data, message.lastEventId);
     });
     return () => events.close();
   }, [projectSlug, workflow.id, setNodes, setEdges]);
@@ -1039,10 +1064,45 @@ export function Editor({
           );
         }
         source.current?.close();
+        source.current = null;
+        setApiNote((note) => (note === "run" ? null : note));
         break;
       }
     }
   }
+
+  /** Show a run live: open its stream and apply the node events to the canvas. */
+  function watchRun(id: string) {
+    const es = new EventSource(`/api/p/${projectSlug}/runs/${id}/events`);
+    source.current = es;
+    for (const type of EVENT_TYPES) {
+      es.addEventListener(type, (message) => onEvent(JSON.parse((message as MessageEvent).data)));
+    }
+  }
+
+  /**
+   * A test run of this workflow that the API started. It shows as a full test run, with the
+   * results of the last run removed. Nothing happens while this editor has a run of its own.
+   */
+  const watchExternalRunRef = useRef<
+    (event: Extract<RunEvent, { type: "run.started" }>, eventId: string) => void
+  >(() => {});
+  watchExternalRunRef.current = (event, eventId) => {
+    if (event.workflowId !== workflow.id || event.mode !== "test") return;
+    if (source.current || starting.current || ownRuns.current.has(event.runId)) return;
+    // The project stream starts with old events. Only a run that is just now started is live.
+    const startedAt = Number.parseInt(eventId.split("-")[0] ?? "", 10);
+    if (!Number.isFinite(startedAt) || Date.now() - startedAt > 30_000) return;
+    setMessage(null);
+    setStatuses({});
+    setIos({});
+    setOpenId(null);
+    setRunId(event.runId);
+    setRunStatus("queued");
+    clearTimeout(apiNoteTimer.current);
+    setApiNote("run");
+    watchRun(event.runId);
+  };
 
   function parseTriggerInput(): { ok: true; value: unknown } | { ok: false } {
     try {
@@ -1056,6 +1116,8 @@ export function Editor({
   /** Remove the results of the last test run from the canvas and the side pane. */
   function clearResults() {
     source.current?.close();
+    source.current = null;
+    setApiNote((note) => (note === "run" ? null : note));
     setStatuses({});
     setIos({});
     setRunId(null);
@@ -1070,8 +1132,11 @@ export function Editor({
     setMessage(null);
     const parsed = input === undefined ? parseTriggerInput() : { ok: true as const, value: input };
     if (!parsed.ok) return undefined;
+    starting.current = true;
     try {
       source.current?.close();
+      source.current = null;
+      setApiNote((note) => (note === "run" ? null : note));
       // A step run keeps the results of the other nodes.
       if (target?.kind === "only") {
         setStatuses((s) => ({ ...s, [target.nodeId]: "running" }));
@@ -1083,18 +1148,16 @@ export function Editor({
       const result = await startTestRunFn({
         data: { projectSlug, workflowId: workflow.id, graph, input: parsed.value, target },
       });
+      ownRuns.current.add(result.runId);
       setRunId(result.runId);
       setRunStatus("queued");
-      const started = result.runId;
-      const es = new EventSource(`/api/p/${projectSlug}/runs/${result.runId}/events`);
-      source.current = es;
-      for (const type of EVENT_TYPES) {
-        es.addEventListener(type, (message) => onEvent(JSON.parse((message as MessageEvent).data)));
-      }
-      return started;
+      watchRun(result.runId);
+      return result.runId;
     } catch (error) {
       toast.error(error instanceof Error ? error.message : m.editor_run_start_failed());
       return undefined;
+    } finally {
+      starting.current = false;
     }
   }
 
@@ -1651,6 +1714,13 @@ export function Editor({
                             : m.editor_saved()}
                       </span>
                     </span>
+                    {apiNote && (
+                      <span aria-live="polite" className="ml-1.5 font-medium text-foreground">
+                        {apiNote === "run"
+                          ? m.editor_test_run_from_api()
+                          : m.editor_changed_by_api()}
+                      </span>
+                    )}
                     <div className="ml-auto flex items-center gap-2">
                       <DropdownMenu>
                         <Tooltip label={m.editor_more()} side="bottom">

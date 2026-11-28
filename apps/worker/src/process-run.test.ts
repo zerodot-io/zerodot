@@ -136,6 +136,12 @@ describe("processRun", { skip: !(databaseUrl && valkeyUrl) }, () => {
     const events = await readStream(redis, runStreamKey(run.id), "0", 10);
     const types = events.map((e) => e.event.type);
     assert.equal(types[0], "run.started");
+    assert.deepEqual(events[0]?.event, {
+      type: "run.started",
+      runId: run.id,
+      workflowId: wf.id,
+      mode: "production",
+    });
     assert.equal(types.at(-1), "run.finished");
     assert.ok(types.includes("node.skipped"));
     const project = await readStream(redis, projectStreamKey("o1"), "0", 10);

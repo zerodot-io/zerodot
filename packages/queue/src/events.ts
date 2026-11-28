@@ -3,7 +3,13 @@ import type { Redis } from "ioredis";
 
 /** Events go to a Valkey stream. The stream entry id is the SSE id. */
 export type RunEvent =
-  | { type: "run.started"; runId: string }
+  | {
+      type: "run.started";
+      runId: string;
+      /** Set by the worker. An older event can lack them. */
+      workflowId?: string;
+      mode?: "test" | "production";
+    }
   | { type: "node.started"; runId: string; nodeId: string; attempt: number }
   | {
       type: "node.succeeded";

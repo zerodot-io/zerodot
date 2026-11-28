@@ -319,6 +319,8 @@
   "editor_saving": "Saving…",
   "editor_not_saved": "Not saved",
   "editor_saved": "Saved",
+  "editor_changed_by_api": "Changed by API",
+  "editor_test_run_from_api": "Test run from API",
   "runs_sheet_load_failed": "Could not load the runs",
   "runs_sheet_loading": "Loading runs",
   "runs_sheet_empty": "No runs yet. Run the workflow to see it here.",
