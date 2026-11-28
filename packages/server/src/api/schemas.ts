@@ -337,6 +337,13 @@ export const setupQuery = z.object({
     .max(WAIT_MAX_SECONDS)
     .default(WAIT_DEFAULT_SECONDS)
     .describe("Seconds to wait for the setup. 1 to 55, default 45."),
+  nodeTypes: z
+    .string()
+    .max(2000)
+    .optional()
+    .describe(
+      "Node types that you want to use and that are not installed, as a comma list. A draft cannot hold them yet, so name them here.",
+    ),
 });
 
 export const setupResult = z.object({

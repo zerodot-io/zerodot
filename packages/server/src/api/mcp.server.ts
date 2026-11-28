@@ -148,16 +148,19 @@ export const tools: Tool[] = [
       "Call this after you give the user an install or credential link. It waits until the " +
       "user finishes. If ready is false, call it again, up to 10 times, then stop and tell " +
       "the user. It holds up to `timeoutSeconds` (default 45). When ready is true, continue " +
-      "with the work: do not ask the user to say that they are done. Read only.",
+      "with the work: do not ask the user to say that they are done. A draft cannot hold a " +
+      "node type that is not installed, so put such types in `nodeTypes` (comma list). For a new " +
+      "workflow, create it first without those nodes. Read only.",
     shape: {
       ...idShape,
       timeoutSeconds: s.setupQuery.shape.timeoutSeconds.optional(),
+      nodeTypes: s.setupQuery.shape.nodeTypes,
     },
     readOnly: true,
     call: (ctx, args, signal) =>
       invoke(ctx, "GET", "/workflows/:id/wait-for-setup", {
         params: { id: args.id },
-        query: toQuery({ timeoutSeconds: args.timeoutSeconds }),
+        query: toQuery({ timeoutSeconds: args.timeoutSeconds, nodeTypes: args.nodeTypes }),
         signal,
       }),
   }),

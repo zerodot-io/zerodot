@@ -187,6 +187,8 @@ export async function waitForSetup(
   workflowId: string,
   timeoutSeconds: number | undefined,
   signal?: AbortSignal,
+  /** Types that the agent wants to use. The draft cannot hold them before they are installed. */
+  wantedTypes: string[] = [],
 ): Promise<SetupStatus> {
   const seconds = clampWaitSeconds(timeoutSeconds);
   const keyName = ctx.principal.apiKeyId ?? `user:${ctx.principal.userId ?? "none"}`;
@@ -205,7 +207,12 @@ export async function waitForSetup(
     for (;;) {
       const wf = await requireWorkflow(ctx, workflowId);
       const graph = graphSchema.parse(wf.draftGraph);
-      const types = uninstalledTypes(graph, (type) => registry.has(type));
+      const types = [
+        ...new Set([
+          ...uninstalledTypes(graph, (type) => registry.has(type)),
+          ...wantedTypes.filter((type) => !registry.has(type)),
+        ]),
+      ];
       const credentials = await credentialWarnings(ctx, workflowId, graph);
       const ready = types.length === 0 && credentials.length === 0;
       const left = deadline - Date.now();

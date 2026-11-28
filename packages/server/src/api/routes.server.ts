@@ -249,13 +249,23 @@ const workflows: Route[] = [
     path: "/workflows/:id/wait-for-setup",
     summary: "Wait until the draft has its node packages and credentials",
     description:
-      "Read only. Holds the request, up to `timeoutSeconds` (default 45, at most 55), until every node type of the draft is installed and every node that needs a credential has one. `missing` lists what is left, with the install and credential links. `ready: false` means the time ended: call it again. A key can have 3 waits open at once.",
+      "Read only. Holds the request, up to `timeoutSeconds` (default 45, at most 55), until every node type of the draft and of `nodeTypes` is installed and every node that needs a credential has one. `missing` lists what is left, with the install and credential links. `ready: false` means the time ended: call it again. A key can have 3 waits open at once.",
     tag: "Workflows",
     params: s.idParam,
     query: s.setupQuery,
     response: s.setupResult,
     handler: (ctx, { params, query, request }) =>
-      waitForSetup(ctx, params.id, query.timeoutSeconds, request.signal),
+      waitForSetup(
+        ctx,
+        params.id,
+        query.timeoutSeconds,
+        request.signal,
+        (query.nodeTypes ?? "")
+          .split(",")
+          .map((type) => type.trim())
+          .filter((type) => type.length > 0)
+          .slice(0, 50),
+      ),
   }),
   defineRoute({
     method: "PATCH",

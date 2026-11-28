@@ -896,6 +896,25 @@ describe("public API", { skip: !url }, () => {
       assert.match(String(result.json.next), /test_workflow/);
     });
 
+    it("waits for node types that are not in the draft yet", async () => {
+      const created = await call("POST", "/workflows", {
+        key: memberKey,
+        body: { name: "Wants a package", graph: graph() },
+      });
+      const result = await call(
+        "GET",
+        `/workflows/${created.json.id}/wait-for-setup?timeoutSeconds=1&nodeTypes=nope.send,%20http.request`,
+        { key: memberKey },
+      );
+      assert.equal(result.status, 200);
+      assert.equal(result.json.ready, false);
+      const missing = result.json.missing as { nodeTypes: Json[] };
+      assert.deepEqual(
+        missing.nodeTypes.map((item) => item.type),
+        ["nope.send"],
+      );
+    });
+
     it("is not ready after the timeout, with the credential link", async () => {
       const created = await call("POST", "/workflows", {
         key: memberKey,
