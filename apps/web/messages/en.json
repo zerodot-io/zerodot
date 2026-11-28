@@ -350,7 +350,7 @@
   "curl_auth_create": "Create credential",
   "buildai_button": "Build with AI",
   "buildai_title": "Build with AI",
-  "buildai_intro": "Connect an AI agent to this project through MCP. The agent can build, test, and fix workflows. It cannot publish them.",
+  "buildai_intro": "Connect an AI agent to this project through MCP. The agent can build, test, and fix workflows. The key can also publish, so read each change before you publish it.",
   "buildai_create_key": "Create key",
   "buildai_key_name": "AI agent",
   "buildai_key_note": "The key has the member role and expires in 90 days.",

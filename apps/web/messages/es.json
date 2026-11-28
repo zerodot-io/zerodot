@@ -350,7 +350,7 @@
   "curl_auth_create": "Crear credencial",
   "buildai_button": "Crear con IA",
   "buildai_title": "Crear con IA",
-  "buildai_intro": "Conecta un agente de IA a este proyecto mediante MCP. El agente puede crear, probar y corregir flujos. No puede publicarlos.",
+  "buildai_intro": "Conecta un agente de IA a este proyecto mediante MCP. El agente puede crear, probar y corregir flujos. La clave también puede publicar, así que revisa cada cambio antes de publicarlo.",
   "buildai_create_key": "Crear clave",
   "buildai_key_name": "Agente de IA",
   "buildai_key_note": "La clave tiene el rol de miembro y caduca en 90 días.",
