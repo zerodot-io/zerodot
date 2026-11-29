@@ -306,6 +306,9 @@ export function Editor({
     };
     requestAnimationFrame(step);
   }, [nodes, edges, setNodes, fit]);
+  // The live events call the newest arrange, with the nodes of now.
+  const arrangeRef = useRef(arrangeAndFit);
+  arrangeRef.current = arrangeAndFit;
   const [timezone, setTimezone] = useState(workflow.timezone ?? "");
   const defaultTimezone = timezone || workflow.projectTimezone || "UTC";
   const [description, setDescription] = useState(workflow.description ?? "");
@@ -364,9 +367,32 @@ export function Editor({
   const starting = useRef(false);
   /** Runs that this editor started itself. */
   const ownRuns = useRef(new Set<string>());
-  /** A change or a test run that came from the API. It shows next to the save state. */
-  const [apiNote, setApiNote] = useState<"draft" | "run" | null>(null);
-  const apiNoteTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** A test run that came from the API. It shows next to the save state. */
+  const [apiNote, setApiNote] = useState<"run" | null>(null);
+  /**
+   * An AI agent works on this workflow through an API key, or waits for the user to install a node
+   * or add a credential. The server tells it. With no news for a time, it goes.
+   */
+  const [agent, setAgent] = useState<"working" | "waiting" | null>(null);
+  const agentTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const agentLabel =
+    agent === "waiting"
+      ? m.editor_ai_waiting()
+      : apiNote === "run"
+        ? m.editor_test_run_from_api()
+        : agent === "working"
+          ? m.editor_ai_working()
+          : null;
+  // The indicator keeps its last text while it fades out.
+  const lastAgentLabel = useRef(m.editor_ai_working());
+  if (agentLabel) lastAgentLabel.current = agentLabel;
+  const shownLabel = agentLabel ?? lastAgentLabel.current;
+  const markAgent = useCallback((state: "working" | "waiting") => {
+    setAgent(state);
+    clearTimeout(agentTimer.current);
+    // A wait lasts up to 55 seconds, and the agent asks again.
+    agentTimer.current = setTimeout(() => setAgent(null), state === "waiting" ? 65_000 : 15_000);
+  }, []);
   const [testUrls, setTestUrls] = useState<Record<string, string>>({});
   /** The trigger node that waits for a test event. */
   const [listeningId, setListeningId] = useState<string | null>(null);
@@ -441,7 +467,7 @@ export function Editor({
   useEffect(
     () => () => {
       source.current?.close();
-      clearTimeout(apiNoteTimer.current);
+      clearTimeout(agentTimer.current);
     },
     [],
   );
@@ -460,44 +486,88 @@ export function Editor({
   const graphRef = useRef(graph);
   graphRef.current = graph;
   useEffect(() => {
-    const events = new EventSource(`/api/p/${projectSlug}/events?since=now`);
-    events.addEventListener("workflow.draft", async (event) => {
-      const data = JSON.parse((event as MessageEvent<string>).data) as { workflowId: string };
-      if (data.workflowId !== workflow.id) return;
-      if (JSON.stringify(graphRef.current) !== lastSaved.current) return;
-      try {
-        const fresh = await getWorkflowFn({ data: { projectSlug, workflowId: workflow.id } });
-        const next = parseGraph(fresh.draftGraph);
-        const json = JSON.stringify(next);
-        if (json === lastSaved.current) return;
-        if (JSON.stringify(graphRef.current) !== lastSaved.current) return;
-        const flow = toFlow(next);
-        // An agent that fills an empty canvas adds nodes out of view. Show all of them one time.
-        const wasEmpty = graphRef.current.nodes.length === 0;
-        lastSaved.current = json;
-        setNodes(flow.nodes);
-        setEdges(flow.edges);
-        if (wasEmpty && flow.nodes.length > 0) fitAfterLoad.current = true;
-        setApiNote("draft");
-        clearTimeout(apiNoteTimer.current);
-        apiNoteTimer.current = setTimeout(
-          () => setApiNote((note) => (note === "draft" ? null : note)),
-          4000,
-        );
-      } catch {
-        // The next event tries again.
-      }
-    });
-    // A test run that the API starts. Show it live, as the run of the user.
-    events.addEventListener("run.started", (event) => {
-      const data = JSON.parse((event as MessageEvent<string>).data) as Extract<
-        RunEvent,
-        { type: "run.started" }
-      >;
-      watchExternalRunRef.current(data);
-    });
-    return () => events.close();
-  }, [projectSlug, workflow.id, setNodes, setEdges]);
+    let closed = false;
+    let events: EventSource | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let delay = 1000;
+
+    /** Load the draft from the server and show it. True when the canvas changed. */
+    async function loadDraft(): Promise<boolean> {
+      if (JSON.stringify(graphRef.current) !== lastSaved.current) return false;
+      const fresh = await getWorkflowFn({ data: { projectSlug, workflowId: workflow.id } });
+      const next = parseGraph(fresh.draftGraph);
+      const json = JSON.stringify(next);
+      if (closed || json === lastSaved.current) return false;
+      if (JSON.stringify(graphRef.current) !== lastSaved.current) return false;
+      const flow = toFlow(next);
+      // An agent adds nodes out of view. When it adds a node, show all of them.
+      const known = new Set(graphRef.current.nodes.map((n) => n.id));
+      const added = next.nodes.some((n) => !known.has(n.id));
+      lastSaved.current = json;
+      setNodes(flow.nodes);
+      setEdges(flow.edges);
+      if (added) fitAfterLoad.current = true;
+      return true;
+    }
+
+    // The browser stops for good when the server answers a reconnect with an error, for example
+    // while the server restarts. Then connect again, with a longer wait each time.
+    function connect(again: boolean) {
+      if (closed) return;
+      const source = new EventSource(`/api/p/${projectSlug}/events?since=now`);
+      events = source;
+      source.addEventListener("open", () => {
+        delay = 1000;
+        // Changes made while the connection was down sent no event. Load them now.
+        if (again) loadDraft().catch(() => {});
+      });
+      source.addEventListener("error", () => {
+        if (source.readyState !== EventSource.CLOSED || closed) return;
+        retry = setTimeout(() => connect(true), delay);
+        delay = Math.min(delay * 2, 10_000);
+      });
+      source.addEventListener("workflow.draft", async (event) => {
+        const data = JSON.parse((event as MessageEvent<string>).data) as { workflowId: string };
+        if (data.workflowId !== workflow.id) return;
+        try {
+          if (await loadDraft()) markAgent("working");
+        } catch {
+          // The next event tries again.
+        }
+      });
+      source.addEventListener("workflow.agent", (event) => {
+        const data = JSON.parse((event as MessageEvent<string>).data) as {
+          workflowId: string;
+          state: "working" | "waiting";
+        };
+        if (data.workflowId === workflow.id) markAgent(data.state);
+      });
+      // An agent asks for a clean layout when its build is done. Wait a moment, so the nodes of
+      // a draft that just came in have their size.
+      source.addEventListener("workflow.arrange", (event) => {
+        const data = JSON.parse((event as MessageEvent<string>).data) as { workflowId: string };
+        if (data.workflowId !== workflow.id) return;
+        setTimeout(() => {
+          if (!closed) arrangeRef.current();
+        }, 400);
+      });
+      // A test run that the API starts. Show it live, as the run of the user.
+      source.addEventListener("run.started", (event) => {
+        const data = JSON.parse((event as MessageEvent<string>).data) as Extract<
+          RunEvent,
+          { type: "run.started" }
+        >;
+        watchExternalRunRef.current(data);
+      });
+    }
+
+    connect(false);
+    return () => {
+      closed = true;
+      clearTimeout(retry);
+      events?.close();
+    };
+  }, [projectSlug, workflow.id, setNodes, setEdges, markAgent]);
 
   // Select all, copy, and paste work on the canvas, not while the user types or a dialog is open.
   const nodesRef = useRef(nodes);
@@ -1098,8 +1168,8 @@ export function Editor({
     setOpenId(null);
     setRunId(event.runId);
     setRunStatus("queued");
-    clearTimeout(apiNoteTimer.current);
     setApiNote("run");
+    markAgent("working");
     watchRun(event.runId);
   };
 
@@ -1713,14 +1783,46 @@ export function Editor({
                             : m.editor_saved()}
                       </span>
                     </span>
-                    {apiNote && (
-                      <span aria-live="polite" className="ml-1.5 font-medium text-foreground">
-                        {apiNote === "run"
-                          ? m.editor_test_run_from_api()
-                          : m.editor_changed_by_api()}
+                    {/* The AI indicator. It stays in the DOM, so it can fade out, and it keeps
+                        the last text while it goes. A new text comes in with a short blur. */}
+                    <span
+                      aria-live="polite"
+                      className={cn(
+                        "ml-3 flex items-center gap-1.5 font-medium transition-[opacity,filter,translate] ease-[cubic-bezier(0.23,1,0.32,1)]",
+                        agentLabel
+                          ? "opacity-100 blur-none duration-300"
+                          : "pointer-events-none -translate-x-1 opacity-0 blur-[2px] duration-200",
+                      )}
+                    >
+                      <HugeiconsIcon
+                        icon={MagicWand01Icon}
+                        aria-hidden="true"
+                        className={cn(
+                          "size-3.5 shrink-0 text-primary",
+                          agent !== "waiting" && "ai-sparkle",
+                        )}
+                      />
+                      <span
+                        key={shownLabel}
+                        className={cn(
+                          "ai-enter max-md:sr-only",
+                          agent === "waiting" ? "text-primary" : "ai-shimmer",
+                        )}
+                      >
+                        {shownLabel}
                       </span>
-                    )}
+                    </span>
                     <div className="ml-auto flex items-center gap-2">
+                      {/* A workflow action, so it sits with the others. On a phone only the icon shows. */}
+                      <Button
+                        variant="ghost"
+                        className="transition-transform duration-150 ease-out active:scale-[0.97]"
+                        aria-label={m.buildai_button()}
+                        onClick={() => setBuildingWithAi(true)}
+                      >
+                        <HugeiconsIcon icon={MagicWand01Icon} />
+                        <span className="max-md:hidden">{m.buildai_button()}</span>
+                      </Button>
                       <DropdownMenu>
                         <Tooltip label={m.editor_more()} side="bottom">
                           <DropdownMenuTrigger render={<Button variant="ghost" size="icon" />}>
@@ -2090,6 +2192,16 @@ export function Editor({
                   </div>
                   <div className="flex min-h-0 flex-1">
                     <div ref={setCanvasEl} className="relative min-w-0 flex-1 overflow-clip">
+                      {/* While an AI agent works, a soft glow marks the canvas that it changes. */}
+                      <div
+                        aria-hidden="true"
+                        className={cn(
+                          "pointer-events-none absolute inset-0 z-20 transition-opacity ease-out",
+                          agent ? "opacity-100 duration-300" : "opacity-0 duration-200",
+                        )}
+                      >
+                        <div className="absolute inset-0 animate-[agent-glow_2.4s_ease-in-out_infinite] shadow-[inset_0_0_32px_6px_color-mix(in_oklch,var(--primary)_40%,transparent),inset_0_0_0_1px_color-mix(in_oklch,var(--primary)_45%,transparent)] motion-reduce:animate-none" />
+                      </div>
                       <EdgeCountContext.Provider value={edgeCounts}>
                         <NodeStatusContext.Provider value={statuses}>
                           <EditorActionsContext.Provider
@@ -2177,16 +2289,6 @@ export function Editor({
                           </EditorActionsContext.Provider>
                         </NodeStatusContext.Provider>
                       </EdgeCountContext.Provider>
-                      {nodes.every((n) => n.data.graphNode.type.startsWith("trigger.")) && (
-                        <Button
-                          variant="outline"
-                          className="absolute top-4 left-4 z-10 bg-card"
-                          onClick={() => setBuildingWithAi(true)}
-                        >
-                          <HugeiconsIcon icon={MagicWand01Icon} />
-                          {m.buildai_button()}
-                        </Button>
-                      )}
                       {buildingWithAi && (
                         <BuildWithAiDialog
                           projectSlug={projectSlug}

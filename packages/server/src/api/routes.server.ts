@@ -199,6 +199,21 @@ const workflows: Route[] = [
     },
   }),
   defineRoute({
+    method: "POST",
+    path: "/workflows/:id/arrange",
+    summary: "Arrange the nodes in the open editors",
+    description:
+      "Asks each editor that has the workflow open to arrange its nodes and save the new places. The editor knows the size of each node, so it does the layout. With no editor open, nothing changes. Call it when a build is done.",
+    tag: "Workflows",
+    params: s.idParam,
+    response: z.object({ requested: z.literal(true) }),
+    handler: async (ctx, { params }) => {
+      if (!(await ctx.scope.workflows.get(params.id))) throw notFound("Workflow");
+      await ctx.services.arrangeRequested(ctx.principal.organizationId, params.id);
+      return { requested: true as const };
+    },
+  }),
+  defineRoute({
     method: "PATCH",
     path: "/shares/:token",
     summary: "Change a share link",

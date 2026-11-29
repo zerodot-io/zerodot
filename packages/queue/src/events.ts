@@ -46,8 +46,18 @@ export type RunEvent =
       error: { message: string; nodeId?: string } | null;
     };
 
-/** The draft of a workflow changed through the API. The editor loads the new draft. */
-export type WorkflowEvent = { type: "workflow.draft"; workflowId: string };
+/**
+ * `workflow.draft`: the draft of a workflow changed through the API. The editor loads the new draft.
+ * `workflow.agent`: an API key works on a workflow, or waits for the user in `wait_for_setup`.
+ * The editor shows it.
+ * `workflow.arrange`: an API key asks open editors to arrange the nodes of the draft.
+ */
+export type WorkflowEvent =
+  | { type: "workflow.draft"; workflowId: string }
+  | { type: "workflow.agent"; workflowId: string; state: AgentState }
+  | { type: "workflow.arrange"; workflowId: string };
+
+export type AgentState = "working" | "waiting";
 
 export type StreamEvent = { id: string; event: RunEvent | WorkflowEvent };
 

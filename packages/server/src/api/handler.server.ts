@@ -4,6 +4,7 @@ import {
   authenticate,
   createContext,
   enforceRateLimit,
+  noteAgent,
   requireAdmin,
 } from "./context.server";
 import { ApiError, badRequest, errorResponse, toErrorBody } from "./errors";
@@ -94,6 +95,7 @@ export async function handleApi(services: ApiServices, request: Request): Promis
     const ctx = createContext(services, principal);
     if (found.route.role === "admin") requireAdmin(ctx);
     const body = found.route.schemas.body ? await readJson(request) : undefined;
+    noteAgent(ctx, found.route.path, found.params);
     const result = await found.route.run(ctx, {
       params: found.params,
       query: queryOf(url),

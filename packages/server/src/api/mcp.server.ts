@@ -8,6 +8,7 @@ import {
   authenticate,
   createContext,
   enforceRateLimit,
+  noteAgent,
   requireAdmin,
 } from "./context.server";
 import { ApiError, errorResponse, notFound, toErrorBody } from "./errors";
@@ -41,6 +42,7 @@ function routeFor(method: Route["method"], path: string): Route {
 async function invoke(ctx: ApiContext, method: Route["method"], path: string, call: Call = {}) {
   const route = routeFor(method, path);
   if (route.role === "admin") requireAdmin(ctx);
+  noteAgent(ctx, route.path, call.params ?? {});
   const raw: RawInput = {
     params: call.params ?? {},
     query: call.query ?? {},
@@ -163,6 +165,15 @@ export const tools: Tool[] = [
         query: toQuery({ timeoutSeconds: args.timeoutSeconds, nodeTypes: args.nodeTypes }),
         signal,
       }),
+  }),
+  tool({
+    name: "arrange_workflow",
+    description:
+      "Arrange the nodes of the workflow in the editors that have it open, so the user sees a " +
+      "clean layout. Call it once when the build is done and the test passes. With no editor " +
+      "open, it does nothing.",
+    shape: idShape,
+    call: (ctx, args) => invoke(ctx, "POST", "/workflows/:id/arrange", { params: { id: args.id } }),
   }),
   tool({
     name: "publish_workflow",

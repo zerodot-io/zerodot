@@ -57,6 +57,18 @@ async function build(): Promise<ApiServices> {
     syncSchedules: syncWorkflowSchedules,
     draftChanged: (organizationId, workflowId) =>
       publishWorkflowEvent(app.redis, organizationId, { type: "workflow.draft", workflowId }),
+    arrangeRequested: (organizationId, workflowId) =>
+      publishWorkflowEvent(app.redis, organizationId, { type: "workflow.arrange", workflowId }),
+    async agentActive(organizationId, workflowId, state) {
+      // One event per workflow and state in 3 seconds. An agent makes many calls.
+      const fresh = await app.redis.set(`agent:${workflowId}:${state}`, "1", "PX", 3000, "NX");
+      if (fresh !== "OK") return;
+      await publishWorkflowEvent(app.redis, organizationId, {
+        type: "workflow.agent",
+        workflowId,
+        state,
+      });
+    },
     async runCancelled(organizationId, runId, error) {
       await publishRunEvent(app.redis, organizationId, {
         type: "run.finished",
