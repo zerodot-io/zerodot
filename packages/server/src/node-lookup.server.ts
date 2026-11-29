@@ -99,3 +99,23 @@ export async function missingTypeHelp(
   const { sources, failed, state } = await readSources(db, baseUrl);
   return { help: helpForTypes(sources, types, state).help, failed };
 }
+
+/**
+ * The type and the label of every node of the packages that are not installed, in the main
+ * catalog and, when community packages are on, in the community registries. A pasted workflow from another tool is matched against them.
+ * A list that fails is left out.
+ */
+export async function catalogNodes(db: Db): Promise<{ type: string; label: string }[]> {
+  const { sources, state } = await readSources(db, "");
+  const community = communityEnabled();
+  return (
+    sources
+      .filter((source) => source.official || community)
+      .flatMap((source) => source.packages)
+      // An installed package gives its nodes from the installed list. A node that its list names
+      // and that did not load cannot be installed, so it must not match.
+      .filter((item) => !state.installed.has(item.name))
+      .flatMap((item) => item.nodes)
+      .map((node) => ({ type: node.type, label: node.label }))
+  );
+}

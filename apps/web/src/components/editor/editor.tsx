@@ -75,6 +75,17 @@ import {
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Link, useRouter } from "@tanstack/react-router";
+import {
+  type CatalogNode,
+  convertExternalWorkflow,
+  copySettings,
+  fieldsOfSchema,
+  isExternalWorkflow,
+  missedNote,
+  PENDING_NOTE,
+  templateApiUrl,
+  workflowOfTemplate,
+} from "@zerodot/server/external-workflow";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   catalogByType,
@@ -84,6 +95,7 @@ import {
   newNode,
   parseGraph,
   pasteGraph,
+  placeGraph,
   portHandle,
   supplyPortX,
   toFlow,
@@ -96,6 +108,7 @@ import type { Json } from "../../lib/json";
 import { arrangeNodes, SUPPLY_GAP } from "../../lib/layout";
 import {
   cancelTestRunFn,
+  catalogNodesFn,
   exportWorkflowFn,
   getWorkflowFn,
   linkTestRunFn,
@@ -129,6 +142,7 @@ import type { TableHint } from "../schema-form";
 import { ShareDialog } from "../share-dialog";
 import { TimezoneSelect } from "../timezone-select";
 import { NodeDialog, type NodeIO } from "./node-dialog";
+import { PasteImportPopup, type PasteReport } from "./paste-import-popup";
 import { RunsSheet } from "./runs-sheet";
 import { VersionHistory } from "./version-history";
 import { EDGE_COLOR, ZerodotConnectionLine, ZerodotEdge } from "./zerodot-edge";
@@ -240,6 +254,93 @@ const supplyOutKind = (
 const hasServiceTest = (type: string) => catalogByType.get(type)?.webhookTest !== undefined;
 
 /** Show a message as a toast with an icon. A null message does nothing. */
+type Pasted = { nodes: ZerodotFlowNode[]; edges: Edge[]; report?: PasteReport };
+
+/** A workflow from another tool in clipboard text, or undefined when the text is not one. */
+function externalWorkflowIn(text: string): unknown {
+  try {
+    const value: unknown = JSON.parse(text);
+    return isExternalWorkflow(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The default config of an installed node type, as a copy. */
+function defaultConfigOf(type: string): Record<string, unknown> | undefined {
+  const config = catalogByType.get(type)?.defaultConfig;
+  return typeof config === "object" && config !== null
+    ? structuredClone(config as Record<string, unknown>)
+    : undefined;
+}
+
+/** The config fields of an installed node type. */
+function fieldsOf(type: string) {
+  const entry = catalogByType.get(type);
+  return entry ? fieldsOfSchema(entry.configSchema) : undefined;
+}
+
+/**
+ * Reads a template page link from the browser and gives its workflow, converted. The server does
+ * not fetch it, so a link cannot reach the private network of the server.
+ */
+async function fetchTemplate(apiUrl: string): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await fetch(apiUrl, { credentials: "omit" });
+  } catch {
+    throw new Error(m.paste_link_unreachable());
+  }
+  if (!response.ok) throw new Error(m.paste_link_status({ status: response.status }));
+  const body: unknown = await response.json().catch(() => null);
+  return workflowOfTemplate(body);
+}
+
+/**
+ * A workflow of another tool, converted and placed to the right of the `existing` nodes. Its app
+ * nodes are matched by name against the installed nodes and the catalog.
+ */
+async function placeExternal(
+  value: unknown,
+  existing: () => ZerodotFlowNode[],
+): Promise<Pasted | null> {
+  // Without the catalog, only installed nodes match. The others become No Operation nodes.
+  const available: CatalogNode[] = await catalogNodesFn().catch(() => []);
+  const installed = [...catalogByType.values()].map((entry) => ({
+    type: entry.type,
+    label: entry.label,
+  }));
+  const converted = convertExternalWorkflow(value, {
+    defaultConfig: defaultConfigOf,
+    nodes: [...installed, ...available],
+    fields: fieldsOf,
+  });
+  if (!converted) return null;
+  return placeConverted(converted, existing());
+}
+
+function placeConverted(
+  converted: NonNullable<ReturnType<typeof convertExternalWorkflow>>,
+  existing: ZerodotFlowNode[],
+): Pasted {
+  const right = Math.max(...existing.map((n) => n.position.x + (n.measured?.width ?? 200)));
+  const top = Math.min(...existing.map((n) => n.position.y));
+  const shift = existing.length > 0 ? { x: right + 160, y: top } : { x: 40, y: 120 };
+  const placed = placeGraph(converted.graph, existing, shift);
+  const missing = [...new Set(converted.graph.nodes.map((n) => n.type))]
+    .filter((type) => !catalogByType.has(type))
+    .sort();
+  return {
+    ...placed,
+    report: {
+      count: converted.graph.nodes.length,
+      checks: converted.checks.length,
+      placeholders: converted.placeholders,
+      missing,
+    },
+  };
+}
+
 function setMessage(message: string | null, kind: "error" | "success" | "info" = "info") {
   if (!message) return;
   if (kind === "error") toast.error(message);
@@ -330,6 +431,7 @@ export function Editor({
     timeoutSeconds: workflow.timeoutSeconds,
   });
   const [addOpen, setAddOpen] = useState(false);
+  const [pasteReport, setPasteReport] = useState<PasteReport | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
@@ -604,13 +706,41 @@ export function Editor({
       event.preventDefault();
       event.clipboardData?.setData("text/plain", text);
     };
-    const onPaste = (event: ClipboardEvent) => {
-      if (busy(event.target)) return;
-      const pasted = pasteGraph(event.clipboardData?.getData("text/plain") ?? "", nodesRef.current);
-      if (!pasted) return;
-      event.preventDefault();
+    const add = (pasted: Pasted) => {
       setNodes((all) => [...all.map((n) => ({ ...n, selected: false })), ...pasted.nodes]);
       setEdges((all) => [...all.map((e) => ({ ...e, selected: false })), ...pasted.edges]);
+      if (pasted.report) {
+        setPasteReport(pasted.report);
+        // Wait until React Flow has measured the new nodes.
+        setTimeout(
+          () => flowRef.current?.fitView({ padding: 0.2, maxZoom: 1, duration: 300 }),
+          100,
+        );
+      }
+    };
+    const onPaste = (event: ClipboardEvent) => {
+      if (busy(event.target)) return;
+      const text = event.clipboardData?.getData("text/plain") ?? "";
+      const pasted = pasteGraph(text, nodesRef.current);
+      if (pasted) {
+        event.preventDefault();
+        add(pasted);
+        return;
+      }
+      // A workflow from another tool, or a link to a template page.
+      const value = externalWorkflowIn(text);
+      const apiUrl = value === undefined ? templateApiUrl(text) : null;
+      if (value === undefined && !apiUrl) return;
+      event.preventDefault();
+      if (apiUrl) setMessage(m.paste_link_reading());
+      (async () => {
+        const raw = apiUrl ? await fetchTemplate(apiUrl) : value;
+        const placed = await placeExternal(raw, () => nodesRef.current);
+        if (!placed) throw new Error(m.paste_link_no_workflow());
+        add(placed);
+      })().catch((error: unknown) =>
+        setMessage(error instanceof Error ? error.message : m.paste_link_no_workflow(), "error"),
+      );
     };
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("copy", onCopy);
@@ -621,6 +751,79 @@ export function Editor({
       document.removeEventListener("paste", onPaste);
     };
   }, [setNodes, setEdges]);
+
+  /** A package of a pasted workflow is installed: draw its nodes again, with their ports. */
+  const onPastePackageInstalled = useCallback(() => {
+    setPasteReport(
+      (report) =>
+        report && { ...report, missing: report.missing.filter((type) => !catalogByType.has(type)) },
+    );
+    // A pasted node of the package gets the original settings that have the names of its fields.
+    setNodes((all) =>
+      all.map((n) => {
+        const g = n.data.graphNode;
+        const fields = fieldsOf(g.type);
+        if (!g.source || !fields || !g.notes?.includes(PENDING_NOTE)) {
+          return { ...n, data: { ...n.data } };
+        }
+        const copied = copySettings(g.source.params, fields);
+        const notes = g.notes
+          .replace(PENDING_NOTE, copied.missed.length > 0 ? missedNote(copied.missed) : "")
+          .replace(/\n{2,}/g, "\n")
+          .trim();
+        return {
+          ...n,
+          data: {
+            graphNode: {
+              ...g,
+              config: { ...defaultConfigOf(g.type), ...copied.config },
+              notes: notes || undefined,
+            },
+          },
+        };
+      }),
+    );
+  }, [setNodes]);
+
+  /** The pasted nodes that no installed package gives become No Operation nodes with a note. */
+  const applyPastePlaceholders = useCallback(() => {
+    const missing = new Set(pasteReport?.missing ?? []);
+    const changed = new Set(
+      nodesRef.current.filter((n) => missing.has(n.data.graphNode.type)).map((n) => n.id),
+    );
+    setNodes((all) =>
+      all.map((n) => {
+        if (!changed.has(n.id)) return n;
+        const g = n.data.graphNode;
+        const note = m.paste_import_placeholder_note({ type: g.type });
+        return {
+          ...n,
+          data: {
+            graphNode: {
+              ...g,
+              type: "flow.noop",
+              config: {},
+              credentialId: null,
+              notes: g.notes ? `${note}\n${g.notes}` : note,
+              notesInFlow: true,
+            },
+          },
+        };
+      }),
+    );
+    // A No Operation node has one input and one output, and no supply ports.
+    setEdges((all) =>
+      all.filter(
+        (e) =>
+          !(changed.has(e.source) && (e.sourceHandle ?? "out") !== "out") &&
+          !(changed.has(e.target) && (e.targetHandle ?? "in") !== "in"),
+      ),
+    );
+    setPasteReport(
+      (report) =>
+        report && { ...report, missing: [], placeholders: report.placeholders + changed.size },
+    );
+  }, [pasteReport, setNodes, setEdges]);
 
   const selected = nodes.find((n) => n.id === openId) ?? null;
   /** A workflow can have many triggers, or none. Another workflow can start it. */
@@ -2289,6 +2492,14 @@ export function Editor({
                           </EditorActionsContext.Provider>
                         </NodeStatusContext.Provider>
                       </EdgeCountContext.Provider>
+                      {pasteReport && (
+                        <PasteImportPopup
+                          report={pasteReport}
+                          onInstalled={onPastePackageInstalled}
+                          onPlaceholders={applyPastePlaceholders}
+                          onClose={() => setPasteReport(null)}
+                        />
+                      )}
                       {buildingWithAi && (
                         <BuildWithAiDialog
                           projectSlug={projectSlug}

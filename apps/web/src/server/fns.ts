@@ -1010,6 +1010,30 @@ export const credentialPackagesFn = createServerFn({ method: "POST" })
     return packagesForCredentialTypes(await adminHeaders(), data.types);
   });
 
+/**
+ * Packages that give node types this instance does not have, from the catalog and the community
+ * registries. For a workflow pasted on the canvas. Any signed-in person.
+ */
+export const nodeTypePackagesFn = createServerFn({ method: "POST" })
+  .validator(z.object({ types: z.array(z.string().min(1).max(200)).min(1).max(100) }))
+  .handler(async ({ data }) => {
+    const { packagesForNodeTypes } = await nodePackageServer();
+    return packagesForNodeTypes(await adminHeaders(), data.types);
+  });
+
+/**
+ * The nodes of the catalog and the community registries, installed or not. A workflow pasted from
+ * another tool is matched against them. Any signed-in person.
+ */
+export const catalogNodesFn = createServerFn({ method: "GET" }).handler(async () => {
+  const { requireSession } = await import("./session.server");
+  const { session } = await requireSession();
+  if (!session) throw new Error("Sign in first");
+  const { getServices } = await import("@zerodot/server/services.server");
+  const { catalogNodes } = await import("@zerodot/server/node-lookup.server");
+  return catalogNodes((await getServices()).db);
+});
+
 /** Packages that are not installed, for the Add node list. Any signed-in person. */
 export const getAvailableNodePackagesFn = createServerFn({ method: "GET" }).handler(async () => {
   const { availableNodePackages } = await nodePackageServer();
