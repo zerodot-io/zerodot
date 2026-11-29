@@ -177,13 +177,25 @@ export function pasteGraph(
     return null;
   }
   if (graph.nodes.length === 0) return null;
+  return placeGraph(graph, existing, { x: offset, y: offset });
+}
+
+/**
+ * The nodes and edges of a graph for the canvas, with new ids and names that do not clash with
+ * `existing`. Each node moves by `shift`. The new nodes are selected.
+ */
+export function placeGraph(
+  graph: Graph,
+  existing: ZerodotFlowNode[],
+  shift: { x: number; y: number },
+): { nodes: ZerodotFlowNode[]; edges: Edge[] } {
   const idMap = new Map(graph.nodes.map((n) => [n.id, `n_${crypto.randomUUID().slice(0, 8)}`]));
   const names = existing.map((n) => n.data.graphNode.name);
   const nodes = graph.nodes.map((n): ZerodotFlowNode => {
     const name = uniqueName(n.name, names);
     names.push(name);
     const id = idMap.get(n.id) ?? n.id;
-    const position = { x: n.position.x + offset, y: n.position.y + offset };
+    const position = { x: n.position.x + shift.x, y: n.position.y + shift.y };
     return {
       id,
       type: "zerodot",

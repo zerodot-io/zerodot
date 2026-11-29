@@ -34,6 +34,11 @@ export const graphNodeSchema = z.object({
   notesInFlow: z.boolean().optional(),
   /** For a node that runs as a tool: what the tool does, for the model. */
   toolDescription: z.string().optional(),
+  /**
+   * The type and the settings of the node in the tool that the workflow was pasted from. Settings
+   * with the same names as config fields come over. Build with AI reads the others.
+   */
+  source: z.object({ type: z.string(), params: z.record(z.string(), z.unknown()) }).optional(),
 });
 
 export const graphEdgeSchema = z.object({
