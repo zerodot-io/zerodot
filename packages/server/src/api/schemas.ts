@@ -10,6 +10,7 @@ import {
   workflowExportSchema,
 } from "@zerodot/engine";
 import { z } from "zod";
+import { WAIT_DEFAULT_SECONDS, WAIT_MAX_SECONDS, WAIT_MIN_SECONDS } from "../setup-status";
 
 /** Shapes shared by the REST routes, the OpenAPI document, and the MCP tools. */
 
@@ -49,9 +50,28 @@ export const triggerInfo = z.object({
   url: z.string().nullable(),
 });
 
+export const credentialWarning = z.object({
+  code: z.literal("credential_missing"),
+  nodeId: z.string(),
+  nodeName: z.string(),
+  nodeType: z.string(),
+  credentialType: z.string().describe("The type of credential to add"),
+  url: z
+    .string()
+    .describe(
+      "Give this link to the user. They add the credential there, and zerodot sets it on the node.",
+    ),
+  message: z.string(),
+});
+
 export const workflowDetail = workflowSummary.extend({
   draftGraph: graphSchema,
   triggers: z.array(triggerInfo),
+  warnings: z
+    .array(credentialWarning)
+    .describe(
+      "Nodes of the draft that need a credential and have none. The draft is still saved. Give each `url` to the user: an agent cannot create credentials.",
+    ),
 });
 
 export const workflowCreate = z.object({
@@ -167,7 +187,16 @@ export const publishBody = z.object({
   graph: graphSchema.optional(),
 });
 
-export const publishResult = z.object({ version: z.number().int(), versionId: z.uuid() });
+export const publishResult = z.object({
+  version: z.number().int(),
+  versionId: z.uuid(),
+  warnings: z
+    .array(credentialWarning)
+    .optional()
+    .describe(
+      "Nodes that need a credential and have none: the published version fails there. Give each `url` to the user.",
+    ),
+});
 
 export const activateBody = z.object({ active: z.boolean() });
 export const activateResult = z.object({ active: z.boolean() });
@@ -205,6 +234,9 @@ export const runDetail = runSummary.extend({
   triggerInput: z.unknown(),
   error: z.unknown(),
   results: z.array(nodeResult),
+  warnings: z
+    .array(credentialWarning)
+    .describe("Nodes that failed because they have no credential, each with a link to add one."),
 });
 
 export const runsQuery = pageQuery.extend({ workflowId: z.uuid().optional() });
@@ -237,6 +269,12 @@ export const runOutcome = z.object({
   /** Output of the last node that succeeded. Null while the run goes on. */
   output: z.unknown(),
   error: z.unknown(),
+  warnings: z
+    .array(credentialWarning)
+    .optional()
+    .describe(
+      "Nodes that need a credential and have none. Give each `url` to the user: an agent cannot create credentials.",
+    ),
 });
 
 // ---- Credentials ----
@@ -285,6 +323,83 @@ export const nodeType = z.object({
   credentialRules: z.record(z.string(), z.unknown()),
   /** JSON Schema of the node config. */
   configSchema: z.unknown(),
+});
+
+export const nodeCatalogQuery = z.object({
+  query: z.string().max(200).optional().describe("Words to look for. Empty lists the first 20."),
+});
+
+export const setupQuery = z.object({
+  timeoutSeconds: z.coerce
+    .number()
+    .int()
+    .min(WAIT_MIN_SECONDS)
+    .max(WAIT_MAX_SECONDS)
+    .default(WAIT_DEFAULT_SECONDS)
+    .describe("Seconds to wait for the setup. 1 to 55, default 45."),
+  nodeTypes: z
+    .string()
+    .max(2000)
+    .optional()
+    .describe(
+      "Node types that you want to use and that are not installed, as a comma list. A draft cannot hold them yet, so name them here.",
+    ),
+});
+
+export const setupResult = z.object({
+  ready: z.boolean(),
+  waitedSeconds: z.number(),
+  missing: z.object({
+    nodeTypes: z.array(
+      z.object({
+        type: z.string(),
+        package: z.string().optional(),
+        installUrl: z.string().optional(),
+        message: z.string(),
+      }),
+    ),
+    credentials: z.array(
+      z.object({
+        nodeId: z.string(),
+        nodeName: z.string(),
+        credentialType: z.string(),
+        url: z.string(),
+        message: z.string(),
+      }),
+    ),
+  }),
+  next: z.string().describe("What to do next"),
+});
+
+export const nodeCatalogResult = z.object({
+  packages: z.array(
+    z.object({
+      name: z.string(),
+      label: z.string(),
+      summary: z.string(),
+      version: z.string(),
+      compatible: z.boolean().describe("False when the newest version needs a newer zerodot"),
+      installed: z.boolean(),
+      registry: z.object({
+        name: z.string(),
+        url: z.string(),
+        trust: z
+          .enum(["official", "verified", "community"])
+          .describe("official: main catalog. verified: community, reviewed by zerodot."),
+      }),
+      nodes: z.array(z.object({ type: z.string(), label: z.string() })),
+      installUrl: z
+        .string()
+        .nullable()
+        .describe("Give this link to an instance admin. Null when installed."),
+    }),
+  ),
+  total: z.number().describe("How many packages matched. At most 20 are listed."),
+  failed: z
+    .array(z.object({ name: z.string(), url: z.string(), error: z.string() }))
+    .describe("Lists that could not be read. Other lists still answer."),
+  installEnabled: z.boolean(),
+  communityEnabled: z.boolean(),
 });
 
 export const typeParams = z.object({ type: z.string().min(1) });

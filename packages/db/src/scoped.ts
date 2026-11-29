@@ -406,3 +406,13 @@ export async function listWorkflowPollSchedules(
 export async function setUserLocale(db: Db, userId: string, locale: string): Promise<void> {
   await db.update(user).set({ locale }).where(eq(user.id, userId));
 }
+
+/** The slug of a project, for a link to its pages. Null when the project does not exist. */
+export async function projectSlugOf(db: Db, organizationId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ slug: organization.slug })
+    .from(organization)
+    .where(eq(organization.id, organizationId))
+    .limit(1);
+  return row?.slug ?? null;
+}

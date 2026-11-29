@@ -452,9 +452,13 @@ export async function unloadPackage(name: string, dir: string = nodesDir()): Pro
   const { unregisterNodes } = await import("./index");
   unregisterNodes(item.nodes);
   unregisterCredentialTypes(item.credentialTypes);
-  if (item.format === "cjs") evictModules(dir, item.entry);
-  if (item.format === "isolated") stopIsolated(name);
-  loaded.delete(name);
+  try {
+    // Another process can remove the files first. Then there is nothing to evict.
+    if (item.format === "cjs" && existsSync(item.entry)) evictModules(dir, item.entry);
+    if (item.format === "isolated") stopIsolated(name);
+  } finally {
+    loaded.delete(name);
+  }
 }
 
 /**

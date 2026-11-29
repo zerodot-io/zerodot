@@ -41,3 +41,13 @@ export const deleteApiKeyFn = createServerFn({ method: "POST" })
     const ctx = await projectFor(data.projectSlug, ADMIN);
     return { deleted: await ctx.scope.apiKeys.remove(data.id) };
   });
+
+/** The address of the MCP server, from the public base URL of the app. Any member can read it. */
+export const getMcpUrlFn = createServerFn({ method: "GET" })
+  .validator(slugInput)
+  .handler(async ({ data }) => {
+    await projectFor(data.projectSlug);
+    const { getServices } = await import("@zerodot/server/services.server");
+    const { config } = await getServices();
+    return { url: `${config.ZERODOT_BASE_URL.replace(/\/$/, "")}/mcp` };
+  });

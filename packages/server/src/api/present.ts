@@ -86,12 +86,14 @@ export function presentRunDetail(
   workflowName: string,
   results: RunNodeResultRow[],
   names: ReadonlyMap<string, string>,
+  warnings: z.input<typeof runDetail>["warnings"] = [],
 ): z.input<typeof runDetail> {
   return {
     ...presentRun({ ...run, workflowName }),
     triggerInput: run.triggerInput,
     error: run.error,
     results: results.map((r) => presentResult(r, names)),
+    warnings,
   };
 }
 

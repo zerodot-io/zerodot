@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { credentialTypeCatalog } from "@zerodot/nodes";
 import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@zerodot/ui";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { CredentialDialog, type SavedCredential } from "../components/credential-dialog";
 import { MissingCredentialDialog, packageForType } from "../components/missing-credential-dialog";
 import { NodeIcon } from "../components/node-icon";
 import { addServerCatalog } from "../lib/flow";
 import { formatTime } from "../lib/format";
 import { m } from "../lib/i18n";
-import { credentialPackagesFn, getExtraCatalogFn } from "../server/fns";
+import { credentialPackagesFn, getExtraCatalogFn, setNodeCredentialFn } from "../server/fns";
 import { credentialUsageFn, deleteCredentialFn, listCredentialsFn } from "../server/settings-fns";
 
 export const Route = createFileRoute("/p/$projectSlug/credentials")({
@@ -32,9 +32,22 @@ export const Route = createFileRoute("/p/$projectSlug/credentials")({
   validateSearch: (search: Record<string, unknown>) => ({
     oauth2: search.oauth2 === "connected" || search.oauth2 === "error" ? search.oauth2 : undefined,
     message: typeof search.message === "string" ? search.message : undefined,
+    // From a link of the API. A value in a wrong format is dropped. The type is checked in the
+    // page, after the node packages are loaded.
+    new: typeof search.new === "string" && TYPE_FORMAT.test(search.new) ? search.new : undefined,
+    workflow:
+      typeof search.workflow === "string" && UUID_FORMAT.test(search.workflow)
+        ? search.workflow
+        : undefined,
+    node:
+      typeof search.node === "string" && NODE_ID_FORMAT.test(search.node) ? search.node : undefined,
   }),
   component: Credentials,
 });
+
+const TYPE_FORMAT = /^[A-Za-z0-9._-]{1,64}$/;
+const UUID_FORMAT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NODE_ID_FORMAT = /^[A-Za-z0-9_-]{1,64}$/;
 
 const entryOf = (type: string) => credentialTypeCatalog.find((t) => t.type === type);
 
@@ -53,12 +66,48 @@ function Credentials() {
   const { project } = Route.useRouteContext();
   const router = useRouter();
   const canEdit = project.role.split(",").some((r) => r === "owner" || r === "admin");
-  const [editing, setEditing] = useState<SavedCredential | "new" | null>(null);
-  const [installing, setInstalling] = useState<string | null>(null);
   const search = Route.useSearch();
+  // A link of the API: add a credential of one type, and set it on a node of a workflow.
+  const linkType = search.new && entryOf(search.new) ? search.new : undefined;
+  const linkTypes = useMemo(() => (linkType ? [linkType] : undefined), [linkType]);
+  const linkTarget =
+    search.workflow && search.node ? { workflowId: search.workflow, nodeId: search.node } : null;
+  const [editing, setEditing] = useState<SavedCredential | "new" | null>(
+    linkType && canEdit ? "new" : null,
+  );
+  // The dialog of the link is limited to one type. The New credential button opens a free one.
+  const [linked, setLinked] = useState(true);
+  const [installing, setInstalling] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; workflowId: string | null } | null>(null);
   const [message, setMessage] = useState<string | null>(
     search.oauth2 === "error" ? (search.message ?? m.credentials_connection_failed()) : null,
   );
+
+  /** The user saved a credential from a link: set it on the node of the link. */
+  async function attach(credential: SavedCredential) {
+    if (!linkTarget || credential.type !== linkType) return;
+    try {
+      const done = await setNodeCredentialFn({
+        data: {
+          projectSlug,
+          workflowId: linkTarget.workflowId,
+          credentialId: credential.id,
+          nodeId: linkTarget.nodeId,
+        },
+      });
+      setNotice({
+        text: m.credentials_saved_set({ node: done.nodeName }),
+        workflowId: linkTarget.workflowId,
+      });
+    } catch (error) {
+      setNotice({
+        text: m.credentials_saved_not_set({
+          error: error instanceof Error ? error.message : m.common_could_not_save(),
+        }),
+        workflowId: linkTarget.workflowId,
+      });
+    }
+  }
 
   async function remove(credential: SavedCredential) {
     setMessage(null);
@@ -85,10 +134,38 @@ function Credentials() {
     <main className="mx-auto flex w-full max-w-4xl flex-col gap-4 p-4">
       <div className="flex items-center justify-between">
         <h1 className="font-semibold">{m.credentials_title()}</h1>
-        {canEdit && <Button onClick={() => setEditing("new")}>{m.credentials_new()}</Button>}
+        {canEdit && (
+          <Button
+            onClick={() => {
+              setLinked(false);
+              setEditing("new");
+            }}
+          >
+            {m.credentials_new()}
+          </Button>
+        )}
       </div>
       <p className="text-muted-foreground">{m.credentials_intro()}</p>
       {search.oauth2 === "connected" && <p role="status">{m.credentials_connected()}</p>}
+      {search.new && !canEdit && (
+        <p role="status">
+          {m.credentials_ask_admin({ type: entryOf(search.new)?.label ?? search.new })}
+        </p>
+      )}
+      {notice && (
+        <p role="status">
+          {notice.text}{" "}
+          {notice.workflowId && (
+            <Link
+              to="/p/$projectSlug/workflows/$workflowId"
+              params={{ projectSlug, workflowId: notice.workflowId }}
+              className="font-medium underline"
+            >
+              {m.credentials_open_workflow()}
+            </Link>
+          )}
+        </p>
+      )}
       {message && (
         <p role="alert" className="text-destructive">
           {message}
@@ -154,8 +231,12 @@ function Credentials() {
           projectSlug={projectSlug}
           open
           existing={editing === "new" ? undefined : editing}
+          allowedTypes={editing === "new" && linked ? linkTypes : undefined}
           onOpenChange={(open) => !open && setEditing(null)}
-          onSaved={() => void router.invalidate()}
+          onSaved={async (saved) => {
+            if (editing === "new" && linked) await attach(saved);
+            void router.invalidate();
+          }}
           onDeleted={() => void router.invalidate()}
         />
       )}

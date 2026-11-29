@@ -288,6 +288,12 @@ export type NodeDefinition<Schema extends z.ZodType = z.ZodType> = {
    * the types that apply. The run accepts every type in `credentialTypes`.
    */
   credentialRules?: Record<string, ShowRules>;
+  /**
+   * The node works without a credential (for example an HTTP request with no authentication).
+   * Without it, a node that has `credentialTypes` needs a credential of a type that applies, and
+   * zerodot warns an API client that the node has none.
+   */
+  credentialOptional?: boolean;
   /** Short text under the node name in the editor. Config can hold unresolved expressions. */
   subtitle?(config: Record<string, unknown>): string | undefined;
   ports: { in: string[]; out: string[] };

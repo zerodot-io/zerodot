@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, mock } from "node:test";
 import { createDb, forOrganization, useWorkflowShare } from "@zerodot/db";
 import { resetDatabase as reset, seedOrganization } from "@zerodot/db/testing";
-import type { ApiServices } from "./context.server";
+import { type ApiServices, createContext } from "./context.server";
 import { handleApi } from "./handler.server";
 import { handleMcp } from "./mcp.server";
+import { setNodeCredential } from "./service.server";
 
 const url = process.env.DATABASE_URL;
 const BASE = "http://zerodot.test";
@@ -40,6 +41,8 @@ describe("public API", { skip: !url }, () => {
     session: async () => null,
     syncSchedules: async () => {},
     draftChanged: async () => {},
+    agentActive: async () => {},
+    arrangeRequested: async () => {},
     runCancelled: async () => {},
     reader: () => {
       throw new Error("no reader in tests");
@@ -195,6 +198,89 @@ describe("public API", { skip: !url }, () => {
       (await call("GET", "/workflows?limit=100", { key: adminKey })).json.items as unknown[]
     ).length;
     assert.equal(after, before, "a bad graph must not leave a workflow behind");
+  });
+
+  describe("missing node packages", () => {
+    const CATALOG = "http://catalog.test/catalog.json";
+    const previous = process.env.ZERODOT_NODE_CATALOG_URL;
+    const real = globalThis.fetch;
+    let catalogUp = true;
+    before(() => {
+      process.env.ZERODOT_NODE_CATALOG_URL = CATALOG;
+      globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        if (String(input) !== CATALOG) return real(input, init);
+        if (!catalogUp) return new Response("no", { status: 503 });
+        return Response.json({
+          packages: [
+            {
+              name: "@zerodot/slack",
+              label: "Slack",
+              summary: "Send Slack messages",
+              version: "1.2.0",
+              sdk: "^1.0",
+              nodes: [{ type: "slack.send", label: "Send message" }],
+            },
+          ],
+        });
+      }) as typeof fetch;
+    });
+    after(() => {
+      globalThis.fetch = real;
+      if (previous === undefined) delete process.env.ZERODOT_NODE_CATALOG_URL;
+      else process.env.ZERODOT_NODE_CATALOG_URL = previous;
+      mock.restoreAll();
+    });
+
+    const slackGraph = () => {
+      const g = graph();
+      const second = g.nodes[1];
+      if (second) second.type = "slack.send";
+      return g;
+    };
+
+    it("names the package and the install link in the error", async () => {
+      const result = await call("POST", "/workflows", {
+        key: memberKey,
+        body: { name: "Slack flow", graph: slackGraph() },
+      });
+      assert.equal(result.status, 400);
+      const error = result.json.error as { message: string; details: Json };
+      assert.match(error.message, /@zerodot\/slack 1\.2\.0/);
+      assert.match(error.message, /zerodot\.test\/system\/nodes\?install=%40zerodot%2Fslack/);
+      const missing = error.details.missingPackages as Json[];
+      assert.equal(missing[0]?.package, "@zerodot/slack");
+      assert.equal(missing[0]?.compatible, true);
+    });
+
+    it("keeps the plain error when the catalog is down", async () => {
+      catalogUp = false;
+      // Another address has no cache entry.
+      process.env.ZERODOT_NODE_CATALOG_URL = "http://catalog.test/down.json";
+      try {
+        const result = await call("POST", "/workflows", {
+          key: memberKey,
+          body: { name: "Slack flow", graph: slackGraph() },
+        });
+        assert.equal(result.status, 400);
+        const error = result.json.error as { message: string; details: Json };
+        assert.match(error.message, /unknown node type "slack\.send"/);
+        assert.equal(error.details.missingPackages, undefined);
+      } finally {
+        catalogUp = true;
+        process.env.ZERODOT_NODE_CATALOG_URL = CATALOG;
+      }
+    });
+
+    it("searches the catalog with a member key, read only", async () => {
+      const found = await call("GET", "/node-catalog?query=SLACK", { key: memberKey });
+      assert.equal(found.status, 200);
+      const packages = found.json.packages as Json[];
+      assert.equal(packages[0]?.name, "@zerodot/slack");
+      assert.equal(packages[0]?.installed, false);
+      assert.match(String(packages[0]?.installUrl), /\/system\/nodes\?install=%40zerodot%2Fslack$/);
+      assert.equal(((packages[0]?.registry ?? {}) as Json).trust, "official");
+      assert.equal((await call("POST", "/node-catalog", { key: adminKey })).status, 405);
+    });
   });
 
   it("runs the workflow lifecycle: draft, publish, activate, run, idempotency", async () => {
@@ -664,6 +750,275 @@ describe("public API", { skip: !url }, () => {
       assert.ok(name && name in schemas, `unresolved reference ${name}`);
     }
     assert.ok(!text.includes("#/$defs"), "no reference may point into $defs");
+  });
+
+  describe("nodes that need a credential", () => {
+    const needsCredential = (credentialId: string | null = null) => ({
+      schema: 1,
+      nodes: [
+        {
+          id: "w",
+          type: "trigger.webhook",
+          name: "Hook",
+          position: { x: 0, y: 0 },
+          config: { authentication: "basic" },
+          credentialId,
+        },
+      ],
+      edges: [],
+    });
+
+    it("saves the draft and warns with a link, in create and update", async () => {
+      const created = await call("POST", "/workflows", {
+        key: adminKey,
+        body: { name: "Needs credential", graph: needsCredential() },
+      });
+      assert.equal(created.status, 201);
+      const warnings = created.json.warnings as Json[];
+      assert.equal(warnings.length, 1);
+      assert.equal(warnings[0]?.code, "credential_missing");
+      assert.equal(warnings[0]?.credentialType, "http.basic");
+      assert.equal(
+        warnings[0]?.url,
+        `${BASE}/p/o1/credentials?new=http.basic&workflow=${created.json.id}&node=w`,
+      );
+      assert.match(String(warnings[0]?.message), /needs a credential of type http\.basic/);
+      const patched = await call("PATCH", `/workflows/${created.json.id}`, {
+        key: adminKey,
+        body: { graph: needsCredential() },
+      });
+      assert.equal(patched.status, 200);
+      assert.equal((patched.json.warnings as Json[]).length, 1);
+      // A graph with no such node has no warning.
+      const clean = await call("POST", "/workflows", {
+        key: adminKey,
+        body: { name: "Clean", graph: graph() },
+      });
+      assert.deepEqual(clean.json.warnings, []);
+    });
+
+    it("attaches warnings to a test run and to a failed run", async () => {
+      const created = await call("POST", "/workflows", {
+        key: adminKey,
+        body: { name: "Test warn", graph: needsCredential() },
+      });
+      const id = String(created.json.id);
+      const run = await call("POST", `/workflows/${id}/test`, { key: adminKey, body: {} });
+      assert.ok([200, 202].includes(run.status));
+      assert.equal((run.json.warnings as Json[]).length, 1);
+      const runId = String(run.json.runId);
+      const handleRow = forOrganization(handle.db, "o1");
+      await handleRow.runs.saveNodeResult(runId, {
+        nodeId: "w",
+        attempt: 1,
+        status: "failed",
+        error: { message: "The node needs a Webhook credential" },
+      });
+      const detail = await call("GET", `/runs/${runId}`, { key: adminKey });
+      const warnings = detail.json.warnings as Json[];
+      assert.equal(warnings.length, 1);
+      assert.equal(warnings[0]?.nodeId, "w");
+    });
+
+    it("sets a credential on the node of the draft", async () => {
+      const credential = await call("POST", "/credentials", {
+        key: adminKey,
+        body: { name: "Basic", type: "http.basic", fields: { username: "u", password: "p" } },
+      });
+      const created = await call("POST", "/workflows", {
+        key: adminKey,
+        body: { name: "Attach", graph: needsCredential() },
+      });
+      const id = String(created.json.id);
+      const events: string[] = [];
+      const ctx = createContext(
+        { ...services, draftChanged: async (_o, w) => void events.push(w) },
+        { organizationId: "o1", role: "admin", userId: null, apiKeyId: null },
+      );
+      const done = await setNodeCredential(ctx, id, "w", String(credential.json.id));
+      assert.equal(done.nodeName, "Hook");
+      assert.deepEqual(events, [id]);
+      const after = await call("GET", `/workflows/${id}`, { key: adminKey });
+      assert.deepEqual(after.json.warnings, []);
+      const node = (after.json.draftGraph as { nodes: Json[] }).nodes[0];
+      assert.equal(node?.credentialId, credential.json.id);
+      // A credential that the node does not accept, and a node that is not there.
+      const bearer = await call("POST", "/credentials", {
+        key: adminKey,
+        body: { name: "Bearer", type: "http.bearer", fields: { token: "t" } },
+      });
+      await assert.rejects(
+        () => setNodeCredential(ctx, id, "w", String(bearer.json.id)),
+        /does not accept/,
+      );
+      await assert.rejects(
+        () => setNodeCredential(ctx, id, "zz", String(credential.json.id)),
+        /not found/i,
+      );
+      // Another project cannot use this credential.
+      const other = createContext(services, {
+        organizationId: "o2",
+        role: "admin",
+        userId: null,
+        apiKeyId: null,
+      });
+      await assert.rejects(() => setNodeCredential(other, id, "w", String(credential.json.id)));
+    });
+  });
+
+  describe("wait for setup", () => {
+    const hook = (credentialId: string | null = null) => ({
+      schema: 1,
+      nodes: [
+        {
+          id: "w",
+          type: "trigger.webhook",
+          name: "Hook",
+          position: { x: 0, y: 0 },
+          config: { authentication: "basic" },
+          credentialId,
+        },
+      ],
+      edges: [],
+    });
+
+    it("is ready at once when nothing is missing", async () => {
+      const created = await call("POST", "/workflows", {
+        key: memberKey,
+        body: { name: "Ready", graph: graph() },
+      });
+      const started = Date.now();
+      const result = await call("GET", `/workflows/${created.json.id}/wait-for-setup`, {
+        key: memberKey,
+      });
+      assert.equal(result.status, 200);
+      assert.equal(result.json.ready, true);
+      assert.ok(Date.now() - started < 1500, "must not wait when ready");
+      assert.deepEqual(result.json.missing, { nodeTypes: [], credentials: [] });
+      assert.match(String(result.json.next), /test_workflow/);
+    });
+
+    it("waits for node types that are not in the draft yet", async () => {
+      const created = await call("POST", "/workflows", {
+        key: memberKey,
+        body: { name: "Wants a package", graph: graph() },
+      });
+      const result = await call(
+        "GET",
+        `/workflows/${created.json.id}/wait-for-setup?timeoutSeconds=1&nodeTypes=nope.send,%20http.request`,
+        { key: memberKey },
+      );
+      assert.equal(result.status, 200);
+      assert.equal(result.json.ready, false);
+      const missing = result.json.missing as { nodeTypes: Json[] };
+      assert.deepEqual(
+        missing.nodeTypes.map((item) => item.type),
+        ["nope.send"],
+      );
+    });
+
+    it("is not ready after the timeout, with the credential link", async () => {
+      const created = await call("POST", "/workflows", {
+        key: memberKey,
+        body: { name: "Not ready", graph: hook() },
+      });
+      const result = await call(
+        "GET",
+        `/workflows/${created.json.id}/wait-for-setup?timeoutSeconds=1`,
+        { key: memberKey },
+      );
+      assert.equal(result.status, 200);
+      assert.equal(result.json.ready, false);
+      const missing = result.json.missing as { credentials: Json[]; nodeTypes: Json[] };
+      assert.equal(missing.credentials.length, 1);
+      assert.equal(missing.credentials[0]?.credentialType, "http.basic");
+      assert.match(String(missing.credentials[0]?.url), /credentials\?new=http\.basic/);
+      assert.match(String(result.json.next), /wait_for_setup/);
+    });
+
+    it("becomes ready when the credential is added during the wait", async () => {
+      const created = await call("POST", "/workflows", {
+        key: adminKey,
+        body: { name: "Soon ready", graph: hook() },
+      });
+      const id = String(created.json.id);
+      const credential = await call("POST", "/credentials", {
+        key: adminKey,
+        body: { name: "Soon", type: "http.basic", fields: { username: "u", password: "p" } },
+      });
+      const waiting = call("GET", `/workflows/${id}/wait-for-setup?timeoutSeconds=10`, {
+        key: adminKey,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await setNodeCredential(
+        createContext(services, {
+          organizationId: "o1",
+          role: "admin",
+          userId: null,
+          apiKeyId: null,
+        }),
+        id,
+        "w",
+        String(credential.json.id),
+      );
+      const result = await waiting;
+      assert.equal(result.json.ready, true);
+    });
+
+    it("reports a node type that is not installed, and works as an MCP tool", async () => {
+      const created = await call("POST", "/workflows", {
+        key: memberKey,
+        body: { name: "Missing type", graph: graph() },
+      });
+      const id = String(created.json.id);
+      const g = graph();
+      const second = g.nodes[1];
+      if (second) second.type = "not.installed";
+      await forOrganization(handle.db, "o1").workflows.saveDraft(id, g);
+      const response = await handleMcp(
+        services,
+        new Request(`${BASE}/mcp`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            authorization: `Bearer ${memberKey}`,
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "wait_for_setup", arguments: { id, timeoutSeconds: 1 } },
+          }),
+        }),
+      );
+      const reply = JSON.parse(await response.text()) as {
+        result: { isError?: boolean; content: { text: string }[] };
+      };
+      assert.equal(reply.result.isError, undefined);
+      const data = JSON.parse(reply.result.content[0]?.text ?? "null") as {
+        ready: boolean;
+        missing: { nodeTypes: { type: string; message: string }[] };
+      };
+      assert.equal(data.ready, false);
+      assert.equal(data.missing.nodeTypes[0]?.type, "not.installed");
+      assert.ok(data.missing.nodeTypes[0]?.message);
+    });
+
+    it("needs the workflow to exist and a valid timeout", async () => {
+      const none = await call(
+        "GET",
+        "/workflows/00000000-0000-4000-8000-000000000000/wait-for-setup",
+        { key: memberKey },
+      );
+      assert.equal(none.status, 404);
+      const bad = await call(
+        "GET",
+        "/workflows/00000000-0000-4000-8000-000000000000/wait-for-setup?timeoutSeconds=99",
+        { key: memberKey },
+      );
+      assert.equal(bad.status, 400);
+    });
   });
 
   describe("MCP", () => {

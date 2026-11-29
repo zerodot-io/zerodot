@@ -4,8 +4,10 @@ import { checkVariableValue, filterSchema, graphSchema, MAX_VARIABLES } from "@z
 import { catalog, credentialTypeCatalog, validateCredentialData } from "@zerodot/nodes";
 import { runStreamKey } from "@zerodot/queue";
 import { z } from "zod";
+import type { CredentialWarning } from "../credential-link";
 import { buildInsights } from "../insights.server";
 import { catalogPackagesForTypes } from "../node-catalog";
+import { searchNodeCatalog } from "../node-lookup.server";
 import { streamEvents } from "../stream.server";
 import type { ApiContext } from "./context.server";
 import { badRequest, conflict, forbidden, notFound } from "./errors";
@@ -22,8 +24,9 @@ import {
 import { defineRoute, Reply, type Route } from "./route";
 import * as s from "./schemas";
 import {
-  checkedGraph,
+  checkedGraphWithHelp,
   createWorkflowShare,
+  credentialWarnings,
   deleteWorkflowShare,
   exportWorkflow,
   getRunDetail,
@@ -35,6 +38,7 @@ import {
   requireWorkflow,
   restoreVersion,
   retryRun,
+  runCredentialWarnings,
   saveDraft,
   setWorkflowActive,
   startAndMaybeWait,
@@ -42,6 +46,7 @@ import {
   startTestRun,
   updateWorkflowShare,
   type WorkflowShare,
+  waitForSetup,
 } from "./service.server";
 
 const iso = (d: Date) => d.toISOString();
@@ -60,9 +65,11 @@ const importFile = (body: { file?: unknown; url?: string; password?: string }) =
 async function workflowDetail(ctx: ApiContext, id: string) {
   const wf = await requireWorkflow(ctx, id);
   const triggers = await ctx.scope.workflows.triggers([wf.id]);
+  const draftGraph = graphSchema.parse(wf.draftGraph);
   return {
     ...presentWorkflow(wf),
-    draftGraph: graphSchema.parse(wf.draftGraph),
+    draftGraph,
+    warnings: await credentialWarnings(ctx, wf.id, draftGraph),
     triggers: triggers.map((t) => {
       const config = t.config as { nodeId?: string; token?: string };
       return {
@@ -91,9 +98,10 @@ async function runReply(
   run: Parameters<typeof startAndMaybeWait>[1],
   wait: boolean,
   request: Request,
+  warnings: CredentialWarning[] = [],
 ) {
   const { done, outcome } = await startAndMaybeWait(ctx, run, wait, request.signal);
-  return new Reply(done ? 200 : 202, outcome);
+  return new Reply(done ? 200 : 202, warnings.length > 0 ? { ...outcome, warnings } : outcome);
 }
 
 // ---- Workflows ----
@@ -122,7 +130,9 @@ const workflows: Route[] = [
     body: s.workflowCreate,
     response: s.workflowDetail,
     async handler(ctx, { body }) {
-      const graph = body.graph ? checkedGraph(body.graph, { nodes: true }) : undefined;
+      const graph = body.graph
+        ? await checkedGraphWithHelp(ctx, body.graph, { nodes: true })
+        : undefined;
       const row = await ctx.scope.workflows.create({ name: body.name });
       if (graph) await saveDraft(ctx, row.id, graph, { nodes: true });
       return new Reply(201, await workflowDetail(ctx, row.id));
@@ -189,6 +199,21 @@ const workflows: Route[] = [
     },
   }),
   defineRoute({
+    method: "POST",
+    path: "/workflows/:id/arrange",
+    summary: "Arrange the nodes in the open editors",
+    description:
+      "Asks each editor that has the workflow open to arrange its nodes and save the new places. The editor knows the size of each node, so it does the layout. With no editor open, nothing changes. Call it when a build is done.",
+    tag: "Workflows",
+    params: s.idParam,
+    response: z.object({ requested: z.literal(true) }),
+    handler: async (ctx, { params }) => {
+      if (!(await ctx.scope.workflows.get(params.id))) throw notFound("Workflow");
+      await ctx.services.arrangeRequested(ctx.principal.organizationId, params.id);
+      return { requested: true as const };
+    },
+  }),
+  defineRoute({
     method: "PATCH",
     path: "/shares/:token",
     summary: "Change a share link",
@@ -233,6 +258,29 @@ const workflows: Route[] = [
     params: s.idParam,
     response: s.workflowDetail,
     handler: (ctx, { params }) => workflowDetail(ctx, params.id),
+  }),
+  defineRoute({
+    method: "GET",
+    path: "/workflows/:id/wait-for-setup",
+    summary: "Wait until the draft has its node packages and credentials",
+    description:
+      "Read only. Holds the request, up to `timeoutSeconds` (default 45, at most 55), until every node type of the draft and of `nodeTypes` is installed and every node that needs a credential has one. `missing` lists what is left, with the install and credential links. `ready: false` means the time ended: call it again. A key can have 3 waits open at once.",
+    tag: "Workflows",
+    params: s.idParam,
+    query: s.setupQuery,
+    response: s.setupResult,
+    handler: (ctx, { params, query, request }) =>
+      waitForSetup(
+        ctx,
+        params.id,
+        query.timeoutSeconds,
+        request.signal,
+        (query.nodeTypes ?? "")
+          .split(",")
+          .map((type) => type.trim())
+          .filter((type) => type.length > 0)
+          .slice(0, 50),
+      ),
   }),
   defineRoute({
     method: "PATCH",
@@ -301,7 +349,13 @@ const workflows: Route[] = [
     response: s.publishResult,
     async handler(ctx, { params, body }) {
       const version = await publishWorkflow(ctx, params.id, { graph: body.graph, nodes: true });
-      return { version: version.version, versionId: version.id };
+      const parsed = graphSchema.safeParse(version.graph);
+      const warnings = parsed.success ? await credentialWarnings(ctx, params.id, parsed.data) : [];
+      return {
+        version: version.version,
+        versionId: version.id,
+        ...(warnings.length > 0 ? { warnings } : {}),
+      };
     },
   }),
   defineRoute({
@@ -358,7 +412,11 @@ const workflows: Route[] = [
         nodes: true,
         target: body.toNodeId ? { kind: "to", nodeId: body.toNodeId } : undefined,
       });
-      return runReply(ctx, run, query.wait, request);
+      // The run starts anyway: nodes before the one with no credential still run.
+      const tested = body.graph ?? run.graphSnapshot;
+      const parsed = graphSchema.safeParse(tested);
+      const warnings = parsed.success ? await credentialWarnings(ctx, params.id, parsed.data) : [];
+      return runReply(ctx, run, query.wait, request, warnings);
     },
   }),
 ];
@@ -387,7 +445,19 @@ const runs: Route[] = [
     response: s.runDetail,
     async handler(ctx, { params }) {
       const detail = await getRunDetail(ctx, params.id);
-      return presentRunDetail(detail.run, detail.workflowName, detail.results, detail.names);
+      const warnings = await runCredentialWarnings(
+        ctx,
+        detail.run.workflowId,
+        detail.graph,
+        detail.results,
+      );
+      return presentRunDetail(
+        detail.run,
+        detail.workflowName,
+        detail.results,
+        detail.names,
+        warnings,
+      );
     },
   }),
   defineRoute({
@@ -518,6 +588,18 @@ const credentials: Route[] = [
     async handler() {
       return { items: catalog };
     },
+  }),
+  defineRoute({
+    method: "GET",
+    path: "/node-catalog",
+    summary: "Search the node packages that one can install",
+    description:
+      "Read only. Searches the main catalog and every community registry of the instance by name, label, summary, description, and node types. Use it when a node type is not in the node types list. Nothing is installed: only an instance admin can install a package, with the `installUrl`. The same package name shows once, from the main catalog first.",
+    tag: "Node types",
+    query: s.nodeCatalogQuery,
+    response: s.nodeCatalogResult,
+    handler: (ctx, { query }) =>
+      searchNodeCatalog(ctx.services.db, ctx.services.baseUrl, query.query ?? ""),
   }),
   defineRoute({
     method: "GET",

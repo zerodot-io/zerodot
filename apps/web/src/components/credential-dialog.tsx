@@ -61,7 +61,8 @@ type Props = {
   allowedTypes?: string[];
   /** For a new credential: values to start with. */
   initialFields?: Record<string, string>;
-  onSaved: (credential: SavedCredential) => void;
+  /** Called after a save. The dialog waits for it before it goes to an OAuth2 provider. */
+  onSaved: (credential: SavedCredential) => void | Promise<void>;
   /** Shows a Delete button. Called after the credential is gone. */
   onDeleted?: (id: string) => void;
 };
@@ -224,7 +225,7 @@ export function CredentialDialog({
         ? await updateCredentialFn({ data: { projectSlug, id: savedId, name, fields } })
         : await createCredentialFn({ data: { projectSlug, name, type, fields } });
       setSavedId(saved.id);
-      onSaved({ id: saved.id, name: saved.name, type: saved.type });
+      await onSaved({ id: saved.id, name: saved.name, type: saved.type });
       if (connect) {
         // The browser goes to the provider. The callback brings it back to the credentials page.
         const { url } = await startOAuth2Fn({ data: { projectSlug, id: saved.id } });

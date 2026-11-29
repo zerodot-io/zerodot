@@ -8,7 +8,7 @@ import {
   type OrganizationScope,
   seedApiKey,
 } from "@zerodot/db";
-import type { RunWaiter } from "@zerodot/queue";
+import type { AgentState, RunWaiter } from "@zerodot/queue";
 import type { Redis } from "ioredis";
 import type { HeldLimiter } from "../held-limit";
 import { ApiError, forbidden, unauthorized } from "./errors";
@@ -50,6 +50,10 @@ export type ApiServices = {
   syncSchedules(organizationId: string, workflowId: string): Promise<void>;
   /** Tell open editors that the draft of a workflow changed. */
   draftChanged(organizationId: string, workflowId: string): Promise<void>;
+  /** Tell open editors that an API key works on a workflow. */
+  agentActive(organizationId: string, workflowId: string, state: AgentState): Promise<void>;
+  /** Ask open editors to arrange the nodes of a workflow. */
+  arrangeRequested(organizationId: string, workflowId: string): Promise<void>;
   /** Tell open editors and the worker that holds the run that it is cancelled. */
   runCancelled(organizationId: string, runId: string, error: { message: string }): Promise<void>;
   /** A new Valkey connection for one SSE reader. The caller closes it. */
@@ -126,4 +130,19 @@ export async function enforceRateLimit(services: ApiServices, principal: Princip
   if (hits > services.rateLimitPerMinute) {
     throw new ApiError(429, "rate_limited", "Too many requests", { retryAfterSeconds: 60 });
   }
+}
+
+/**
+ * A call with an API key on one workflow: tell open editors that an agent works on it.
+ * `wait-for-setup` means that the agent waits for the user. Errors do not stop the call.
+ */
+export function noteAgent(
+  ctx: { principal: Principal; services: Pick<ApiServices, "agentActive"> },
+  path: string,
+  params: Record<string, string>,
+) {
+  if (ctx.principal.apiKeyId === null) return;
+  if (!path.startsWith("/workflows/:id") || !params.id) return;
+  const state = path.endsWith("/wait-for-setup") ? "waiting" : "working";
+  ctx.services.agentActive(ctx.principal.organizationId, params.id, state).catch(() => {});
 }

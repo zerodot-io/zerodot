@@ -321,6 +321,22 @@ describe("upgrade in the same process", () => {
     }
   });
 
+  it("unloads a package whose files another process removed first", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nodes-"));
+    const name = "@zerodot/demo-gone";
+    try {
+      writeCjsPackage(dir, name, "1.0.0", { type: "demo.gone", label: "x" });
+      await loadInstalled(dir, [name]);
+      assert.equal(registry.has("demo.gone"), true);
+      rmSync(join(dir, "node_modules", "@zerodot", "demo-gone"), { recursive: true });
+      await unloadPackage(name, dir);
+      assert.equal(registry.has("demo.gone"), false);
+      assert.equal(loadedVersion(name), null);
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  });
+
   it("does not load again when the version is the same", async () => {
     const dir = mkdtempSync(join(tmpdir(), "nodes-"));
     try {

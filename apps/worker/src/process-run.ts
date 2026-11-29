@@ -376,7 +376,12 @@ export async function processRun(
         run: { id: job.runId, status: started?.status },
         organization: { id: job.organizationId },
       });
-      await publish({ type: "run.started", runId: job.runId });
+      await publish({
+        type: "run.started",
+        runId: job.runId,
+        workflowId: run.workflowId,
+        mode: run.mode,
+      });
     },
     async beforeNode({ node, attempt }) {
       const startedAt = new Date();

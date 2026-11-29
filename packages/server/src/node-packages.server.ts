@@ -50,7 +50,7 @@ import { getServices } from "./services.server";
 import { sessionFor } from "./session.server";
 
 /** The packages that `ZERODOT_NODE_PACKAGES` lists. They load at start and an admin cannot remove them. */
-const envPackages = (env: Record<string, string | undefined> = process.env): string[] =>
+export const envPackages = (env: Record<string, string | undefined> = process.env): string[] =>
   parseNodePackages(env.ZERODOT_NODE_PACKAGES);
 
 /** False when `ZERODOT_NODES_INSTALL=false`: nobody installs or removes a package in the UI. */
@@ -72,7 +72,7 @@ export const unverifiedEnabled = (env: Record<string, string | undefined> = proc
   (env.ZERODOT_UNVERIFIED_NODES ?? "true").trim().toLowerCase() !== "false";
 
 /** The reviewed community package versions. Empty when the list is not reachable. */
-const verifiedList = (): Promise<VerifiedPackage[]> =>
+export const verifiedList = (): Promise<VerifiedPackage[]> =>
   fetchVerified(process.env.ZERODOT_VERIFIED_NODES_URL || DEFAULT_VERIFIED_URL).catch(() => []);
 
 /** The most registries one instance can have. Each one is read when the Nodes page opens. */

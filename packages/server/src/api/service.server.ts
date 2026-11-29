@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { findWebhookTrigger, type RunRow, webhookToken } from "@zerodot/db";
+import { findWebhookTrigger, projectSlugOf, type RunRow, webhookToken } from "@zerodot/db";
 import {
   buildExport,
   type ExecuteTarget,
@@ -11,8 +11,26 @@ import {
   rootNodes,
   validateGraph,
 } from "@zerodot/engine";
-import { openCredential, registry, validateCron, validateGraphNodes } from "@zerodot/nodes";
+import {
+  findMissingCredentials,
+  nodeAcceptsCredential,
+  openCredential,
+  registry,
+  validateCron,
+  validateGraphNodes,
+} from "@zerodot/nodes";
 import { ZodError } from "zod";
+import { type CredentialWarning, credentialWarning } from "../credential-link";
+import { missingTypeHelp } from "../node-lookup.server";
+import {
+  clampWaitSeconds,
+  createWaitCounter,
+  nextStep,
+  plainTypeMessage,
+  uninstalledTypes,
+  WAIT_MAX_PER_KEY,
+  WAIT_POLL_MS,
+} from "../setup-status";
 import { fetchSharedFile, ShareFetchError } from "../share-fetch";
 import { hashSharePassword } from "../share-password";
 import type { ApiContext } from "./context.server";
@@ -40,10 +58,57 @@ export function checkedGraph(graph: Graph, options: { nodes: boolean }): Graph {
   if (options.nodes) {
     const problems = validateGraphNodes(graph);
     if (problems.length > 0) {
-      throw badRequest(`The graph is not valid: ${problems[0]}`, { problems });
+      const unknownNodeTypes = [
+        ...new Set(graph.nodes.filter((n) => !registry.get(n.type)).map((n) => n.type)),
+      ];
+      throw badRequest(`The graph is not valid: ${problems[0]}`, {
+        problems,
+        ...(unknownNodeTypes.length > 0 ? { unknownNodeTypes } : {}),
+      });
     }
   }
   return graph;
+}
+
+/**
+ * Like `checkedGraph`, but a graph with node types that are not installed gets help: the node
+ * package that gives each type, from the catalog and the community registries, and a link for an
+ * instance admin. Read only. When the lists are not reachable, the plain error stays.
+ */
+export async function checkedGraphWithHelp(
+  ctx: ApiContext,
+  graph: Graph,
+  options: { nodes: boolean },
+): Promise<Graph> {
+  try {
+    return checkedGraph(graph, options);
+  } catch (error) {
+    const details =
+      error instanceof ApiError ? (error.details as { unknownNodeTypes?: string[] }) : null;
+    const types = details?.unknownNodeTypes;
+    if (!(error instanceof ApiError) || !types || types.length === 0) throw error;
+    try {
+      const { help, failed } = await missingTypeHelp(ctx.services.db, ctx.services.baseUrl, types);
+      if (help.length === 0) throw error;
+      throw badRequest(`${error.message}. ${help.map((item) => item.message).join(" ")}`, {
+        ...(error.details as object),
+        missingPackages: help.map((item) => ({
+          type: item.type,
+          package: item.package.name,
+          version: item.package.version,
+          compatible: item.package.compatible,
+          registry: item.package.registry,
+          installed: item.package.installed,
+          installUrl: item.package.installUrl,
+          message: item.message,
+        })),
+        ...(failed.length > 0 ? { unreachableLists: failed } : {}),
+      });
+    } catch (inner) {
+      if (inner instanceof ApiError) throw inner;
+      throw error;
+    }
+  }
 }
 
 /**
@@ -65,6 +130,185 @@ async function checkCredentials(ctx: ApiContext, graph: Graph) {
   }
 }
 
+/**
+ * Nodes of `graph` that need a credential and have none, with the link where the user adds one.
+ * A warning, not an error: a draft can be saved first and get its credentials later.
+ */
+export async function credentialWarnings(
+  ctx: ApiContext,
+  workflowId: string,
+  graph: Graph,
+  only?: ReadonlySet<string>,
+): Promise<CredentialWarning[]> {
+  const probe = findMissingCredentials(graph, registry, new Set());
+  if (probe.length === 0) return [];
+  const [known, slug] = await Promise.all([
+    ctx.scope.credentials.list(),
+    projectSlugOf(ctx.services.db, ctx.principal.organizationId),
+  ]);
+  const existing = new Set(known.map((c) => c.id));
+  return findMissingCredentials(graph, registry, existing)
+    .filter((m) => !only || only.has(m.nodeId))
+    .map((m) => credentialWarning(m, ctx.services.baseUrl, slug ?? "", workflowId));
+}
+
+const waitCounter = createWaitCounter(WAIT_MAX_PER_KEY);
+
+export type SetupStatus = {
+  ready: boolean;
+  waitedSeconds: number;
+  missing: {
+    nodeTypes: {
+      type: string;
+      package?: string;
+      installUrl?: string;
+      message: string;
+    }[];
+    credentials: {
+      nodeId: string;
+      nodeName: string;
+      credentialType: string;
+      url: string;
+      message: string;
+    }[];
+  };
+  next: string;
+};
+
+/**
+ * Waits until the draft has every node type installed and every credential set, or the timeout
+ * passes. Read only. It reads the draft and the credentials every 2 seconds, and holds no
+ * database connection between two reads. The node types come from the live registry. The
+ * catalog is read once, at the end, and only when something is still missing. The wait ends
+ * when `signal` aborts.
+ */
+export async function waitForSetup(
+  ctx: ApiContext,
+  workflowId: string,
+  timeoutSeconds: number | undefined,
+  signal?: AbortSignal,
+  /** Types that the agent wants to use. The draft cannot hold them before they are installed. */
+  wantedTypes: string[] = [],
+): Promise<SetupStatus> {
+  const seconds = clampWaitSeconds(timeoutSeconds);
+  const keyName = ctx.principal.apiKeyId ?? `user:${ctx.principal.userId ?? "none"}`;
+  const release = waitCounter.acquire(keyName);
+  if (!release) {
+    throw new ApiError(
+      429,
+      "too_many_waits",
+      `This key has ${WAIT_MAX_PER_KEY} waits open. Wait for one to end, then try again`,
+      { retryAfterSeconds: 5 },
+    );
+  }
+  const startedAt = Date.now();
+  const deadline = startedAt + seconds * 1000;
+  try {
+    for (;;) {
+      const wf = await requireWorkflow(ctx, workflowId);
+      const graph = graphSchema.parse(wf.draftGraph);
+      const types = [
+        ...new Set([
+          ...uninstalledTypes(graph, (type) => registry.has(type)),
+          ...wantedTypes.filter((type) => !registry.has(type)),
+        ]),
+      ];
+      const credentials = await credentialWarnings(ctx, workflowId, graph);
+      const ready = types.length === 0 && credentials.length === 0;
+      const left = deadline - Date.now();
+      if (ready || left <= 0 || signal?.aborted) {
+        return {
+          ready,
+          waitedSeconds: Math.round((Date.now() - startedAt) / 1000),
+          missing: {
+            nodeTypes: ready ? [] : await typeGaps(ctx, types),
+            credentials: credentials.map((c) => ({
+              nodeId: c.nodeId,
+              nodeName: c.nodeName,
+              credentialType: c.credentialType,
+              url: c.url,
+              message: c.message,
+            })),
+          },
+          next: nextStep(ready),
+        };
+      }
+      await sleep(Math.min(WAIT_POLL_MS, left), signal);
+    }
+  } finally {
+    release();
+  }
+}
+
+/** The help for node types that are not installed. One catalog read. A failed read gives plain text. */
+async function typeGaps(
+  ctx: ApiContext,
+  types: string[],
+): Promise<SetupStatus["missing"]["nodeTypes"]> {
+  if (types.length === 0) return [];
+  let found: Awaited<ReturnType<typeof missingTypeHelp>>["help"] = [];
+  try {
+    found = (await missingTypeHelp(ctx.services.db, ctx.services.baseUrl, types)).help;
+  } catch {
+    found = [];
+  }
+  return types.map((type) => {
+    const hit = found.find((item) => item.type === type);
+    if (!hit) return { type, message: plainTypeMessage(type) };
+    return {
+      type,
+      package: hit.package.name,
+      ...(hit.package.installUrl ? { installUrl: hit.package.installUrl } : {}),
+      message: hit.message,
+    };
+  });
+}
+
+/**
+ * Set a credential on one node of the draft. The node must exist and accept the type of the
+ * credential. The write checks that the draft did not change since it was read, and tries again
+ * with the new draft when it did. An open editor gets the `workflow.draft` event.
+ */
+export async function setNodeCredential(
+  ctx: ApiContext,
+  workflowId: string,
+  nodeId: string,
+  credentialId: string,
+): Promise<{ nodeName: string }> {
+  const credential = (await ctx.scope.credentials.list()).find((c) => c.id === credentialId);
+  if (!credential) throw notFound("Credential");
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const wf = await requireWorkflow(ctx, workflowId);
+    const graph = graphSchema.parse(wf.draftGraph);
+    const node = graph.nodes.find((n) => n.id === nodeId);
+    if (!node) throw notFound("Node");
+    if (!nodeAcceptsCredential(registry, node.type, credential.type)) {
+      throw badRequest(
+        `"${node.name}": this node does not accept a credential of type ${credential.type}`,
+      );
+    }
+    if (node.credentialId === credentialId && !node.credentialExpression) {
+      return { nodeName: node.name };
+    }
+    const next: Graph = {
+      ...graph,
+      nodes: graph.nodes.map((n) => {
+        if (n.id !== nodeId) return n;
+        const { credentialExpression: _expression, ...rest } = n;
+        return { ...rest, credentialId };
+      }),
+    };
+    const row = await ctx.scope.workflows.saveDraft(workflowId, next, {
+      ifUpdatedAt: wf.updatedAt,
+    });
+    if (row) {
+      await ctx.services.draftChanged(ctx.principal.organizationId, workflowId);
+      return { nodeName: node.name };
+    }
+  }
+  throw conflict("The workflow changed while the credential was set. Try again");
+}
+
 export async function requireWorkflow(ctx: ApiContext, id: string) {
   const wf = await ctx.scope.workflows.get(id);
   if (!wf) throw notFound("Workflow");
@@ -77,7 +321,10 @@ export async function saveDraft(
   graph: Graph,
   options: { nodes: boolean },
 ) {
-  const row = await ctx.scope.workflows.saveDraft(workflowId, checkedGraph(graph, options));
+  const row = await ctx.scope.workflows.saveDraft(
+    workflowId,
+    await checkedGraphWithHelp(ctx, graph, options),
+  );
   if (!row) throw notFound("Workflow");
   await ctx.services.draftChanged(ctx.principal.organizationId, workflowId);
   return row;
@@ -90,7 +337,7 @@ export async function publishWorkflow(
   input: { graph?: Graph; nodes: boolean },
 ) {
   const wf = await requireWorkflow(ctx, workflowId);
-  const graph = checkedGraph(input.graph ?? graphSchema.parse(wf.draftGraph), {
+  const graph = await checkedGraphWithHelp(ctx, input.graph ?? graphSchema.parse(wf.draftGraph), {
     nodes: input.nodes,
   });
   await checkCredentials(ctx, graph);
@@ -577,7 +824,7 @@ export async function startTestRun(
   input: { graph?: Graph; input?: unknown; nodes: boolean; target?: ExecuteTarget },
 ) {
   const wf = await requireWorkflow(ctx, workflowId);
-  const graph = checkedGraph(input.graph ?? graphSchema.parse(wf.draftGraph), {
+  const graph = await checkedGraphWithHelp(ctx, input.graph ?? graphSchema.parse(wf.draftGraph), {
     nodes: input.nodes,
   });
   await checkCredentials(ctx, graph);
@@ -757,6 +1004,26 @@ export async function startAndMaybeWait(
   return { done: TERMINAL.has(latest.status), outcome: await runOutcome(ctx, latest) };
 }
 
+/**
+ * Why a failed run failed, when a node had no credential: the link to add one. Only nodes whose
+ * result failed with a message about a credential are listed.
+ */
+export async function runCredentialWarnings(
+  ctx: ApiContext,
+  workflowId: string,
+  graph: Graph | null,
+  results: { nodeId: string; status: string; error: unknown }[],
+): Promise<CredentialWarning[]> {
+  if (!graph) return [];
+  const failed = new Set(
+    results
+      .filter((r) => r.status === "failed" && /credential/i.test(JSON.stringify(r.error ?? "")))
+      .map((r) => r.nodeId),
+  );
+  if (failed.size === 0) return [];
+  return credentialWarnings(ctx, workflowId, graph, failed);
+}
+
 export async function getRunDetail(ctx: ApiContext, runId: string) {
   const run = await ctx.scope.runs.get(runId);
   if (!run) throw notFound("Run");
@@ -767,5 +1034,11 @@ export async function getRunDetail(ctx: ApiContext, runId: string) {
   ]);
   const parsed = graphSchema.safeParse(version?.graph ?? run.graphSnapshot);
   const names = new Map(parsed.success ? parsed.data.nodes.map((n) => [n.id, n.name]) : []);
-  return { run, workflowName: wf?.name ?? "", results, names };
+  return {
+    run,
+    workflowName: wf?.name ?? "",
+    results,
+    names,
+    graph: parsed.success ? parsed.data : null,
+  };
 }

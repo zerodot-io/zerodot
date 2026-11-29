@@ -8,6 +8,7 @@ import {
   authenticate,
   createContext,
   enforceRateLimit,
+  noteAgent,
   requireAdmin,
 } from "./context.server";
 import { ApiError, errorResponse, notFound, toErrorBody } from "./errors";
@@ -23,7 +24,13 @@ import * as s from "./schemas";
  */
 
 type Query = Record<string, string | string[]>;
-type Call = { params?: Record<string, string>; query?: Query; body?: unknown };
+type Call = {
+  params?: Record<string, string>;
+  query?: Query;
+  body?: unknown;
+  /** Aborts the call when the client goes away. Routes read it from `request.signal`. */
+  signal?: AbortSignal;
+};
 
 function routeFor(method: Route["method"], path: string): Route {
   const found = routes.find((r) => r.method === method && r.path === path);
@@ -35,11 +42,12 @@ function routeFor(method: Route["method"], path: string): Route {
 async function invoke(ctx: ApiContext, method: Route["method"], path: string, call: Call = {}) {
   const route = routeFor(method, path);
   if (route.role === "admin") requireAdmin(ctx);
+  noteAgent(ctx, route.path, call.params ?? {});
   const raw: RawInput = {
     params: call.params ?? {},
     query: call.query ?? {},
     body: call.body,
-    request: new Request("http://zerodot.invalid/mcp"),
+    request: new Request("http://zerodot.invalid/mcp", { signal: call.signal }),
   };
   const result = await route.run(ctx, raw);
   if (result instanceof Reply) return result.body;
@@ -64,7 +72,7 @@ type Tool = {
   /** Needs the `admin` role. Other keys do not see the tool. */
   admin: boolean;
   readOnly: boolean;
-  call(ctx: ApiContext, args: unknown): Promise<unknown>;
+  call(ctx: ApiContext, args: unknown, signal?: AbortSignal): Promise<unknown>;
 };
 
 function tool<S extends z.ZodRawShape>(def: {
@@ -73,7 +81,7 @@ function tool<S extends z.ZodRawShape>(def: {
   shape: S;
   admin?: boolean;
   readOnly?: boolean;
-  call(ctx: ApiContext, args: z.output<z.ZodObject<S>>): Promise<unknown>;
+  call(ctx: ApiContext, args: z.output<z.ZodObject<S>>, signal?: AbortSignal): Promise<unknown>;
 }): Tool {
   const schema = z.object(def.shape);
   return {
@@ -82,7 +90,7 @@ function tool<S extends z.ZodRawShape>(def: {
     shape: def.shape,
     admin: def.admin ?? false,
     readOnly: def.readOnly ?? false,
-    call: (ctx, args) => def.call(ctx, schema.parse(args)),
+    call: (ctx, args, signal) => def.call(ctx, schema.parse(args), signal),
   };
 }
 
@@ -116,20 +124,56 @@ export const tools: Tool[] = [
     name: "create_workflow",
     description:
       "Create a workflow. Send a `graph` to set the draft. The graph is checked against " +
-      "the node types (use list_node_types and get_node_type to build a valid one).",
+      "the node types (use list_node_types and get_node_type to build a valid one). " +
+      "`warnings` in the answer list nodes that need a credential and have none: give each " +
+      "`url` to the user, who adds the credential there. Then call wait_for_setup. You cannot create credentials.",
     shape: s.workflowCreate.shape,
     call: (ctx, args) => invoke(ctx, "POST", "/workflows", { body: args }),
   }),
   tool({
     name: "update_workflow_draft",
     description:
-      "Replace the draft graph of a workflow. The graph is checked against the node types.",
+      "Replace the draft graph of a workflow. The graph is checked against the node types. " +
+      "The answer has `warnings` for nodes that need a credential and have none: the draft is " +
+      "saved anyway. Give each warning `url` to the user, who adds the credential there. " +
+      "Then call wait_for_setup. Never ask the user for a secret in the chat.",
     shape: { ...idShape, graph: s.workflowCreate.shape.graph.unwrap() },
     call: (ctx, args) =>
       invoke(ctx, "PATCH", "/workflows/:id", {
         params: { id: args.id },
         body: { graph: args.graph },
       }),
+  }),
+  tool({
+    name: "wait_for_setup",
+    description:
+      "Call this after you give the user an install or credential link. It waits until the " +
+      "user finishes. If ready is false, call it again, up to 10 times, then stop and tell " +
+      "the user. It holds up to `timeoutSeconds` (default 45). When ready is true, continue " +
+      "with the work: do not ask the user to say that they are done. A draft cannot hold a " +
+      "node type that is not installed, so put such types in `nodeTypes` (comma list). For a new " +
+      "workflow, create it first without those nodes. Read only.",
+    shape: {
+      ...idShape,
+      timeoutSeconds: s.setupQuery.shape.timeoutSeconds.optional(),
+      nodeTypes: s.setupQuery.shape.nodeTypes,
+    },
+    readOnly: true,
+    call: (ctx, args, signal) =>
+      invoke(ctx, "GET", "/workflows/:id/wait-for-setup", {
+        params: { id: args.id },
+        query: toQuery({ timeoutSeconds: args.timeoutSeconds, nodeTypes: args.nodeTypes }),
+        signal,
+      }),
+  }),
+  tool({
+    name: "arrange_workflow",
+    description:
+      "Arrange the nodes of the workflow in the editors that have it open, so the user sees a " +
+      "clean layout. Call it once when the build is done and the test passes. With no editor " +
+      "open, it does nothing.",
+    shape: idShape,
+    call: (ctx, args) => invoke(ctx, "POST", "/workflows/:id/arrange", { params: { id: args.id } }),
   }),
   tool({
     name: "publish_workflow",
@@ -229,7 +273,8 @@ export const tools: Tool[] = [
     name: "test_workflow",
     description:
       "Run the draft (or a graph you send) in test mode. Test runs use real credentials and " +
-      "write real data. Read the result with get_run, which shows every node.",
+      "write real data. Read the result with get_run, which shows every node. `warnings` in the " +
+      "answer list nodes that have no credential: give each `url` to the user.",
     shape: {
       ...idShape,
       ...waitShape,
@@ -252,7 +297,9 @@ export const tools: Tool[] = [
   }),
   tool({
     name: "get_run",
-    description: "Get a run with the input, output, and error of each node.",
+    description:
+      "Get a run with the input, output, and error of each node. `warnings` has a link for each " +
+      "node that failed because it has no credential: give it to the user.",
     shape: { id: z.uuid().describe("Run id") },
     readOnly: true,
     call: (ctx, args) => invoke(ctx, "GET", "/runs/:id", { params: { id: args.id } }),
@@ -307,6 +354,17 @@ export const tools: Tool[] = [
         ports,
       }));
     },
+  }),
+  tool({
+    name: "search_node_catalog",
+    description:
+      "Search node packages that are not installed yet (main catalog and community registries). " +
+      "Call it when a node type is missing from list_node_types. Read only: you cannot install. " +
+      "Give the installUrl to the user: an instance admin installs the package. Then call wait_for_setup.",
+    shape: { query: s.nodeCatalogQuery.shape.query },
+    readOnly: true,
+    call: (ctx, args) =>
+      invoke(ctx, "GET", "/node-catalog", { query: toQuery({ query: args.query }) }),
   }),
   tool({
     name: "get_node_type",
@@ -440,10 +498,10 @@ export function createMcpServer(ctx: ApiContext): McpServer {
         inputSchema: def.shape,
         annotations: { readOnlyHint: def.readOnly, destructiveHint: false },
       },
-      async (args) => {
+      async (args, extra) => {
         const startedAt = Date.now();
         try {
-          const result = await def.call(ctx, args);
+          const result = await def.call(ctx, args, extra.signal);
           log(ctx, def.name, startedAt, true);
           return { content: [{ type: "text" as const, text: text(result) }] };
         } catch (error) {

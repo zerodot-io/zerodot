@@ -4,7 +4,7 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
-    "dev": "tsx watch --env-file=../../.env src/index.ts",
+    "dev": "tsx watch --exclude \"../../.zerodot/**\" --exclude \".zerodot/**\" --env-file=../../.env src/index.ts",
     "build": "tsup",
     "check-types": "tsc -p tsconfig.json",
     "test": "tsx --test src/*.test.ts"

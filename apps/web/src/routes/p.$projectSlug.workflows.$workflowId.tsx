@@ -37,12 +37,13 @@ function EditorPage() {
   // The loader runs on the server for a full page load. The browser gets the extra nodes here.
   addServerCatalog(extra);
   const { projectSlug } = Route.useParams();
-  const { projects } = Route.useRouteContext();
+  const { projects, project } = Route.useRouteContext();
   // Remount on a new workflow so editor state does not leak across workflows.
   return (
     <Editor
       key={workflow.id}
       projectSlug={projectSlug}
+      canCreateKey={project.role.split(",").some((r) => r === "owner" || r === "admin")}
       workflow={workflow}
       credentials={credentials}
       tables={tables}

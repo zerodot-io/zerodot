@@ -872,7 +872,7 @@ export function NodeDialog({
                 <ReadOnlyContext.Provider value={readOnly}>
                   <fieldset
                     disabled={readOnly}
-                    className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4"
+                    className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-4"
                   >
                     {tab === "parameters" ? (
                       <>

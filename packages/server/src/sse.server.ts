@@ -23,5 +23,6 @@ export async function projectEventsResponse(request: Request, projectSlug: strin
     projectStreamKey(ctx.project.organizationId),
     false,
     readerConnection,
+    new URL(request.url).searchParams.get("since") === "now",
   );
 }

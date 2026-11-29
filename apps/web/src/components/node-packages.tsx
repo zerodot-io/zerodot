@@ -26,6 +26,7 @@ import {
 } from "@zerodot/ui";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { addServerCatalog } from "../lib/flow";
+import { m } from "../lib/i18n";
 import {
   addNodeRegistryFn,
   getAvailableNodePackagesFn,
@@ -688,7 +689,7 @@ const FILTERS: { value: Filter; label: string }[] = [
 ];
 
 /** The Nodes page of the System section: what is installed, and what one can install. */
-export function NodePackagesSection() {
+export function NodePackagesSection({ install }: { install?: string }) {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -699,6 +700,7 @@ export function NodePackagesSection() {
   const [addingRegistry, setAddingRegistry] = useState(false);
   const [removingRegistry, setRemovingRegistry] = useState<RegistryView | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const opened = useRef<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -711,6 +713,21 @@ export function NodePackagesSection() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // A link with `?install=name` opens the install dialog once. The admin must still click Install.
+  useEffect(() => {
+    if (!overview || !install || opened.current === install) return;
+    opened.current = install;
+    const item = overview.packages.find((entry) => entry.name === install);
+    if (!item || item.version !== null || !overview.installEnabled) return;
+    if (
+      item.registry &&
+      !(overview.communityEnabled && (item.verified || overview.unverifiedEnabled))
+    ) {
+      return;
+    }
+    setConfirm(item);
+  }, [overview, install]);
 
   /** Reads the catalog again. The server keeps it for ten minutes, so a new version waits. */
   async function refresh() {
@@ -766,6 +783,19 @@ export function NodePackagesSection() {
       </div>
     );
   }
+  const linked = install ? overview.packages.find((entry) => entry.name === install) : undefined;
+  const linkNotice = !install
+    ? null
+    : !overview.installEnabled
+      ? m.nodes_link_off({ name: install })
+      : !linked
+        ? m.nodes_link_missing({ name: install })
+        : linked.version !== null
+          ? m.nodes_link_installed({ name: install })
+          : linked.registry &&
+              !(overview.communityEnabled && (linked.verified || overview.unverifiedEnabled))
+            ? m.nodes_link_community_off({ name: install })
+            : m.nodes_link_ready({ name: install });
   const text = query.trim().toLowerCase();
   const found = overview.packages.filter((item) => !text || matchesPackage(item, text));
   const installed = found.filter((item) => item.version !== null);
@@ -804,6 +834,8 @@ export function NodePackagesSection() {
         databases, email, or chat apps.
         {!overview.installEnabled && " Installing is off on this instance (ZERODOT_NODES_INSTALL)."}
       </p>
+
+      {linkNotice && <p className="max-w-prose text-pretty font-medium">{linkNotice}</p>}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div role="tablist" aria-label="Filter packages" className="-mx-2.5 flex gap-1">
