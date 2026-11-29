@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { FileScriptIcon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@hugeicons/react";
 import {
   type CurlAuth,
   type CurlErrorCode,
@@ -70,7 +72,24 @@ export function applyCurl(config: Config, request: CurlRequest): Config {
   };
 }
 
+/** Opens the import dialog. It sits in the tab row, beside Parameters and Settings. */
+export function CurlImportButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="ml-auto text-muted-foreground transition-transform duration-150 ease-out active:scale-[0.97]"
+      onClick={onClick}
+    >
+      <HugeiconsIcon icon={FileScriptIcon} />
+      {m.curl_import_button()}
+    </Button>
+  );
+}
+
 type Props = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   projectSlug: string;
   onConfig: (update: (config: Config) => Config) => void;
   onCredential: (id: string) => void;
@@ -78,8 +97,14 @@ type Props = {
 };
 
 /** Import cURL for the HTTP Request node. */
-export function CurlImport({ projectSlug, onConfig, onCredential, onCredentialCreated }: Props) {
-  const [open, setOpen] = useState(false);
+export function CurlImport({
+  open,
+  onOpenChange: setOpen,
+  projectSlug,
+  onConfig,
+  onCredential,
+  onCredentialCreated,
+}: Props) {
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [auth, setAuth] = useState<CurlAuth | null>(null);
@@ -106,19 +131,14 @@ export function CurlImport({ projectSlug, onConfig, onCredential, onCredentialCr
 
   const credential = auth ? credentialFromAuth(auth) : null;
 
+  // An old error must not show when the dialog opens again.
+  function close() {
+    setError(null);
+    setOpen(false);
+  }
+
   return (
     <>
-      <Button
-        variant="outline"
-        size="sm"
-        className="self-start"
-        onClick={() => {
-          setError(null);
-          setOpen(true);
-        }}
-      >
-        {m.curl_import_button()}
-      </Button>
       {(auth || warnings.length > 0) && (
         <div
           role="status"
@@ -147,7 +167,7 @@ export function CurlImport({ projectSlug, onConfig, onCredential, onCredentialCr
           </div>
         </div>
       )}
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={(next) => (next ? setOpen(true) : close())}>
         <DialogContent className="max-w-xl">
           <DialogHeader>
             <DialogTitle>{m.curl_import_title()}</DialogTitle>
@@ -173,7 +193,7 @@ export function CurlImport({ projectSlug, onConfig, onCredential, onCredentialCr
               </p>
             )}
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
+              <Button type="button" variant="ghost" onClick={close}>
                 {m.common_cancel()}
               </Button>
               <Button type="submit">{m.curl_import_submit()}</Button>
