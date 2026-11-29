@@ -17,6 +17,7 @@ import {
   supplyPortOf,
   validateGraph,
 } from "./graph";
+import type { KeyValueStore } from "./kv";
 import {
   canBeTool,
   inputPortsOf,
@@ -140,6 +141,8 @@ export type ExecuteOptions = {
   sandbox?: SandboxClient;
   /** Reads and writes data tables for the `table.*` nodes. */
   tables?: TableStore;
+  /** The key-value store of the workflow, for nodes and supply nodes. */
+  kv?: KeyValueStore;
   /** The address that answers a waiting node. The worker signs it. */
   resumeUrl?: (nodeId: string) => string | null;
   /** Runs another workflow for the `flow.execute_workflow` node. Returns its last node output. */
@@ -713,6 +716,7 @@ export async function executeGraph(options: ExecuteOptions): Promise<ExecuteResu
             },
             sandbox: options.sandbox ?? null,
             tables: options.tables ?? null,
+            kv: options.kv ?? null,
             runWorkflow: options.runWorkflow ?? null,
             node: { id: node.id, name: node.name },
             ...(nested ? { supplies: nested } : {}),
@@ -803,6 +807,7 @@ export async function executeGraph(options: ExecuteOptions): Promise<ExecuteResu
             },
             sandbox: options.sandbox ?? null,
             tables: options.tables ?? null,
+            kv: options.kv ?? null,
             resumeUrl: null,
             runWorkflow: options.runWorkflow ?? null,
             loopBack: false,
@@ -1080,6 +1085,7 @@ export async function executeGraph(options: ExecuteOptions): Promise<ExecuteResu
             logs.push(...(masked.length > 0 ? maskSecrets(entries, masked) : entries)),
           sandbox: options.sandbox ?? null,
           tables: options.tables ?? null,
+          kv: options.kv ?? null,
           resumeUrl: options.resumeUrl?.(node.id) ?? null,
           runWorkflow: options.runWorkflow ?? null,
           loopBack,

@@ -124,6 +124,25 @@ defineNode({
 - When the user adds the node on a supply port, the editor sets the values of the first `showWhen` condition of the mode for that kind. When the user changes the mode, the editor removes the connections that are not valid now.
 - Do not set `supplies` together with `supplyModes`.
 
+## Key-value store
+
+From 1.6, `run` and `supply` get `kv`: a small store of text values for the workflow. All workers share it, and the keys stay when a worker restarts. A workflow cannot see the keys of another workflow. `kv` is not set, or is null, when the worker has none, so check it first.
+
+```ts
+supply: ({ config, kv }) => {
+  if (!kv) return processMemory(config.sessionId);
+  return {
+    load: async () => (await kv.listRange(`chat:${config.sessionId}`, -10)).map(JSON.parse),
+    save: (messages) => kv.listPush(`chat:${config.sessionId}`, [JSON.stringify(messages)]),
+  };
+},
+```
+
+- `get`, `set`, and `delete` work on one text value. `listPush`, `listRange`, and `listReplace` work on a list of text values. `listRange(key, start, stop)` counts as Redis `LRANGE`: -1 is the last item.
+- Each write sets the time to live of the key again. `ttlSeconds` is at most `KV_MAX_TTL_SECONDS` (30 days), and that is the default. A list keeps at most `maxItems` items (`KV_MAX_LIST_ITEMS`, 1000), and the oldest go first.
+- A key has at most `KV_MAX_KEY_LENGTH` (256) characters. A value or list item has at most `KV_MAX_VALUE_BYTES` (1 MiB).
+- Community packages do not get `kv`.
+
 ## Option icons
 
 An option of a select can show an icon. Both fields are optional. `iconUrl` (a data URL, see `fileIcon`) wins over `icon` (a Hugeicons name, for example `Globe02Icon`).
@@ -146,5 +165,6 @@ The type is `ItemIcon`: `{ icon?: string; iconUrl?: string }`.
 | -------- | ------------------------------------------------------------------------------- |
 | 1.4      | Supply ports and supply nodes, nodes as agent tools (`usableAsTool`, `$fromAI`) |
 | 1.5      | Supplies for tool runs and supply nodes, run cache, `close()`, port `showWhen`  |
+| 1.6      | `kv`, a key-value store of the workflow for official packages                   |
 
 MIT license.

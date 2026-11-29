@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { z } from "zod";
+import type { KeyValueStore } from "./kv";
 import type { CodeLog, SandboxClient } from "./sandbox";
 import { isVisible, type ShowRules } from "./show-when";
 import type { TableStore } from "./tables";
@@ -36,6 +37,11 @@ export type NodeRunContext<Config> = {
   sandbox: SandboxClient | null;
   /** Data tables of the project, or null when the worker has none. */
   tables: TableStore | null;
+  /**
+   * A key-value store of the workflow that all workers share (SDK 1.6). Not set or null when the
+   * worker has none.
+   */
+  kv?: KeyValueStore | null;
   /**
    * Address that answers this node while it waits. A person opens it, and the run goes on with
    * their answer as the node output. Not set when the worker does not know the public address.
@@ -95,6 +101,11 @@ export type SupplyContext<Config> = {
   log?: (logs: CodeLog[]) => void;
   sandbox: SandboxClient | null;
   tables: TableStore | null;
+  /**
+   * A key-value store of the workflow that all workers share (SDK 1.6). Not set or null when the
+   * worker has none.
+   */
+  kv?: KeyValueStore | null;
   runWorkflow?: SubWorkflowRunner | null;
   /** The supply node. */
   node: { id: string; name: string };

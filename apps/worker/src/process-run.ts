@@ -24,6 +24,7 @@ import {
 import { openCredential, registry } from "@zerodot/nodes";
 import { notifyRun, publishRunEvent, runResponseKey } from "@zerodot/queue";
 import type { Redis } from "ioredis";
+import { valkeyKeyValueStore } from "./kv-store";
 import { log } from "./log";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -520,6 +521,10 @@ export async function processRun(
       variables,
       sandbox: deps.sandbox,
       tables: scope.tables.store(run.id),
+      kv: valkeyKeyValueStore(deps.redis, {
+        organizationId: job.organizationId,
+        workflowId: run.workflowId,
+      }),
       credentials: async (reference, by) => {
         let id: string | null = reference;
         if (by === "idOrName" && !UUID.test(reference))

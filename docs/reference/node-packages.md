@@ -41,6 +41,10 @@ A package has `"zerodot": { "sdk": "^1.0" }` in its `package.json`: the range of
 - A package that uses new SDK features sets `zerodot.sdk` to the new minor version (for example `^1.5`). Release it only after the zerodot release that has that SDK.
 - When the range of a package is newer than this zerodot, the error tells the user to update zerodot. When it is older, the error tells the user to ask the author for an update.
 
+### SDK 1.6: key-value store
+
+SDK 1.6.0 gives `kv` to `run` and `supply` of official packages: a small store of text values and lists for each workflow. It is in Valkey, so all workers share it and it stays when a worker restarts. A workflow cannot see the keys of another workflow. Each write sets the time to live again (30 days at most). The Simple Memory node of `@zerodot/ai-agent` keeps its chat there. The [node-sdk readme](../../packages/node-sdk/README.md) has the limits.
+
 ### SDK 1.5: supplies, tools, and supply modes
 
 SDK 1.5.0 ships with zerodot 0.2.14. `@zerodot/ai-agent` 0.2.0 and `@zerodot/postgres` 1.3.0 (vector store) need it. The [node-sdk readme](../../packages/node-sdk/README.md) has the full contract and examples.

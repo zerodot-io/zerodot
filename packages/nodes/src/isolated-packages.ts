@@ -24,7 +24,7 @@ import { sentSchemas } from "./schema-copies";
  * - Node's permission model lets it read only the nodes folder. It cannot write files, start
  *   processes or worker threads, or load native addons. It can use the network.
  * - It gets only what one call needs: the config, the input, and the credential of that node. It
- *   has no database, no data tables, no sandbox, and no sub-workflows.
+ *   has no database, no data tables, no key-value store, no sandbox, and no sub-workflows.
  *
  * zerodot keeps copies of the node definitions. Their functions send the call to the process.
  */
@@ -360,7 +360,7 @@ function nodeFrom(host: PackageHost, manifest: NodeManifest): NodeDefinition {
       (await host.call(
         type,
         "run",
-        plainContext(ctx, ["sandbox", "tables", "runWorkflow", "scope"]),
+        plainContext(ctx, ["sandbox", "tables", "kv", "runWorkflow", "scope"]),
         { signal: ctx.signal, log: ctx.log },
       )) as Awaited<ReturnType<NodeDefinition["run"]>>,
   };
