@@ -11,6 +11,7 @@ export * from "./expression";
 export * from "./field-spec";
 export * from "./graph";
 export * from "./items";
+export * from "./kv";
 export * from "./node";
 export * from "./resume";
 export * from "./sandbox";
