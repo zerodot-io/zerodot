@@ -10,6 +10,8 @@ import {
   PencilEdit02Icon,
   PlayIcon,
   PlusSignIcon,
+  TextIcon,
+  ThirdBracketIcon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
@@ -38,6 +40,7 @@ import {
   SelectValue,
   Switch,
   Textarea,
+  Tooltip,
   useIsMobile,
 } from "@zerodot/ui";
 import { type CSSProperties, type ReactNode, useRef, useState } from "react";
@@ -48,6 +51,7 @@ import { McpToolFields } from "../mcp-tool-fields";
 import { NodeIcon } from "../node-icon";
 import { OutputView } from "../output-view";
 import { SchemaForm, type TableHint, type WorkflowHint } from "../schema-form";
+import { CurlImport, CurlImportButton } from "./curl-import";
 
 export type NodeIO = {
   input?: unknown;
@@ -387,6 +391,9 @@ const NEW_CREDENTIAL = "__new";
 /** The MCP node has its own tool picker and argument form. */
 const MCP_NODE = "mcp.call_tool";
 
+/** The HTTP Request node can import a cURL command. */
+const HTTP_NODE = "http.request";
+
 function withoutProperties(schema: unknown, keys: string[]): unknown {
   const { properties = {}, ...rest } = schema as { properties?: Record<string, unknown> };
   return {
@@ -394,6 +401,17 @@ function withoutProperties(schema: unknown, keys: string[]): unknown {
     properties: Object.fromEntries(Object.entries(properties).filter(([k]) => !keys.includes(k))),
   };
 }
+
+// How the node gets its credential: a saved one, or an expression.
+const MODES = [
+  { value: "text", label: "Text", icon: TextIcon, tip: "Pick a saved credential" },
+  {
+    value: "expression",
+    label: "Expression",
+    icon: ThirdBracketIcon,
+    tip: "Get the credential from the data",
+  },
+] as const;
 
 function CredentialPicker({
   projectSlug,
@@ -426,18 +444,35 @@ function CredentialPicker({
     <Field>
       <div className="flex items-center justify-between">
         <FieldLabel htmlFor="node-credential">{label}</FieldLabel>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() =>
-            onChange((n) => ({
-              ...n,
-              credentialExpression: dynamic ? undefined : "{{ $input.account }}",
-            }))
-          }
-        >
-          {dynamic ? "Fixed" : "Expression"}
-        </Button>
+        <div className="flex items-center rounded-md bg-secondary p-px">
+          {MODES.map((mode) => {
+            const active = (mode.value === "expression") === dynamic;
+            return (
+              <Tooltip key={mode.value} label={mode.tip}>
+                <button
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    if (active) return;
+                    onChange((n) => ({
+                      ...n,
+                      credentialExpression: dynamic ? undefined : "{{ $input.account }}",
+                    }));
+                  }}
+                  className={cn(
+                    "flex h-5.5 items-center gap-1 rounded-[5px] px-1.5 text-sm transition-colors duration-150",
+                    active
+                      ? "bg-surface text-foreground shadow-elevation-base"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <HugeiconsIcon icon={mode.icon} className="size-3" aria-hidden="true" />
+                  {mode.label}
+                </button>
+              </Tooltip>
+            );
+          })}
+        </div>
       </div>
       {dynamic ? (
         <>
@@ -582,6 +617,7 @@ export function NodeDialog({
   const graphNode = node?.data.graphNode;
   const entry = graphNode ? catalogByType.get(graphNode.type) : undefined;
   const [tab, setTab] = useState<"parameters" | "settings">("parameters");
+  const [curlOpen, setCurlOpen] = useState(false);
   const [mocking, setMocking] = useState(false);
   const [inputWidth, setInputWidth] = useState(320);
   const [paramsWidth, setParamsWidth] = useState(440);
@@ -818,11 +854,14 @@ export function NodeDialog({
                       {name}
                     </button>
                   ))}
+                  {graphNode.type === HTTP_NODE && !readOnly && tab === "parameters" && (
+                    <CurlImportButton onClick={() => setCurlOpen(true)} />
+                  )}
                   {isTrigger && testUrl && !readOnly && (
                     <Button
                       size="sm"
                       variant={listening ? "outline" : "default"}
-                      className="my-1.5 ml-auto"
+                      className="ml-auto"
                       disabled={busy}
                       onClick={listening ? onStopListen : onListen}
                     >
@@ -868,6 +907,19 @@ export function NodeDialog({
                               }
                             />
                           </Field>
+                        )}
+                        {graphNode.type === HTTP_NODE && !readOnly && (
+                          <CurlImport
+                            key={graphNode.id}
+                            open={curlOpen}
+                            onOpenChange={setCurlOpen}
+                            projectSlug={projectSlug}
+                            onConfig={(update) =>
+                              onChange((n) => ({ ...n, config: update(n.config) }))
+                            }
+                            onCredential={(id) => onChange((n) => ({ ...n, credentialId: id }))}
+                            onCredentialCreated={onCredentialCreated}
+                          />
                         )}
                         {entry && !isWebhookNode && credentialTypes.length > 0 && picker}
                         {entry && (

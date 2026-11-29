@@ -7,7 +7,7 @@ import { authClient } from "@zerodot/auth/client";
 import { Button, Card, Field, FieldGroup, FieldLabel, Input, Logo } from "@zerodot/ui";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { m } from "../lib/i18n";
-import { LanguageSelect } from "./language-select";
+import { LanguageButton } from "./language-select";
 
 /** A path on this site, or nothing. A full URL or `//host` would send the user to another site. */
 export function safeRedirect(value: unknown): string | undefined {
@@ -83,7 +83,8 @@ export function AuthForm({
   }
 
   return (
-    <main className="grid min-h-svh place-items-center p-4">
+    <main className="relative grid min-h-svh place-items-center p-4">
+      <LanguageButton className="absolute top-4 right-4" />
       <Card className="w-full max-w-sm p-6">
         <form onSubmit={onSubmit} className="flex flex-col gap-4">
           <Logo className="text-lg" />
@@ -150,7 +151,6 @@ export function AuthForm({
               </Link>
             </p>
           )}
-          <LanguageSelect className="w-full" />
         </form>
       </Card>
     </main>

@@ -330,5 +330,22 @@
   "workflows_select_none": "Clear selection",
   "workflows_select_done": "Stop selecting",
   "workflows_move_to_project": "Move to project",
-  "workflows_move_workflows": "Move workflows"
+  "workflows_move_workflows": "Move workflows",
+  "curl_import_button": "Import cURL",
+  "curl_import_title": "Import from cURL",
+  "curl_import_label": "cURL command",
+  "curl_import_hint": "Paste a cURL command. It replaces the method, URL, query, headers, and body.",
+  "curl_import_submit": "Import",
+  "curl_error_empty": "Paste a cURL command.",
+  "curl_error_not_curl": "The command must start with curl.",
+  "curl_error_unclosed_quote": "A quote is not closed.",
+  "curl_error_no_url": "The command has no URL.",
+  "curl_error_bad_url": "This URL is not valid: {url}",
+  "curl_error_bad_method": "The node does not support the method {method}.",
+  "curl_warning_form_as_json": "The node sends form fields as JSON. Check the body.",
+  "curl_auth_bearer": "bearer token",
+  "curl_auth_basic": "basic login",
+  "curl_auth_header": "API key header",
+  "curl_auth_notice": "The command has a {kind}. The node did not save it. Create a credential to keep it safe.",
+  "curl_auth_create": "Create credential"
 }

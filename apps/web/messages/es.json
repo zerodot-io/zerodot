@@ -330,5 +330,22 @@
   "workflows_select_none": "Quitar selección",
   "workflows_select_done": "Dejar de seleccionar",
   "workflows_move_to_project": "Mover a proyecto",
-  "workflows_move_workflows": "Mover flujos"
+  "workflows_move_workflows": "Mover flujos",
+  "curl_import_button": "Importar cURL",
+  "curl_import_title": "Importar desde cURL",
+  "curl_import_label": "Comando cURL",
+  "curl_import_hint": "Pega un comando cURL. Reemplaza el método, la URL, la consulta, los encabezados y el cuerpo.",
+  "curl_import_submit": "Importar",
+  "curl_error_empty": "Pega un comando cURL.",
+  "curl_error_not_curl": "El comando debe empezar con curl.",
+  "curl_error_unclosed_quote": "Una comilla no está cerrada.",
+  "curl_error_no_url": "El comando no tiene URL.",
+  "curl_error_bad_url": "Esta URL no es válida: {url}",
+  "curl_error_bad_method": "El nodo no admite el método {method}.",
+  "curl_warning_form_as_json": "El nodo envía los campos del formulario como JSON. Revisa el cuerpo.",
+  "curl_auth_bearer": "token de portador",
+  "curl_auth_basic": "inicio de sesión básico",
+  "curl_auth_header": "encabezado de clave de API",
+  "curl_auth_notice": "El comando tiene un {kind}. El nodo no lo guardó. Crea una credencial para protegerlo.",
+  "curl_auth_create": "Crear credencial"
 }
