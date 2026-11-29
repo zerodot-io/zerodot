@@ -43,12 +43,14 @@ import {
   Tooltip,
   useIsMobile,
 } from "@zerodot/ui";
-import { type CSSProperties, type ReactNode, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useMemo, useRef, useState } from "react";
 import { catalogByType, type ZerodotFlowNode } from "../../lib/flow";
+import { loadNodeOptionsFn } from "../../server/settings-fns";
 import { CredentialDialog, type SavedCredential } from "../credential-dialog";
 import { ExpressionInput, FromAIContext, ReadOnlyContext } from "../expression-input";
 import { McpToolFields } from "../mcp-tool-fields";
 import { NodeIcon } from "../node-icon";
+import { OptionsLoadContext } from "../options-field";
 import { OutputView } from "../output-view";
 import { SchemaForm, type TableHint, type WorkflowHint } from "../schema-form";
 import { CurlImport, CurlImportButton } from "./curl-import";
@@ -615,6 +617,27 @@ export function NodeDialog({
   readOnly = false,
 }: Props) {
   const graphNode = node?.data.graphNode;
+  const loadType = graphNode?.type;
+  const loadCredential = graphNode?.credentialId ?? null;
+  // Options of a field load on the server, with the credential of the node. Not on a run page.
+  const optionsLoad = useMemo(
+    () =>
+      loadType && !readOnly
+        ? {
+            key: `${projectSlug}|${loadType}|${loadCredential ?? ""}`,
+            load: (input: {
+              loader: string;
+              config: Record<string, unknown>;
+              search?: string;
+              cursor?: string;
+            }) =>
+              loadNodeOptionsFn({
+                data: { projectSlug, nodeType: loadType, credentialId: loadCredential, ...input },
+              }),
+          }
+        : null,
+    [projectSlug, loadType, loadCredential, readOnly],
+  );
   const entry = graphNode ? catalogByType.get(graphNode.type) : undefined;
   const [tab, setTab] = useState<"parameters" | "settings">("parameters");
   const [curlOpen, setCurlOpen] = useState(false);
@@ -924,23 +947,25 @@ export function NodeDialog({
                         {entry && !isWebhookNode && credentialTypes.length > 0 && picker}
                         {entry && (
                           <FromAIContext.Provider value={asTool}>
-                            <SchemaForm
-                              tables={tables}
-                              workflows={workflows}
-                              defaultTimezone={defaultTimezone}
-                              after={
-                                isWebhookNode && credentialTypes.length > 0
-                                  ? { authentication: picker }
-                                  : undefined
-                              }
-                              schema={
-                                graphNode.type === MCP_NODE
-                                  ? withoutProperties(entry.configSchema, ["tool", "arguments"])
-                                  : entry.configSchema
-                              }
-                              value={graphNode.config}
-                              onChange={(config) => onChange((n) => ({ ...n, config }))}
-                            />
+                            <OptionsLoadContext.Provider value={optionsLoad}>
+                              <SchemaForm
+                                tables={tables}
+                                workflows={workflows}
+                                defaultTimezone={defaultTimezone}
+                                after={
+                                  isWebhookNode && credentialTypes.length > 0
+                                    ? { authentication: picker }
+                                    : undefined
+                                }
+                                schema={
+                                  graphNode.type === MCP_NODE
+                                    ? withoutProperties(entry.configSchema, ["tool", "arguments"])
+                                    : entry.configSchema
+                                }
+                                value={graphNode.config}
+                                onChange={(config) => onChange((n) => ({ ...n, config }))}
+                              />
+                            </OptionsLoadContext.Provider>
                           </FromAIContext.Provider>
                         )}
                         {graphNode.type === MCP_NODE && (

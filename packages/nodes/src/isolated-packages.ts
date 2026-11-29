@@ -6,6 +6,8 @@ import type {
   CredentialTypeDefinition,
   ListenContext,
   ListenHandle,
+  LoadOptionsContext,
+  LoadOptionsResult,
   NodeDefinition,
   NodeRunContext,
   NodeWebhook,
@@ -74,6 +76,8 @@ type NodeManifest = {
   /** The node gives a supply or has supply ports. */
   hasSupply?: boolean;
   hasPoll: boolean;
+  /** Names of the options loaders (SDK 1.7). Not set by an older host. */
+  loadOptions?: string[];
   hasListen: boolean;
   webhook: { activate: boolean; deactivate: boolean } | null;
   problem: string | null;
@@ -374,6 +378,20 @@ function nodeFrom(host: PackageHost, manifest: NodeManifest): NodeDefinition {
       (await host.call(type, "poll", plainContext(ctx), { signal: ctx.signal })) as Awaited<
         ReturnType<NonNullable<NodeDefinition["poll"]>>
       >;
+  }
+  if (manifest.loadOptions && manifest.loadOptions.length > 0) {
+    definition.loadOptions = Object.fromEntries(
+      manifest.loadOptions.map((name) => [
+        name,
+        async (ctx: LoadOptionsContext) =>
+          (await host.call(
+            type,
+            "loadOptions",
+            { ...plainContext(ctx), loader: name },
+            { signal: ctx.signal },
+          )) as LoadOptionsResult,
+      ]),
+    );
   }
   if (manifest.hasListen) {
     definition.listen = (ctx: ListenContext) =>

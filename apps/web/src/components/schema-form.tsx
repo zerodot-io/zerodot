@@ -27,6 +27,7 @@ import { CronField } from "./cron-field";
 import { ExpressionInput } from "./expression-input";
 import { ConditionsEditor, FieldCollectionEditor } from "./field-collection";
 import { ItemIconView } from "./node-icon";
+import { OptionsField } from "./options-field";
 import { TimezoneSelect } from "./timezone-select";
 import {
   ConditionEditor,
@@ -76,6 +77,11 @@ type JsonSchema = {
   optionRules?: Record<string, ShowRules>;
   /** `fields`: fill the keys with the columns of the picked table. */
   prefill?: "columns";
+  /** The options load from a service with this loader of the node (node SDK 1.7). */
+  loadOptions?: string;
+  dependsOn?: string[] | string;
+  searchable?: boolean;
+  urlPattern?: string;
 } & ShowRules;
 // `showWhen` and `hideWhen` are set with .meta({ showWhen: { operation: ["get"] } }).
 // The field shows when a value matches (see `isVisible` in @zerodot/engine).
@@ -267,6 +273,11 @@ export function SchemaForm({
   };
   const findTable = (ref: unknown) =>
     typeof ref === "string" ? tables.find((t) => t.id === ref || t.name === ref) : undefined;
+  const withDefaults: Record<string, unknown> = { ...value };
+  for (const [key, prop] of Object.entries(properties)) {
+    if (withDefaults[key] === undefined && prop.default !== undefined)
+      withDefaults[key] = prop.default;
+  }
   const visible = (prop: JsonSchema) =>
     isVisible(prop, (other) => value[other] ?? properties[other]?.default);
 
@@ -275,7 +286,27 @@ export function SchemaForm({
     const type = typeOf(prop);
     const id = `field-${key}`;
     let control: React.ReactNode;
+    const itemType = prop.items ? typeOf(prop.items) : undefined;
+    const scalar = (one: string | undefined) =>
+      one === "string" || one === "number" || one === "integer";
     if (
+      typeof prop.loadOptions === "string" &&
+      (scalar(type) || (type === "array" && scalar(itemType)))
+    ) {
+      const loadOptions = prop.loadOptions;
+      control = (
+        <OptionsField
+          id={id}
+          meta={{ ...prop, loadOptions }}
+          value={current}
+          config={withDefaults}
+          multiple={type === "array"}
+          numeric={type === "array" ? itemType !== "string" : type !== "string"}
+          placeholder={prop.placeholder}
+          onChange={(next) => set(key, next)}
+        />
+      );
+    } else if (
       prop.ui === "field-collection" &&
       prop.fieldSpec &&
       (current === undefined || isRecord(current))

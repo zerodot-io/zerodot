@@ -48,6 +48,13 @@ function writeCommunityPackage(dir: string) {
     const tryIt = (work) => { try { work(); return "allowed"; } catch (error) { return error.code ?? error.message; } };
     exports.nodes = [
       { ...base, type: "iso.inspect", credentialTypes: ["iso.token"],
+        loadOptions: {
+          owners: ({ config, credential, search, cursor }) => ({
+            options: [{ label: "Owner " + (search ?? "all"), value: credential.data.token + ":" + config.mode }],
+            nextCursor: cursor ? null : "page2",
+          }),
+          broken: () => { throw new Error("no access"); },
+        },
         run: ({ config, input, credential, scope }) => ({ port: "out", data: {
           config, input, credential, scope: scope ?? null,
           env: Object.keys(process.env).filter((key) => key !== "__CF_USER_TEXT_ENCODING"),
@@ -156,6 +163,48 @@ describe("community package in its own process", () => {
       type: "object",
       properties: { mode: { type: "string", default: "info", labels: { info: "Info" } } },
     });
+  });
+
+  it("loads options in the package, with a partial config", async () => {
+    const { loadNodeOptions } = await import("./load-options");
+    const credential = { type: "iso.token", data: { token: "good" } };
+    const page = await loadNodeOptions(registry, {
+      nodeType: "iso.inspect",
+      loader: "owners",
+      config: { mode: "info", other: "{{ $input.x }}" },
+      credential,
+      search: "ann",
+    });
+    assert.deepEqual(page, {
+      options: [{ label: "Owner ann", value: "good:info" }],
+      nextCursor: "page2",
+    });
+    const next = await loadNodeOptions(registry, {
+      nodeType: "iso.inspect",
+      loader: "owners",
+      config: {},
+      credential,
+      cursor: "page2",
+    });
+    assert.equal(next.nextCursor, null);
+    await assert.rejects(
+      loadNodeOptions(registry, {
+        nodeType: "iso.inspect",
+        loader: "broken",
+        config: {},
+        credential,
+      }),
+      /no access/,
+    );
+    await assert.rejects(
+      loadNodeOptions(registry, {
+        nodeType: "iso.wait",
+        loader: "owners",
+        config: {},
+        credential: null,
+      }),
+      /no options loader/,
+    );
   });
 
   it("tests a credential in the package", async () => {
