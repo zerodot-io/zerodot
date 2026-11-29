@@ -43,7 +43,7 @@ A package has `"zerodot": { "sdk": "^1.0" }` in its `package.json`: the range of
 
 ### SDK 1.6: key-value store
 
-SDK 1.6.0 gives `kv` to `run` and `supply` of official packages: a small store of text values and lists for each workflow. It is in Valkey, so all workers share it and it stays when a worker restarts. A workflow cannot see the keys of another workflow. Each write sets the time to live again (30 days at most). The Simple Memory node of `@zerodot/ai-agent` keeps its chat there. The [node-sdk readme](../../packages/node-sdk/README.md) has the limits.
+SDK 1.6.0 ships with zerodot 0.2.17. It gives `kv` to `run` and `supply` of official packages: a small store of text values and lists for each workflow. It is in Valkey, so all workers share it and it stays when a worker restarts. A workflow cannot see the keys of another workflow. Each write sets the time to live again (30 days at most). The Simple Memory node of `@zerodot/ai-agent` keeps its chat there. The [node-sdk readme](../../packages/node-sdk/README.md) has the limits.
 
 ### SDK 1.5: supplies, tools, and supply modes
 
