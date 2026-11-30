@@ -497,12 +497,12 @@ function WorkflowTable({
             {head("workflowName", "Workflow")}
             {head("runs", "Runs")}
             {head("failed", "Failed")}
-            {head("failureRate", "{m.insights_failure_rate()}")}
+            {head("failureRate", m.insights_failure_rate())}
             {head("avgMs", "Average")}
             {head("p95Ms", "p95")}
-            {head("timeSavedMinutes", "{m.insights_time_saved()}")}
-            {head("lastRunAt", "{m.insights_last_run()}")}
-            {head("lastFailureAt", "{m.insights_last_failure()}")}
+            {head("timeSavedMinutes", m.insights_time_saved())}
+            {head("lastRunAt", m.insights_last_run())}
+            {head("lastFailureAt", m.insights_last_failure())}
             <TableHead>{m.insights_trend()}</TableHead>
           </TableRow>
         </TableHeader>

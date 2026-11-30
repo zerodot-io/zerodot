@@ -103,7 +103,7 @@ export function MoveDialog({
             ? `${result.wasActive} ${result.wasActive === 1 ? "was" : "were"} turned off. Check credentials, then turn ${result.wasActive === 1 ? "it" : "them"} on.`
             : undefined,
         action: {
-          label: "{m.move_open_project()}",
+          label: m.move_open_project(),
           onClick: () =>
             void router.navigate({
               to: "/p/$projectSlug/workflows",

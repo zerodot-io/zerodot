@@ -6,7 +6,7 @@ import { inputPortsOf, suppliesOf } from "@zerodot/engine";
 import { registry } from "@zerodot/nodes";
 import { Badge, Button } from "@zerodot/ui";
 import "@xyflow/react/dist/style.css";
-import { useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useState } from "react";
 import { NodeDialog } from "../components/editor/node-dialog";
 import {
   EditorActionsContext,
@@ -25,6 +25,7 @@ import {
 } from "../lib/flow";
 import { formatDuration, formatTime } from "../lib/format";
 import { m } from "../lib/i18n";
+import { createKeyedStore } from "../lib/keyed-store";
 import { useRefreshOnEvents } from "../lib/use-event-source";
 import { getExtraCatalogFn, getRunFn, listWorkflowsFn, retryRunFn } from "../server/fns";
 import { listCredentialsFn } from "../server/settings-fns";
@@ -48,6 +49,13 @@ export const Route = createFileRoute("/p/$projectSlug/runs/$runId")({
 });
 
 const nodeTypes = { zerodot: ZerodotNode };
+/** The line colors and the fit are the same for each render, so they live here. */
+const DEFAULT_EDGE_OPTIONS = {
+  style: { strokeWidth: 2, stroke: "var(--color-muted-foreground)" },
+};
+const FIT_VIEW_OPTIONS = { minZoom: 1.307, maxZoom: 1.307, padding: 0.3 };
+const CONTROLS_FIT_VIEW_OPTIONS = { maxZoom: 1, padding: 1 };
+const PRO_OPTIONS = { hideAttribution: true };
 const NODE_STATUSES: string[] = ["running", "waiting", "succeeded", "failed", "skipped"];
 
 function RunDetail() {
@@ -112,6 +120,17 @@ function RunDetail() {
   const openDefinition = openGraphNode && registry.get(openGraphNode.type);
   const openEntry = openGraphNode && catalogByType.get(openGraphNode.type);
 
+  // Each node reads only its own status from this store.
+  const [statusStore] = useState(() => createKeyedStore<NodeRunStatus>());
+  useLayoutEffect(() => {
+    statusStore.set(withSupplyStatuses(statuses, flow.edges));
+  });
+  const actions = useMemo(() => ({ addAfter: () => {}, openNode: setOpenId, readOnly: true }), []);
+  const onNodeDoubleClick = useCallback(
+    (_: unknown, node: { id: string }) => setOpenId(node.id),
+    [],
+  );
+
   const runError = run.error && !run.error.nodeId ? run.error.message : null;
 
   return (
@@ -162,28 +181,24 @@ function RunDetail() {
         )}
       </header>
       <div className="relative min-h-0 flex-1">
-        <NodeStatusContext.Provider value={withSupplyStatuses(statuses, flow.edges)}>
-          <EditorActionsContext.Provider
-            value={{ addAfter: () => {}, openNode: setOpenId, readOnly: true }}
-          >
+        <NodeStatusContext.Provider value={statusStore}>
+          <EditorActionsContext.Provider value={actions}>
             <ReactFlow
               nodes={flow.nodes}
               edges={flow.edges}
               nodeTypes={nodeTypes}
               nodesDraggable={false}
               nodesConnectable={false}
-              onNodeDoubleClick={(_, node) => setOpenId(node.id)}
+              onNodeDoubleClick={onNodeDoubleClick}
               // The zoom handler stops the double click before the node gets it.
               zoomOnDoubleClick={false}
-              defaultEdgeOptions={{
-                style: { strokeWidth: 2, stroke: "var(--color-muted-foreground)" },
-              }}
+              defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
               fitView
-              fitViewOptions={{ minZoom: 1.307, maxZoom: 1.307, padding: 0.3 }}
-              proOptions={{ hideAttribution: true }}
+              fitViewOptions={FIT_VIEW_OPTIONS}
+              proOptions={PRO_OPTIONS}
             >
               <Background />
-              <Controls showInteractive={false} fitViewOptions={{ maxZoom: 1, padding: 1 }} />
+              <Controls showInteractive={false} fitViewOptions={CONTROLS_FIT_VIEW_OPTIONS} />
             </ReactFlow>
           </EditorActionsContext.Provider>
         </NodeStatusContext.Provider>

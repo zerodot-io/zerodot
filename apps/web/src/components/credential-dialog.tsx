@@ -445,7 +445,7 @@ export function CredentialDialog({
             <p className="min-w-0 flex-1 truncate text-muted-foreground">
               {usedBy && usedBy.length > 0
                 ? `Used by ${usedBy.join(", ")}`
-                : "{m.credentials_stored_encrypted()}"}
+                : m.credentials_stored_encrypted()}
             </p>
             {savedId && onDeleted && (
               <Button type="button" variant="ghost" onClick={() => void remove()}>
@@ -456,8 +456,8 @@ export function CredentialDialog({
             {isOAuth2 && (
               <Button type="button" disabled={pending} onClick={() => void save(true)}>
                 {existing?.connected
-                  ? "{m.credentials_save_reconnect()}"
-                  : "{m.credentials_save_connect()}"}
+                  ? m.credentials_save_reconnect()
+                  : m.credentials_save_connect()}
               </Button>
             )}
             <Button type="submit" variant={isOAuth2 ? "outline" : "default"} disabled={pending}>

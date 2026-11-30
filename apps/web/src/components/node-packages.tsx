@@ -282,7 +282,7 @@ function AddRegistryDialog({
             />
           </div>
           <RiskWarning
-            title="{m.nodes_anybody_can_make_registry()}"
+            title={m.nodes_anybody_can_make_registry()}
             lead="zerodot does not check registries or the packages in them. A registry can list packages with bad code, or packages with names that look like ones you know. Each package that you install from it can do all of this:"
           />
           <AcceptRisk checked={accepted} disabled={busy} onChange={setAccepted}>
@@ -294,7 +294,7 @@ function AddRegistryDialog({
             </Button>
             <Button type="submit" variant="destructive" disabled={busy || !ready}>
               {busy && <Spinner />}
-              {busy ? "Adding" : "{m.nodes_add_registry_button()}"}
+              {busy ? "Adding" : m.nodes_add_registry_button()}
             </Button>
           </div>
         </form>
@@ -622,7 +622,7 @@ function RegistryList({
   onRemove: (registry: RegistryView) => void;
 }) {
   return (
-    <section aria-label="{m.nodes_registries()}" className="overflow-hidden rounded-xl border">
+    <section aria-label={m.nodes_registries()} className="overflow-hidden rounded-xl border">
       <div className="flex items-start justify-between gap-4 bg-muted/50 px-4 py-3 max-md:flex-col max-md:gap-3">
         <div className="flex min-w-0 flex-col gap-1">
           <h2 className="flex items-baseline gap-2 font-medium">

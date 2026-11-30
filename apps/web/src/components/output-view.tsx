@@ -30,7 +30,7 @@ import {
   TabsList,
   TabsTrigger,
 } from "@zerodot/ui";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { m } from "../lib/i18n";
 import { extend, startDrag } from "./drag-path";
 import { JsonView } from "./json-view";
@@ -53,6 +53,22 @@ function entriesOf(value: Obj | unknown[]): [string, unknown][] {
   return Array.isArray(value)
     ? value.map((item, index) => [String(index), item])
     : Object.entries(value);
+}
+
+function childCount(value: Obj | unknown[]): number {
+  return Array.isArray(value) ? value.length : Object.keys(value).length;
+}
+
+/** How many children of one level show at first. The button shows the next ones. */
+const CHILD_STEP = 100;
+
+/** The button that shows more children of a big level. */
+function ShowMore({ hidden, onClick }: { hidden: number; onClick: () => void }) {
+  return (
+    <Button variant="outline" size="xs" className="my-1" onClick={onClick}>
+      Show more ({hidden})
+    </Button>
+  );
 }
 
 /** A leaf value as text. Null and empty text show in red italics. */
@@ -96,6 +112,7 @@ function Chip({ value, label, path }: { value: unknown; label: string; path?: st
 
 function SchemaNode({ label, value, path }: { label: string; value: unknown; path?: string }) {
   const [open, setOpen] = useState(true);
+  const [limit, setLimit] = useState(CHILD_STEP);
   if (!isContainer(value)) {
     return (
       <div className="flex items-center gap-2 py-0.5 pl-6">
@@ -123,14 +140,22 @@ function SchemaNode({ label, value, path }: { label: string; value: unknown; pat
       </div>
       {open && (
         <div className="pl-6">
-          {entriesOf(value).map(([key, item]) => (
-            <SchemaNode
-              key={key}
-              label={Array.isArray(value) ? `${label}[${key}]` : key}
-              value={item}
-              path={path === undefined ? undefined : extend(path, key, Array.isArray(value))}
+          {entriesOf(value)
+            .slice(0, limit)
+            .map(([key, item]) => (
+              <SchemaNode
+                key={key}
+                label={Array.isArray(value) ? `${label}[${key}]` : key}
+                value={item}
+                path={path === undefined ? undefined : extend(path, key, Array.isArray(value))}
+              />
+            ))}
+          {childCount(value) > limit && (
+            <ShowMore
+              hidden={childCount(value) - limit}
+              onClick={() => setLimit(limit + CHILD_STEP)}
             />
-          ))}
+          )}
         </div>
       )}
     </div>
@@ -173,26 +198,32 @@ function SchemaView({ items, indexes, root, listed }: ViewProps) {
 
 /** A table cell. Objects and arrays show as indented key and value lines. */
 function Cell({ value }: { value: unknown }) {
+  const [limit, setLimit] = useState(CHILD_STEP);
   if (!isContainer(value)) return <Leaf value={value} />;
   return (
     <div className="flex flex-col gap-2">
-      {entriesOf(value).map(([key, item]) => (
-        <div key={key} className={isContainer(item) ? undefined : "break-all"}>
-          <span className="font-semibold">
-            <Marked text={key} />
-          </span>
-          {isContainer(item) ? (
-            <div className="mt-2 pl-3">
-              <Cell value={item} />
-            </div>
-          ) : (
-            <>
-              <span className="px-1 text-muted-foreground">:</span>
-              <Leaf value={item} />
-            </>
-          )}
-        </div>
-      ))}
+      {entriesOf(value)
+        .slice(0, limit)
+        .map(([key, item]) => (
+          <div key={key} className={isContainer(item) ? undefined : "break-all"}>
+            <span className="font-semibold">
+              <Marked text={key} />
+            </span>
+            {isContainer(item) ? (
+              <div className="mt-2 pl-3">
+                <Cell value={item} />
+              </div>
+            ) : (
+              <>
+                <span className="px-1 text-muted-foreground">:</span>
+                <Leaf value={item} />
+              </>
+            )}
+          </div>
+        ))}
+      {childCount(value) > limit && (
+        <ShowMore hidden={childCount(value) - limit} onClick={() => setLimit(limit + CHILD_STEP)} />
+      )}
     </div>
   );
 }
@@ -267,7 +298,7 @@ export function OutputView({
 }) {
   const [mode, setMode] = useState<Mode>("json");
   const [copied, setCopied] = useState(false);
-  const all = Array.isArray(value) ? value : [value];
+  const all = useMemo(() => (Array.isArray(value) ? value : [value]), [value]);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
@@ -275,14 +306,24 @@ export function OutputView({
 
   // Keep the first index of each item. Drag paths must point at the real item, not its page slot.
   const needle = query.trim().toLowerCase();
-  const matched = all
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => !needle || (JSON.stringify(item) ?? "").toLowerCase().includes(needle));
+  const matched = useMemo(
+    () =>
+      all
+        .map((item, index) => ({ item, index }))
+        .filter(
+          ({ item }) => !needle || (JSON.stringify(item) ?? "").toLowerCase().includes(needle),
+        ),
+    [all, needle],
+  );
   const pages = Math.max(1, Math.ceil(matched.length / size));
   const current = Math.min(page, pages - 1);
-  const shown = matched.slice(current * size, (current + 1) * size);
-  const items = shown.map((entry) => entry.item);
-  const indexes = shown.map((entry) => entry.index);
+  const shown = useMemo(
+    () => matched.slice(current * size, (current + 1) * size),
+    [matched, current, size],
+  );
+  // Stable arrays, so the JSON view does not build its lines again when only a toolbar state changes.
+  const items = useMemo(() => shown.map((entry) => entry.item), [shown]);
+  const indexes = useMemo(() => shown.map((entry) => entry.index), [shown]);
   const listed = Array.isArray(value);
 
   const copy = () => {

@@ -79,10 +79,10 @@ export function MissingCredentialDialog({
             {!item
               ? `No package in the node catalog or a registry gives the type "${type}".`
               : canInstall
-                ? "{m.credential_install_package_text()}"
+                ? m.credential_install_package_text()
                 : item.compatible
-                  ? "{m.credential_ask_admin_install()}"
-                  : "{m.credential_package_newer()}"}
+                  ? m.credential_ask_admin_install()
+                  : m.credential_package_newer()}
           </DialogDescription>
         </DialogHeader>
         {item && (

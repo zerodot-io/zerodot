@@ -88,10 +88,11 @@ import {
   templateApiUrl,
   workflowOfTemplate,
 } from "@zerodot/server/external-workflow";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   catalogByType,
   copyGraph,
+  graphJson,
   isSupplyFlowEdge,
   type NodeRunStatus,
   newNode,
@@ -107,7 +108,9 @@ import {
 } from "../../lib/flow";
 import { m } from "../../lib/i18n";
 import type { Json } from "../../lib/json";
+import { createKeyedStore } from "../../lib/keyed-store";
 import { arrangeNodes, SUPPLY_GAP } from "../../lib/layout";
+import { useShallowStable, useStableCallback } from "../../lib/use-stable";
 import {
   cancelTestRunFn,
   catalogNodesFn,
@@ -159,6 +162,14 @@ const nodeTypes = { zerodot: ZerodotNode };
 /** Nodes that the tool port list shows with its supply nodes, at the top. */
 const RECOMMENDED_TOOLS = new Set(["http.request"]);
 const edgeTypes = { zerodot: ZerodotEdge };
+const DEFAULT_EDGE_OPTIONS = {
+  type: "zerodot",
+  style: { strokeWidth: 1.25, stroke: EDGE_COLOR },
+};
+const FIT_VIEW_OPTIONS = { minZoom: 1.307, maxZoom: 1.307, padding: 0.3 };
+const PRO_OPTIONS = { hideAttribution: true };
+const PAN_ON_DRAG = [1, 2];
+const PAN_ACTIVATION_KEYS = ["Space", "Meta", "Control"];
 const EVENT_TYPES: RunEvent["type"][] = [
   "run.started",
   "run.waiting",
@@ -517,6 +528,12 @@ export function Editor({
   }, [edges, ios]);
 
   const graph: Graph = useMemo(() => toGraph(nodes, edges), [nodes, edges]);
+  // The same string as JSON.stringify(graph). A drag does not stringify unchanged nodes again.
+  const json = useMemo(() => graphJson(nodes, edges), [nodes, edges]);
+  const graphRef = useRef(graph);
+  graphRef.current = graph;
+  const jsonRef = useRef(json);
+  jsonRef.current = json;
 
   // Publish stays off while the canvas equals the published version.
   const [publishedJson, setPublishedJson] = useState(
@@ -527,7 +544,7 @@ export function Editor({
       workflow.publishedGraph ? JSON.stringify(parseGraph(workflow.publishedGraph)) : null,
     );
   }, [workflow.publishedGraph]);
-  const hasChanges = publishedJson === null || JSON.stringify(graph) !== publishedJson;
+  const hasChanges = publishedJson === null || json !== publishedJson;
 
   // Autosave the draft. Selection and size changes do not change the graph JSON.
   const lastSaved = useRef(JSON.stringify(parseGraph(workflow.draftGraph)));
@@ -539,8 +556,9 @@ export function Editor({
     return run;
   }, []);
   useEffect(() => {
-    const json = JSON.stringify(graph);
     if (json === lastSaved.current) return;
+    // The graph of this render. It has the same JSON as the string above.
+    const graph = graphRef.current;
     // A node type this server does not have (a package that did not load) has no ports on the
     // canvas, so its edges can get lost. Save nothing until the type is back.
     const unknown = [
@@ -569,7 +587,7 @@ export function Editor({
       }
     }, 800);
     return () => clearTimeout(timer);
-  }, [graph, projectSlug, workflow.id, afterSaves]);
+  }, [json, projectSlug, workflow.id, afterSaves]);
 
   useEffect(
     () => () => {
@@ -590,8 +608,6 @@ export function Editor({
 
   // An AI client edits the draft through the API. Show the new draft on the canvas at once.
   // Unsaved edits of the user win, so the canvas does not jump under their hands.
-  const graphRef = useRef(graph);
-  graphRef.current = graph;
   useEffect(() => {
     let closed = false;
     let events: EventSource | null = null;
@@ -600,12 +616,12 @@ export function Editor({
 
     /** Load the draft from the server and show it. True when the canvas changed. */
     async function loadDraft(): Promise<boolean> {
-      if (JSON.stringify(graphRef.current) !== lastSaved.current) return false;
+      if (jsonRef.current !== lastSaved.current) return false;
       const fresh = await getWorkflowFn({ data: { projectSlug, workflowId: workflow.id } });
       const next = parseGraph(fresh.draftGraph);
       const json = JSON.stringify(next);
       if (closed || json === lastSaved.current) return false;
-      if (JSON.stringify(graphRef.current) !== lastSaved.current) return false;
+      if (jsonRef.current !== lastSaved.current) return false;
       const flow = toFlow(next);
       // An agent adds nodes out of view. When it adds a node, show all of them.
       const known = new Set(graphRef.current.nodes.map((n) => n.id));
@@ -1214,7 +1230,7 @@ export function Editor({
   }
 
   /** The inputs of a node that joins several parents, for the input pane of its dialog. */
-  const selectedInputPorts = (() => {
+  const selectedInputPorts = useMemo(() => {
     const graphNode = selected?.data.graphNode;
     const definition = graphNode && registry.get(graphNode.type);
     if (!graphNode || !definition?.join) return null;
@@ -1222,7 +1238,7 @@ export function Editor({
       port,
       connected: edges.some((e) => e.target === graphNode.id && (e.targetHandle ?? "in") === port),
     }));
-  })();
+  }, [selected, edges]);
 
   function updateSelected(
     update: (n: ZerodotFlowNode["data"]["graphNode"]) => ZerodotFlowNode["data"]["graphNode"],
@@ -1632,12 +1648,12 @@ export function Editor({
   /** Saves the canvas now when autosave has not run yet, so an export matches the canvas. */
   async function saveNow() {
     await afterSaves(async () => {
-      if (JSON.stringify(graph) === lastSaved.current) return;
+      if (json === lastSaved.current) return;
       if (graph.nodes.some((n) => !catalogByType.has(n.type))) return;
       await saveDraftFn({
         data: { projectSlug, workflowId: workflow.id, graph, base: lastSaved.current },
       });
-      lastSaved.current = JSON.stringify(graph);
+      lastSaved.current = json;
       setSaveState("saved");
     });
   }
@@ -1667,7 +1683,7 @@ export function Editor({
         const published = await publishFn({
           data: { projectSlug, workflowId: workflow.id, graph, base: lastSaved.current },
         });
-        lastSaved.current = JSON.stringify(graph);
+        lastSaved.current = json;
         return published;
       });
       setPublishedJson(lastSaved.current);
@@ -1703,13 +1719,7 @@ export function Editor({
   /** The input of a node is the output of its parent. A trigger gets the test input. */
   function inputFor(node: ZerodotFlowNode): unknown {
     const incoming = edges.filter((e) => e.target === node.id && !isSupplyFlowEdge(e));
-    if (incoming.length === 0) {
-      try {
-        return JSON.parse(triggerInput);
-      } catch {
-        return undefined;
-      }
-    }
+    if (incoming.length === 0) return parsedTriggerInput;
     // A join node (Merge) gets the data of each input port, like the engine gives it.
     const joinDefinition = registry.get(node.data.graphNode.type);
     if (joinDefinition?.join) {
@@ -1838,8 +1848,11 @@ export function Editor({
   /** Categories the person opened or closed. Null: every category is open. */
   const [openCategories, setOpenCategories] = useState<string[] | null>(null);
   // A search opens every category that has a match.
-  const isCategoryOpen = (category: string) =>
-    addQuery.trim() !== "" || openCategories === null || openCategories.includes(category);
+  const isCategoryOpen = useCallback(
+    (category: string) =>
+      addQuery.trim() !== "" || openCategories === null || openCategories.includes(category),
+    [addQuery, openCategories],
+  );
   function toggleCategory(category: string) {
     const current = openCategories ?? addGroups.map(([name]) => name);
     setOpenCategories(
@@ -1894,30 +1907,1013 @@ export function Editor({
     document.getElementById(`add-node-${activeKey}`)?.scrollIntoView({ block: "nearest" });
   }, [addOpen, activeKey]);
 
-  const nodeNames = useMemo(() => nodes.map((n) => n.data.graphNode.name), [nodes]);
-  const nodeOutputs = useMemo(() => {
-    const known: Record<string, unknown> = {};
-    for (const n of nodes) {
-      const data = ios[n.id]?.output ?? n.data.graphNode.pinned?.data;
-      if (data !== undefined) known[n.data.graphNode.name] = data;
-    }
-    return known;
-  }, [nodes, ios]);
-  const resumeNames = useMemo(
-    () =>
-      nodes
-        .filter((n) =>
-          registry.get(n.data.graphNode.type)?.waitsForCallback?.(n.data.graphNode.config),
-        )
-        .map((n) => n.data.graphNode.name),
-    [nodes],
+  // Each node and edge reads only its own value from these stores.
+  const [statusStore] = useState(() => createKeyedStore<NodeRunStatus>());
+  const [edgeCountStore] = useState(() => createKeyedStore<number>());
+  useLayoutEffect(() => {
+    statusStore.set(statuses);
+  }, [statusStore, statuses]);
+  useLayoutEffect(() => {
+    edgeCountStore.set(edgeCounts);
+  }, [edgeCountStore, edgeCounts]);
+  // The step function closes over the nodes. A ref keeps the actions value stable.
+  const executeStepRef = useRef(executeStep);
+  executeStepRef.current = executeStep;
+  const editorActions = useMemo(
+    () => ({
+      addAfter: (nodeId: string, port: string) => {
+        setAddFrom({ nodeId, port });
+        setAddOpen(true);
+      },
+      addSupply: (nodeId: string, port: SupplyPort) => {
+        setAddSupply({ nodeId, port });
+        setAddOpen(true);
+      },
+      executeNode: (nodeId: string) =>
+        void executeStepRef.current(nodesRef.current.find((n) => n.id === nodeId) ?? null),
+      openNode: setOpenId,
+      insertOnEdge: (edgeId: string) => {
+        setInsertEdgeId(edgeId);
+        setAddOpen(true);
+      },
+    }),
+    [],
   );
-  const credentialHints = useMemo(
+  const onNodeDoubleClick = useCallback(
+    (_: unknown, node: { id: string }) => setOpenId(node.id),
+    [],
+  );
+  const onFlowInit = useCallback((instance: ReactFlowInstance<ZerodotFlowNode, Edge>) => {
+    flowRef.current = instance;
+  }, []);
+
+  const parsedTriggerInput = useMemo((): unknown => {
+    try {
+      return JSON.parse(triggerInput);
+    } catch {
+      return undefined;
+    }
+  }, [triggerInput]);
+  // The context values below keep their identity while their content is the same.
+  const nodeNames = useShallowStable(
+    useMemo(() => nodes.map((n) => n.data.graphNode.name), [nodes]),
+  );
+  const nodeOutputs = useShallowStable(
+    useMemo(() => {
+      const known: Record<string, unknown> = {};
+      for (const n of nodes) {
+        const data = ios[n.id]?.output ?? n.data.graphNode.pinned?.data;
+        if (data !== undefined) known[n.data.graphNode.name] = data;
+      }
+      return known;
+    }, [nodes, ios]),
+  );
+  const resumeNames = useShallowStable(
+    useMemo(
+      () =>
+        nodes
+          .filter((n) =>
+            registry.get(n.data.graphNode.type)?.waitsForCallback?.(n.data.graphNode.config),
+          )
+          .map((n) => n.data.graphNode.name),
+      [nodes],
+    ),
+  );
+  // A hint is a new object each time. Compare each one by its fields.
+  const credentialHintsRaw = useMemo(
     () => credentials.map((c) => ({ name: c.name, type: c.type, fields: c.fields ?? [] })),
     [credentials],
   );
-  const selectedIo = selected ? { ...ios[selected.id], input: inputFor(selected) } : undefined;
+  const credentialHints = useShallowStable(credentialHintsRaw);
+  const inputData = useShallowStable(selected ? inputFor(selected) : undefined);
+  const selectedIo = useShallowStable(
+    selected ? { ...ios[selected.id], input: inputData } : undefined,
+  );
+  const onCredentialCreated = useStableCallback((created: SavedCredential) =>
+    setCredentials((all) => [...all.filter((c) => c.id !== created.id), created]),
+  );
+  const onListen = useStableCallback(() => listenForTestEvent());
+  const onStopListen = useStableCallback(() => stopListening());
+  const onCloseDialog = useStableCallback(() => setOpenId(null));
+  const onChangeSelected = useStableCallback(updateSelected);
+  const onExecuteStep = useStableCallback(() => void executeStep());
   const webhookUrl = workflow.triggers.find((t) => t.nodeId === selected?.id && t.url)?.url ?? null;
+
+  // Handlers with a fixed identity, so the memoized parts below do not render again for a new closure.
+  const stableToggleActive = useStableCallback(toggleActive);
+  const stableShowRestored = useStableCallback(showRestored);
+  const stableSaveNow = useStableCallback(saveNow);
+  const stableSaveSettings = useStableCallback(saveSettings);
+  const stablePublish = useStableCallback(publish);
+  const stableExportFile = useStableCallback(exportFile);
+  const stableCommitRename = useStableCallback(commitRename);
+  const stableTestRun = useStableCallback(testRun);
+  const stableStopListening = useStableCallback(stopListening);
+  const stableStopRun = useStableCallback(stopRun);
+  const stableClearResults = useStableCallback(clearResults);
+  const stableToggleCategory = useStableCallback(toggleCategory);
+  const stableOpenApp = useStableCallback(openApp);
+  const stablePickRow = useStableCallback(pickRow);
+  const hasResults = Object.keys(ios).length > 0;
+
+  // The top bar. It does not render again when a node moves or gets selected.
+  const toolbar = useMemo(
+    () => (
+      <div className="flex items-center gap-1.5 border-b px-4 py-2 max-md:px-2">
+        <Tooltip label={m.nav_about()} side="bottom">
+          <button
+            type="button"
+            onClick={openAbout}
+            className={cn(
+              "flex cursor-pointer items-center rounded-md px-1.5 py-0.5 transition-colors duration-150 ease-out hover:bg-muted",
+              !sidebarHidden && "md:hidden",
+            )}
+          >
+            <LogoMark className="text-base md:hidden" />
+            <Logo className="text-base max-md:hidden" />
+          </button>
+        </Tooltip>
+        <span
+          aria-hidden="true"
+          className={cn("mx-0.5 h-4 w-px bg-border", !sidebarHidden && "md:hidden")}
+        />
+        <Link
+          to="/p/$projectSlug/workflows"
+          params={{ projectSlug }}
+          search={{ all: true }}
+          className="rounded-md px-1.5 py-0.5 text-muted-foreground transition-colors duration-150 ease-out hover:text-foreground max-md:hidden"
+        >
+          {m.workflows_title()}
+        </Link>
+        <HugeiconsIcon
+          icon={ArrowRight01Icon}
+          aria-hidden="true"
+          className="size-3.5 text-muted-foreground/60 max-md:hidden"
+        />
+        {renaming === null ? (
+          <button
+            type="button"
+            aria-label={m.editor_rename_label()}
+            title={m.editor_rename()}
+            onClick={() => setRenaming(name)}
+            className="min-w-0 max-w-64 cursor-text truncate rounded-md px-1.5 py-0.5 font-semibold transition-colors duration-150 ease-out hover:bg-muted"
+          >
+            {name}
+          </button>
+        ) : (
+          <input
+            // biome-ignore lint/a11y/noAutofocus: the person just chose to edit the name
+            autoFocus
+            aria-label={m.editor_name_label()}
+            value={renaming}
+            maxLength={120}
+            onChange={(event) => setRenaming(event.target.value)}
+            onFocus={(event) => event.target.select()}
+            onBlur={stableCommitRename}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.currentTarget.blur();
+              if (event.key === "Escape") setRenaming(null);
+            }}
+            className="rounded-md border bg-background px-1.5 py-0.5 font-semibold outline-none"
+          />
+        )}
+        <span
+          aria-live="polite"
+          className={`ml-1.5 flex items-center gap-1.5 ${saveState === "error" ? "text-destructive" : "text-muted-foreground"}`}
+        >
+          <span
+            aria-hidden="true"
+            className={`size-1.5 rounded-full transition-colors duration-150 ${
+              saveState === "saving"
+                ? "animate-pulse bg-muted-foreground motion-reduce:animate-none"
+                : saveState === "error"
+                  ? "bg-destructive"
+                  : "bg-muted-foreground/40"
+            }`}
+          />
+          {/* On a phone only the dot shows the save state. */}
+          <span className="max-md:sr-only">
+            {saveState === "saving"
+              ? m.editor_saving()
+              : saveState === "error"
+                ? m.editor_not_saved()
+                : m.editor_saved()}
+          </span>
+        </span>
+        {/* The AI indicator. It stays in the DOM, so it can fade out, and it keeps
+            the last text while it goes. A new text comes in with a short blur. */}
+        <span
+          aria-live="polite"
+          className={cn(
+            "ml-3 flex items-center gap-1.5 font-medium transition-[opacity,filter,translate] ease-[cubic-bezier(0.23,1,0.32,1)]",
+            agentLabel
+              ? "opacity-100 blur-none duration-300"
+              : "pointer-events-none -translate-x-1 opacity-0 blur-[2px] duration-200",
+          )}
+        >
+          <HugeiconsIcon
+            icon={MagicWand01Icon}
+            aria-hidden="true"
+            className={cn("size-3.5 shrink-0 text-primary", agent !== "waiting" && "ai-sparkle")}
+          />
+          <span
+            key={shownLabel}
+            className={cn(
+              "ai-enter max-md:sr-only",
+              agent === "waiting" ? "text-primary" : "ai-shimmer",
+            )}
+          >
+            {shownLabel}
+          </span>
+        </span>
+        <div className="ml-auto flex items-center gap-2">
+          <DropdownMenu>
+            <Tooltip label={m.editor_more()} side="bottom">
+              <DropdownMenuTrigger render={<Button variant="ghost" size="icon" />}>
+                <HugeiconsIcon icon={MoreVerticalIcon} />
+              </DropdownMenuTrigger>
+            </Tooltip>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                onClick={() => {
+                  setSettingsOpen(false);
+                  setHistoryOpen(false);
+                  setRunsOpen(true);
+                }}
+              >
+                <HugeiconsIcon icon={CheckListIcon} />
+                {m.editor_runs()}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => {
+                  setSettingsOpen(false);
+                  setRunsOpen(false);
+                  setHistoryOpen(true);
+                }}
+              >
+                <HugeiconsIcon icon={Clock01Icon} />
+                {m.editor_version_history()}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => {
+                  setHistoryOpen(false);
+                  setRunsOpen(false);
+                  setSettingsOpen(true);
+                }}
+              >
+                <HugeiconsIcon icon={Settings02Icon} />
+                {m.editor_settings()}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={stableExportFile}>
+                <HugeiconsIcon icon={Download01Icon} />
+                {m.editor_export_file()}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setShareOpen(true)}>
+                <HugeiconsIcon icon={Share08Icon} />
+                {m.editor_share()}
+              </DropdownMenuItem>
+              {moveTargets.length > 0 && (
+                <DropdownMenuItem
+                  onClick={() => {
+                    // Save first: the draft must not stay behind in this project.
+                    void stableSaveNow().then(() => setMoveOpen(true));
+                  }}
+                >
+                  <HugeiconsIcon icon={FolderTransferIcon} />
+                  Move to project
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {moveOpen && (
+            <MoveDialog
+              projectSlug={projectSlug}
+              targets={moveTargets}
+              workflows={[{ id: workflow.id, name: workflow.name }]}
+              onClose={() => setMoveOpen(false)}
+              onMoved={() =>
+                router.navigate({
+                  to: "/p/$projectSlug/workflows",
+                  params: { projectSlug },
+                  search: { all: true },
+                })
+              }
+            />
+          )}
+          {shareOpen && (
+            <ShareDialog
+              projectSlug={projectSlug}
+              workflowId={workflow.id}
+              workflowName={workflow.name}
+              beforeShare={stableSaveNow}
+              onClose={() => setShareOpen(false)}
+            />
+          )}
+          <RunsSheet
+            open={runsOpen}
+            onOpenChange={setRunsOpen}
+            container={canvasEl}
+            projectSlug={projectSlug}
+            workflowId={workflow.id}
+          />
+          <VersionHistory
+            open={historyOpen}
+            onOpenChange={setHistoryOpen}
+            container={canvasEl}
+            projectSlug={projectSlug}
+            workflowId={workflow.id}
+            onRestored={stableShowRestored}
+          />
+          <Sheet open={settingsOpen} onOpenChange={setSettingsOpen} modal={false}>
+            <SheetContent container={canvasEl}>
+              <SheetHeader>
+                <SheetTitle>{m.editor_settings()}</SheetTitle>
+              </SheetHeader>
+              <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4">
+                <section className="flex flex-col gap-4">
+                  <h3 className="font-medium text-muted-foreground">
+                    {m.editor_settings_general()}
+                  </h3>
+                  <Field>
+                    <FieldLabel htmlFor="workflow-description">{m.common_description()}</FieldLabel>
+                    <Textarea
+                      id="workflow-description"
+                      rows={2}
+                      maxLength={500}
+                      value={description}
+                      onChange={(event) => setDescription(event.target.value)}
+                      onBlur={() => {
+                        const next = description.trim();
+                        if (next === saved.current.description) return;
+                        saved.current.description = next;
+                        void stableSaveSettings({ description: next || null }, () => undefined);
+                      }}
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="workflow-tags">{m.editor_tags()}</FieldLabel>
+                    <Input
+                      id="workflow-tags"
+                      placeholder={m.editor_tags_placeholder()}
+                      value={tags}
+                      onChange={(event) => setTags(event.target.value)}
+                      onBlur={() => {
+                        const next = [
+                          ...new Set(
+                            tags
+                              .split(",")
+                              .map((tag) => tag.trim())
+                              .filter(Boolean),
+                          ),
+                        ].slice(0, 10);
+                        setTags(next.join(", "));
+                        if (next.join(",") === saved.current.tags.join(",")) return;
+                        const previous = saved.current.tags;
+                        saved.current.tags = next;
+                        void stableSaveSettings({ tags: next }, () => {
+                          saved.current.tags = previous;
+                          setTags(previous.join(", "));
+                        });
+                      }}
+                    />
+                    <FieldDescription>{m.editor_tags_help()}</FieldDescription>
+                  </Field>
+                </section>
+                <section className="flex flex-col gap-4">
+                  <h3 className="font-medium text-muted-foreground">
+                    {m.editor_settings_execution()}
+                  </h3>
+                  <Field>
+                    <FieldLabel htmlFor="workflow-timezone">
+                      {m.settings_timezone_label()}
+                    </FieldLabel>
+                    <TimezoneSelect
+                      id="workflow-timezone"
+                      className="w-full"
+                      value={timezone}
+                      inheritLabel={m.editor_project_timezone({
+                        zone: workflow.projectTimezone || "UTC",
+                      })}
+                      onChange={async (next) => {
+                        const previous = timezone;
+                        setTimezone(next);
+                        try {
+                          await setWorkflowTimezoneFn({
+                            data: {
+                              projectSlug,
+                              workflowId: workflow.id,
+                              timezone: next || null,
+                            },
+                          });
+                        } catch {
+                          setTimezone(previous);
+                          setMessage(m.editor_save_timezone_failed(), "error");
+                        }
+                      }}
+                    />
+                    <FieldDescription>
+                      Schedule nodes use it when they set no time zone of their own.
+                    </FieldDescription>
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="workflow-timeout">{m.editor_timeout()}</FieldLabel>
+                    <Input
+                      id="workflow-timeout"
+                      type="number"
+                      min={1}
+                      max={86400}
+                      placeholder={m.editor_timeout_default()}
+                      value={timeout}
+                      onChange={(event) => setTimeoutSeconds(event.target.value)}
+                      onBlur={() => {
+                        const parsed = Number.parseInt(timeout, 10);
+                        const next =
+                          Number.isFinite(parsed) && parsed >= 1 ? Math.min(parsed, 86_400) : null;
+                        setTimeoutSeconds(next?.toString() ?? "");
+                        if (next === saved.current.timeoutSeconds) return;
+                        const previous = saved.current.timeoutSeconds;
+                        saved.current.timeoutSeconds = next;
+                        void stableSaveSettings({ timeoutSeconds: next }, () => {
+                          saved.current.timeoutSeconds = previous;
+                          setTimeoutSeconds(previous?.toString() ?? "");
+                        });
+                      }}
+                    />
+                    <FieldDescription>{m.editor_timeout_help()}</FieldDescription>
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="workflow-error-workflow">
+                      {m.editor_error_workflow()}
+                    </FieldLabel>
+                    <Combobox
+                      id="workflow-error-workflow"
+                      className="w-full"
+                      items={[
+                        { value: NO_ERROR_WORKFLOW, label: m.editor_none() },
+                        ...otherWorkflows.map((w) => ({ value: w.id, label: w.name })),
+                      ]}
+                      value={errorWorkflowId || NO_ERROR_WORKFLOW}
+                      placeholder={m.editor_search_workflows()}
+                      onValueChange={(next) => {
+                        const value = next === NO_ERROR_WORKFLOW ? "" : next;
+                        const previous = errorWorkflowId;
+                        setErrorWorkflowId(value);
+                        void stableSaveSettings({ errorWorkflowId: value || null }, () =>
+                          setErrorWorkflowId(previous),
+                        );
+                      }}
+                    />
+                    <FieldDescription>{m.editor_error_workflow_help()}</FieldDescription>
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="workflow-auto-retry">{m.editor_auto_retries()}</FieldLabel>
+                    <Input
+                      id="workflow-auto-retry"
+                      type="number"
+                      min={0}
+                      max={10}
+                      value={autoRetryMax}
+                      onChange={(event) => setAutoRetryMax(event.target.value)}
+                      onBlur={() => {
+                        const parsed = Number.parseInt(autoRetryMax, 10);
+                        const next = Number.isFinite(parsed)
+                          ? Math.min(Math.max(parsed, 0), 10)
+                          : 0;
+                        setAutoRetryMax(next.toString());
+                        if (next === saved.current.autoRetryMax) return;
+                        const previous = saved.current.autoRetryMax;
+                        saved.current.autoRetryMax = next;
+                        void stableSaveSettings({ autoRetryMax: next }, () => {
+                          saved.current.autoRetryMax = previous;
+                          setAutoRetryMax(previous.toString());
+                        });
+                      }}
+                    />
+                    <FieldDescription>{m.editor_auto_retries_help()}</FieldDescription>
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="workflow-auto-retry-wait">
+                      {m.editor_retry_wait()}
+                    </FieldLabel>
+                    <Input
+                      id="workflow-auto-retry-wait"
+                      type="number"
+                      min={0}
+                      max={3600}
+                      value={autoRetryWait}
+                      onChange={(event) => setAutoRetryWait(event.target.value)}
+                      onBlur={() => {
+                        const parsed = Number.parseFloat(autoRetryWait);
+                        const seconds = Number.isFinite(parsed)
+                          ? Math.min(Math.max(parsed, 0), 3600)
+                          : 0;
+                        const next = Math.round(seconds * 1000);
+                        setAutoRetryWait((next / 1000).toString());
+                        if (next === saved.current.autoRetryBackoffMs) return;
+                        const previous = saved.current.autoRetryBackoffMs;
+                        saved.current.autoRetryBackoffMs = next;
+                        void stableSaveSettings({ autoRetryBackoffMs: next }, () => {
+                          saved.current.autoRetryBackoffMs = previous;
+                          setAutoRetryWait((previous / 1000).toString());
+                        });
+                      }}
+                    />
+                  </Field>
+                </section>
+                <section className="flex flex-col gap-4">
+                  <h3 className="font-medium text-muted-foreground">
+                    {m.editor_settings_run_data()}
+                  </h3>
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="workflow-save-success">{m.editor_save_success_data()}</label>
+                    <Switch
+                      id="workflow-save-success"
+                      checked={saveSuccessData}
+                      onCheckedChange={(next) => {
+                        setSaveSuccessData(next);
+                        void stableSaveSettings({ saveSuccessData: next }, () =>
+                          setSaveSuccessData(!next),
+                        );
+                      }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="workflow-save-failure">{m.editor_save_failure_data()}</label>
+                    <Switch
+                      id="workflow-save-failure"
+                      checked={saveFailureData}
+                      onCheckedChange={(next) => {
+                        setSaveFailureData(next);
+                        void stableSaveSettings({ saveFailureData: next }, () =>
+                          setSaveFailureData(!next),
+                        );
+                      }}
+                    />
+                  </div>
+                  <p className="text-pretty text-muted-foreground">{m.editor_run_data_help()}</p>
+                </section>
+              </div>
+            </SheetContent>
+          </Sheet>
+          <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />
+          <Button
+            onClick={stablePublish}
+            disabled={!hasChanges}
+            title={hasChanges ? m.editor_publish_hint() : m.editor_publish_none()}
+          >
+            <HugeiconsIcon icon={Rocket01Icon} />
+            {m.editor_publish()}
+          </Button>
+          <div className="ml-1 flex items-center gap-2">
+            <Switch id="workflow-active" checked={active} onCheckedChange={stableToggleActive} />
+            <label htmlFor="workflow-active">{m.editor_active()}</label>
+          </div>
+        </div>
+      </div>
+    ),
+    [
+      saveState,
+      stableToggleActive,
+      workflow.id,
+      timezone,
+      agentLabel,
+      active,
+      agent,
+      autoRetryMax,
+      saveFailureData,
+      runsOpen,
+      router,
+      sidebarHidden,
+      shownLabel,
+      stableShowRestored,
+      shareOpen,
+      openAbout,
+      otherWorkflows,
+      projectSlug,
+      renaming,
+      stableSaveNow,
+      stableSaveSettings,
+      saveSuccessData,
+      settingsOpen,
+      tags,
+      timeout,
+      workflow.name,
+      workflow.projectTimezone,
+      stablePublish,
+      errorWorkflowId,
+      stableExportFile,
+      hasChanges,
+      historyOpen,
+      moveOpen,
+      moveTargets,
+      canvasEl,
+      name,
+
+      stableCommitRename,
+      description,
+      autoRetryWait,
+    ],
+  );
+
+  // The background and the zoom buttons of the canvas.
+  const canvasControls = useMemo(
+    () => (
+      <>
+        <Background />
+        {/* On a phone the menu button sits in the bottom-left corner. */}
+        <Controls
+          className="max-md:mb-18!"
+          showZoom={false}
+          showFitView={false}
+          showInteractive={false}
+        >
+          <Tooltip label={m.editor_zoom_in()} side="right">
+            <ControlButton onClick={() => flowRef.current?.zoomIn()}>
+              <HugeiconsIcon icon={PlusSignIcon} className="fill-none" />
+            </ControlButton>
+          </Tooltip>
+          <Tooltip label={m.editor_zoom_out()} side="right">
+            <ControlButton onClick={() => flowRef.current?.zoomOut()}>
+              <HugeiconsIcon icon={MinusSignIcon} className="fill-none" />
+            </ControlButton>
+          </Tooltip>
+          <Tooltip label={m.editor_fit_view()} side="right">
+            <ControlButton onClick={fit}>
+              <HugeiconsIcon icon={FullScreenIcon} className="fill-none" />
+            </ControlButton>
+          </Tooltip>
+          <Tooltip label={m.editor_auto_arrange()} side="right">
+            <ControlButton onClick={arrangeAndFit}>
+              <HugeiconsIcon icon={WorkflowSquare10Icon} className="fill-none" />
+            </ControlButton>
+          </Tooltip>
+        </Controls>
+      </>
+    ),
+    [fit, arrangeAndFit],
+  );
+
+  // The add and run buttons over the canvas.
+  const canvasOverlay = useMemo(
+    () => (
+      <>
+        <div className="absolute top-4 right-4 z-10 flex flex-col items-center gap-2">
+          <Button
+            size="icon-lg"
+            variant="outline"
+            className="group rounded-full bg-card shadow-md hover:border-primary hover:bg-primary hover:text-primary-foreground"
+            aria-label={m.editor_add_node()}
+            title={m.editor_add_node_tab()}
+            onClick={() => setAddOpen(true)}
+          >
+            <HugeiconsIcon icon={PlusSignIcon} />
+          </Button>
+          <Tooltip label={m.buildai_button()} side="left">
+            <Button
+              size="icon-sm"
+              variant="outline"
+              className="group rounded-full bg-card text-primary shadow-md hover:border-primary hover:bg-primary hover:text-primary-foreground"
+              aria-label={m.buildai_button()}
+              onClick={() => openBuildWithAi({ workflowId: workflow.id })}
+            >
+              <HugeiconsIcon icon={MagicWand01Icon} />
+            </Button>
+          </Tooltip>
+        </div>
+        <div className="absolute bottom-6 left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-3 max-md:bottom-20">
+          <div className="flex items-center rounded-full">
+            <div
+              className={cn(
+                "grid transition-[grid-template-columns,opacity] duration-300 ease-out",
+                listeningId ? "grid-cols-[0fr] opacity-0" : "grid-cols-[1fr] opacity-100",
+              )}
+              inert={!!listeningId}
+            >
+              <div className="flex items-center gap-2 overflow-hidden p-1 -m-1">
+                {runActive ? (
+                  <Button
+                    size="icon-lg"
+                    className="shrink-0 rounded-full shadow-md"
+                    aria-label={m.editor_stop_workflow()}
+                    title={m.editor_stop_workflow()}
+                    onClick={stableStopRun}
+                  >
+                    <HugeiconsIcon icon={StopIcon} className="fill-current" />
+                  </Button>
+                ) : (
+                  <Button
+                    size="icon-lg"
+                    className="shrink-0 rounded-full shadow-md"
+                    aria-label={m.editor_execute_workflow()}
+                    title={m.editor_execute_workflow()}
+                    onClick={stableTestRun}
+                  >
+                    <HugeiconsIcon icon={PlayIcon} />
+                  </Button>
+                )}
+                {!runActive && (runId || hasResults) && (
+                  <Button
+                    size="icon-lg"
+                    variant="outline"
+                    className="shrink-0 rounded-full bg-card shadow-md"
+                    aria-label={m.editor_clear_results()}
+                    title={m.editor_clear_results()}
+                    onClick={stableClearResults}
+                  >
+                    <HugeiconsIcon icon={Delete02Icon} />
+                  </Button>
+                )}
+              </div>
+            </div>
+            <div
+              className={cn(
+                "grid transition-[grid-template-columns,opacity] duration-300 ease-out",
+                listeningId ? "grid-cols-[1fr] opacity-100" : "grid-cols-[0fr] opacity-0",
+              )}
+              inert={!listeningId}
+            >
+              <div className="overflow-hidden p-1 -m-1">
+                <div
+                  role="status"
+                  className="flex w-[28rem] max-w-[calc(100vw-4rem)] items-center gap-3 whitespace-nowrap rounded-full border bg-card py-1.5 pr-1.5 pl-4 shadow-md"
+                >
+                  <span className="relative flex size-2 shrink-0">
+                    <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary opacity-60" />
+                    <span className="relative inline-flex size-2 rounded-full bg-primary" />
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span>{m.editor_listening()}</span>
+                    {listeningId && testUrls[listeningId] && (
+                      <code className="truncate text-muted-foreground text-xs">
+                        {testUrls[listeningId]}
+                      </code>
+                    )}
+                  </span>
+                  <Button
+                    size="icon-lg"
+                    className="shrink-0 rounded-full"
+                    aria-label={m.editor_stop_listening()}
+                    title={m.editor_stop_listening()}
+                    onClick={stableStopListening}
+                  >
+                    <HugeiconsIcon icon={StopIcon} className="fill-current" />
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </>
+    ),
+    [
+      listeningId,
+      openBuildWithAi,
+      runActive,
+      runId,
+      stableTestRun,
+      testUrls,
+      workflow.id,
+      stableStopListening,
+      stableStopRun,
+      stableClearResults,
+      hasResults,
+    ],
+  );
+
+  // The add node panel.
+  const addSheet = useMemo(
+    () => (
+      <Sheet
+        modal={false}
+        open={addOpen}
+        onOpenChange={(open) => {
+          setAddOpen(open);
+          if (!open) {
+            setAddQuery("");
+            setAddApp(null);
+            setInsertEdgeId(null);
+            setAddFrom(null);
+            setAddSupply(null);
+            setAddBefore(null);
+            setAddConsumer(null);
+            setAddAt(null);
+          }
+          setAddActive(0);
+        }}
+      >
+        <SheetContent container={canvasEl}>
+          <SheetHeader className={cn(addApp && "bg-muted/50")}>
+            {addApp ? (
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={m.editor_back_to_nodes()}
+                  onClick={() => stableOpenApp(null)}
+                >
+                  <HugeiconsIcon icon={ArrowLeft01Icon} />
+                </Button>
+                {addAppEntry && (
+                  <NodeIcon
+                    name={addAppEntry.icon}
+                    src={addAppEntry.iconUrl}
+                    category={addAppEntry.category}
+                    className="size-7 [&>svg]:size-4"
+                  />
+                )}
+                <SheetTitle>{addApp}</SheetTitle>
+              </div>
+            ) : (
+              <SheetTitle>{m.editor_add_node()}</SheetTitle>
+            )}
+            <Input
+              autoFocus
+              placeholder={
+                addApp ? m.editor_search_app_nodes({ app: addApp }) : m.editor_search_nodes()
+              }
+              aria-label={m.editor_search_nodes()}
+              value={addQuery}
+              onChange={(event) => {
+                setAddQuery(event.target.value);
+                setAddActive(0);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  event.preventDefault();
+                  const step = event.key === "ArrowDown" ? 1 : -1;
+                  const count = addFlat.length;
+                  if (count) setAddActive((i) => (Math.min(i, count - 1) + step + count) % count);
+                } else if (event.key === "Enter" && activeRow) {
+                  event.preventDefault();
+                  stablePickRow(activeRow);
+                } else if (event.key === "Backspace" && addApp && !addQuery) {
+                  event.preventDefault();
+                  stableOpenApp(null);
+                }
+              }}
+            />
+          </SheetHeader>
+          <div
+            className={cn(
+              "flex min-h-0 flex-1 flex-col overflow-y-auto",
+              addApp ? "gap-3 pb-2" : "gap-4 p-2",
+            )}
+          >
+            {addGroups.map(([category, rows]) => {
+              const open = isCategoryOpen(category);
+              return (
+                <div key={category} className="flex flex-col">
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-expanded={open}
+                    className={cn(
+                      "flex items-center gap-1 text-left font-medium capitalize hover:bg-muted",
+                      addApp ? "border-b px-4 py-2" : "rounded-lg px-2 py-1.5",
+                    )}
+                    onClick={() => stableToggleCategory(category)}
+                  >
+                    {!addApp && (
+                      <HugeiconsIcon
+                        icon={ArrowRight01Icon}
+                        className={cn(
+                          "size-4 text-muted-foreground transition-transform duration-150 ease-out",
+                          open && "rotate-90",
+                        )}
+                      />
+                    )}
+                    {category} ({rows.length})
+                    {addApp && category === "triggers" && (
+                      <HugeiconsIcon
+                        icon={FlashIcon}
+                        className="size-3.5 fill-primary text-primary"
+                      />
+                    )}
+                    {addApp && (
+                      <HugeiconsIcon
+                        icon={ArrowRight01Icon}
+                        className={cn(
+                          "ml-auto size-4 text-muted-foreground transition-transform duration-150 ease-out",
+                          open ? "rotate-90" : "-rotate-90",
+                        )}
+                      />
+                    )}
+                  </button>
+                  {open &&
+                    rows.map((row) => {
+                      const first = row.kind === "app" ? row.entries[0] : row.entry;
+                      if (!first) return null;
+                      const actions =
+                        row.kind === "app"
+                          ? row.entries
+                              .filter((e) => e.category !== "trigger")
+                              .reduce((sum, e) => sum + (e.actions?.length ?? 1), 0)
+                          : 0;
+                      const triggers = row.kind === "app" ? row.entries.length - actions : 0;
+                      return (
+                        <button
+                          key={row.key}
+                          id={`add-node-${row.key}`}
+                          type="button"
+                          tabIndex={-1}
+                          className={cn(
+                            "flex items-center text-left hover:bg-muted",
+                            addApp ? "gap-2.5 px-4 py-1.5" : "gap-3 rounded-lg px-2 py-2",
+                            row.key === activeKey && "bg-muted",
+                          )}
+                          onMouseMove={() => {
+                            const i = addFlat.findIndex((r) => r.key === row.key);
+                            if (i >= 0) setAddActive(i);
+                          }}
+                          onClick={() => stablePickRow(row)}
+                        >
+                          <NodeIcon
+                            name={first.icon}
+                            src={first.iconUrl}
+                            category={first.category}
+                            className={addApp ? "size-6 [&>svg]:size-4" : "size-9 [&>svg]:size-5"}
+                          />
+                          <span className="flex min-w-0 flex-1 flex-col">
+                            <span className="flex items-center gap-2">
+                              {row.kind === "app"
+                                ? row.app
+                                : (row.action?.label ?? row.entry.label)}
+                              {row.kind === "node" && row.entry.category === "trigger" && (
+                                <HugeiconsIcon
+                                  icon={FlashIcon}
+                                  className="size-3.5 fill-primary text-primary"
+                                />
+                              )}
+                            </span>
+                            {row.kind === "app" ? (
+                              <span className="text-muted-foreground">
+                                {[
+                                  actions > 0 &&
+                                    `${actions} ${actions === 1 ? "action" : "actions"}`,
+                                  triggers > 0 &&
+                                    `${triggers} ${triggers === 1 ? "trigger" : "triggers"}`,
+                                ]
+                                  .filter(Boolean)
+                                  .join(", ")}
+                              </span>
+                            ) : (
+                              !addApp &&
+                              row.entry.description && (
+                                <span className="text-muted-foreground">
+                                  {row.entry.description}
+                                </span>
+                              )
+                            )}
+                          </span>
+                          {row.kind === "app" && (
+                            <HugeiconsIcon
+                              icon={ArrowRight01Icon}
+                              className="size-4 text-muted-foreground"
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                </div>
+              );
+            })}
+            {/* The packages that are not installed have no supply kinds to filter by. */}
+            {!addApp && !addSupply && !addConsumer && (
+              <AvailableNodePackages
+                query={addQuery}
+                onInstalled={() => setCatalogTick((tick) => tick + 1)}
+                showEmpty={addGroups.length === 0}
+              />
+            )}
+            {addGroups.length === 0 && (addApp || addSupply || addConsumer) && (
+              <p className="px-2 text-muted-foreground">{m.editor_no_nodes_found()}</p>
+            )}
+          </div>
+        </SheetContent>
+      </Sheet>
+    ),
+    [
+      addGroups,
+
+      addApp,
+      addAppEntry,
+      addConsumer,
+      stableToggleCategory,
+      stableOpenApp,
+      addOpen,
+      isCategoryOpen,
+      addQuery,
+
+      canvasEl,
+      addSupply,
+
+      stablePickRow,
+      activeRow,
+      addFlat,
+      activeKey,
+    ],
+  );
 
   return (
     <VariablesContext.Provider value={variables}>
@@ -1925,486 +2921,9 @@ export function Editor({
         <ResumeNamesContext.Provider value={resumeNames}>
           <NodeNamesContext.Provider value={nodeNames}>
             <NodeOutputsContext.Provider value={nodeOutputs}>
-              <InputDataContext.Provider value={selected ? inputFor(selected) : undefined}>
+              <InputDataContext.Provider value={inputData}>
                 <div data-editor className="flex h-svh min-w-0 flex-col overflow-hidden">
-                  <div className="flex items-center gap-1.5 border-b px-4 py-2 max-md:px-2">
-                    <Tooltip label={m.nav_about()} side="bottom">
-                      <button
-                        type="button"
-                        onClick={openAbout}
-                        className={cn(
-                          "flex cursor-pointer items-center rounded-md px-1.5 py-0.5 transition-colors duration-150 ease-out hover:bg-muted",
-                          !sidebarHidden && "md:hidden",
-                        )}
-                      >
-                        <LogoMark className="text-base md:hidden" />
-                        <Logo className="text-base max-md:hidden" />
-                      </button>
-                    </Tooltip>
-                    <span
-                      aria-hidden="true"
-                      className={cn("mx-0.5 h-4 w-px bg-border", !sidebarHidden && "md:hidden")}
-                    />
-                    <Link
-                      to="/p/$projectSlug/workflows"
-                      params={{ projectSlug }}
-                      search={{ all: true }}
-                      className="rounded-md px-1.5 py-0.5 text-muted-foreground transition-colors duration-150 ease-out hover:text-foreground max-md:hidden"
-                    >
-                      {m.workflows_title()}
-                    </Link>
-                    <HugeiconsIcon
-                      icon={ArrowRight01Icon}
-                      aria-hidden="true"
-                      className="size-3.5 text-muted-foreground/60 max-md:hidden"
-                    />
-                    {renaming === null ? (
-                      <button
-                        type="button"
-                        aria-label={m.editor_rename_label()}
-                        title={m.editor_rename()}
-                        onClick={() => setRenaming(name)}
-                        className="min-w-0 max-w-64 cursor-text truncate rounded-md px-1.5 py-0.5 font-semibold transition-colors duration-150 ease-out hover:bg-muted"
-                      >
-                        {name}
-                      </button>
-                    ) : (
-                      <input
-                        // biome-ignore lint/a11y/noAutofocus: the person just chose to edit the name
-                        autoFocus
-                        aria-label={m.editor_name_label()}
-                        value={renaming}
-                        maxLength={120}
-                        onChange={(event) => setRenaming(event.target.value)}
-                        onFocus={(event) => event.target.select()}
-                        onBlur={commitRename}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter") event.currentTarget.blur();
-                          if (event.key === "Escape") setRenaming(null);
-                        }}
-                        className="rounded-md border bg-background px-1.5 py-0.5 font-semibold outline-none"
-                      />
-                    )}
-                    <span
-                      aria-live="polite"
-                      className={`ml-1.5 flex items-center gap-1.5 ${saveState === "error" ? "text-destructive" : "text-muted-foreground"}`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={`size-1.5 rounded-full transition-colors duration-150 ${
-                          saveState === "saving"
-                            ? "animate-pulse bg-muted-foreground motion-reduce:animate-none"
-                            : saveState === "error"
-                              ? "bg-destructive"
-                              : "bg-muted-foreground/40"
-                        }`}
-                      />
-                      {/* On a phone only the dot shows the save state. */}
-                      <span className="max-md:sr-only">
-                        {saveState === "saving"
-                          ? m.editor_saving()
-                          : saveState === "error"
-                            ? m.editor_not_saved()
-                            : m.editor_saved()}
-                      </span>
-                    </span>
-                    {/* The AI indicator. It stays in the DOM, so it can fade out, and it keeps
-                        the last text while it goes. A new text comes in with a short blur. */}
-                    <span
-                      aria-live="polite"
-                      className={cn(
-                        "ml-3 flex items-center gap-1.5 font-medium transition-[opacity,filter,translate] ease-[cubic-bezier(0.23,1,0.32,1)]",
-                        agentLabel
-                          ? "opacity-100 blur-none duration-300"
-                          : "pointer-events-none -translate-x-1 opacity-0 blur-[2px] duration-200",
-                      )}
-                    >
-                      <HugeiconsIcon
-                        icon={MagicWand01Icon}
-                        aria-hidden="true"
-                        className={cn(
-                          "size-3.5 shrink-0 text-primary",
-                          agent !== "waiting" && "ai-sparkle",
-                        )}
-                      />
-                      <span
-                        key={shownLabel}
-                        className={cn(
-                          "ai-enter max-md:sr-only",
-                          agent === "waiting" ? "text-primary" : "ai-shimmer",
-                        )}
-                      >
-                        {shownLabel}
-                      </span>
-                    </span>
-                    <div className="ml-auto flex items-center gap-2">
-                      <DropdownMenu>
-                        <Tooltip label={m.editor_more()} side="bottom">
-                          <DropdownMenuTrigger render={<Button variant="ghost" size="icon" />}>
-                            <HugeiconsIcon icon={MoreVerticalIcon} />
-                          </DropdownMenuTrigger>
-                        </Tooltip>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem
-                            onClick={() => {
-                              setSettingsOpen(false);
-                              setHistoryOpen(false);
-                              setRunsOpen(true);
-                            }}
-                          >
-                            <HugeiconsIcon icon={CheckListIcon} />
-                            {m.editor_runs()}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => {
-                              setSettingsOpen(false);
-                              setRunsOpen(false);
-                              setHistoryOpen(true);
-                            }}
-                          >
-                            <HugeiconsIcon icon={Clock01Icon} />
-                            {m.editor_version_history()}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => {
-                              setHistoryOpen(false);
-                              setRunsOpen(false);
-                              setSettingsOpen(true);
-                            }}
-                          >
-                            <HugeiconsIcon icon={Settings02Icon} />
-                            {m.editor_settings()}
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator />
-                          <DropdownMenuItem onClick={exportFile}>
-                            <HugeiconsIcon icon={Download01Icon} />
-                            {m.editor_export_file()}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => setShareOpen(true)}>
-                            <HugeiconsIcon icon={Share08Icon} />
-                            {m.editor_share()}
-                          </DropdownMenuItem>
-                          {moveTargets.length > 0 && (
-                            <DropdownMenuItem
-                              onClick={() => {
-                                // Save first: the draft must not stay behind in this project.
-                                void saveNow().then(() => setMoveOpen(true));
-                              }}
-                            >
-                              <HugeiconsIcon icon={FolderTransferIcon} />
-                              Move to project
-                            </DropdownMenuItem>
-                          )}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                      {moveOpen && (
-                        <MoveDialog
-                          projectSlug={projectSlug}
-                          targets={moveTargets}
-                          workflows={[{ id: workflow.id, name: workflow.name }]}
-                          onClose={() => setMoveOpen(false)}
-                          onMoved={() =>
-                            router.navigate({
-                              to: "/p/$projectSlug/workflows",
-                              params: { projectSlug },
-                              search: { all: true },
-                            })
-                          }
-                        />
-                      )}
-                      {shareOpen && (
-                        <ShareDialog
-                          projectSlug={projectSlug}
-                          workflowId={workflow.id}
-                          workflowName={workflow.name}
-                          beforeShare={saveNow}
-                          onClose={() => setShareOpen(false)}
-                        />
-                      )}
-                      <RunsSheet
-                        open={runsOpen}
-                        onOpenChange={setRunsOpen}
-                        container={canvasEl}
-                        projectSlug={projectSlug}
-                        workflowId={workflow.id}
-                      />
-                      <VersionHistory
-                        open={historyOpen}
-                        onOpenChange={setHistoryOpen}
-                        container={canvasEl}
-                        projectSlug={projectSlug}
-                        workflowId={workflow.id}
-                        onRestored={showRestored}
-                      />
-                      <Sheet open={settingsOpen} onOpenChange={setSettingsOpen} modal={false}>
-                        <SheetContent container={canvasEl}>
-                          <SheetHeader>
-                            <SheetTitle>{m.editor_settings()}</SheetTitle>
-                          </SheetHeader>
-                          <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4">
-                            <section className="flex flex-col gap-4">
-                              <h3 className="font-medium text-muted-foreground">
-                                {m.editor_settings_general()}
-                              </h3>
-                              <Field>
-                                <FieldLabel htmlFor="workflow-description">
-                                  {m.common_description()}
-                                </FieldLabel>
-                                <Textarea
-                                  id="workflow-description"
-                                  rows={2}
-                                  maxLength={500}
-                                  value={description}
-                                  onChange={(event) => setDescription(event.target.value)}
-                                  onBlur={() => {
-                                    const next = description.trim();
-                                    if (next === saved.current.description) return;
-                                    saved.current.description = next;
-                                    void saveSettings(
-                                      { description: next || null },
-                                      () => undefined,
-                                    );
-                                  }}
-                                />
-                              </Field>
-                              <Field>
-                                <FieldLabel htmlFor="workflow-tags">{m.editor_tags()}</FieldLabel>
-                                <Input
-                                  id="workflow-tags"
-                                  placeholder={m.editor_tags_placeholder()}
-                                  value={tags}
-                                  onChange={(event) => setTags(event.target.value)}
-                                  onBlur={() => {
-                                    const next = [
-                                      ...new Set(
-                                        tags
-                                          .split(",")
-                                          .map((tag) => tag.trim())
-                                          .filter(Boolean),
-                                      ),
-                                    ].slice(0, 10);
-                                    setTags(next.join(", "));
-                                    if (next.join(",") === saved.current.tags.join(",")) return;
-                                    const previous = saved.current.tags;
-                                    saved.current.tags = next;
-                                    void saveSettings({ tags: next }, () => {
-                                      saved.current.tags = previous;
-                                      setTags(previous.join(", "));
-                                    });
-                                  }}
-                                />
-                                <FieldDescription>{m.editor_tags_help()}</FieldDescription>
-                              </Field>
-                            </section>
-                            <section className="flex flex-col gap-4">
-                              <h3 className="font-medium text-muted-foreground">
-                                {m.editor_settings_execution()}
-                              </h3>
-                              <Field>
-                                <FieldLabel htmlFor="workflow-timezone">
-                                  {m.settings_timezone_label()}
-                                </FieldLabel>
-                                <TimezoneSelect
-                                  id="workflow-timezone"
-                                  className="w-full"
-                                  value={timezone}
-                                  inheritLabel={m.editor_project_timezone({
-                                    zone: workflow.projectTimezone || "UTC",
-                                  })}
-                                  onChange={async (next) => {
-                                    const previous = timezone;
-                                    setTimezone(next);
-                                    try {
-                                      await setWorkflowTimezoneFn({
-                                        data: {
-                                          projectSlug,
-                                          workflowId: workflow.id,
-                                          timezone: next || null,
-                                        },
-                                      });
-                                    } catch {
-                                      setTimezone(previous);
-                                      setMessage(m.editor_save_timezone_failed(), "error");
-                                    }
-                                  }}
-                                />
-                                <FieldDescription>
-                                  Schedule nodes use it when they set no time zone of their own.
-                                </FieldDescription>
-                              </Field>
-                              <Field>
-                                <FieldLabel htmlFor="workflow-timeout">
-                                  {m.editor_timeout()}
-                                </FieldLabel>
-                                <Input
-                                  id="workflow-timeout"
-                                  type="number"
-                                  min={1}
-                                  max={86400}
-                                  placeholder={m.editor_timeout_default()}
-                                  value={timeout}
-                                  onChange={(event) => setTimeoutSeconds(event.target.value)}
-                                  onBlur={() => {
-                                    const parsed = Number.parseInt(timeout, 10);
-                                    const next =
-                                      Number.isFinite(parsed) && parsed >= 1
-                                        ? Math.min(parsed, 86_400)
-                                        : null;
-                                    setTimeoutSeconds(next?.toString() ?? "");
-                                    if (next === saved.current.timeoutSeconds) return;
-                                    const previous = saved.current.timeoutSeconds;
-                                    saved.current.timeoutSeconds = next;
-                                    void saveSettings({ timeoutSeconds: next }, () => {
-                                      saved.current.timeoutSeconds = previous;
-                                      setTimeoutSeconds(previous?.toString() ?? "");
-                                    });
-                                  }}
-                                />
-                                <FieldDescription>{m.editor_timeout_help()}</FieldDescription>
-                              </Field>
-                              <Field>
-                                <FieldLabel htmlFor="workflow-error-workflow">
-                                  {m.editor_error_workflow()}
-                                </FieldLabel>
-                                <Combobox
-                                  id="workflow-error-workflow"
-                                  className="w-full"
-                                  items={[
-                                    { value: NO_ERROR_WORKFLOW, label: m.editor_none() },
-                                    ...otherWorkflows.map((w) => ({ value: w.id, label: w.name })),
-                                  ]}
-                                  value={errorWorkflowId || NO_ERROR_WORKFLOW}
-                                  placeholder={m.editor_search_workflows()}
-                                  onValueChange={(next) => {
-                                    const value = next === NO_ERROR_WORKFLOW ? "" : next;
-                                    const previous = errorWorkflowId;
-                                    setErrorWorkflowId(value);
-                                    void saveSettings({ errorWorkflowId: value || null }, () =>
-                                      setErrorWorkflowId(previous),
-                                    );
-                                  }}
-                                />
-                                <FieldDescription>
-                                  {m.editor_error_workflow_help()}
-                                </FieldDescription>
-                              </Field>
-                              <Field>
-                                <FieldLabel htmlFor="workflow-auto-retry">
-                                  {m.editor_auto_retries()}
-                                </FieldLabel>
-                                <Input
-                                  id="workflow-auto-retry"
-                                  type="number"
-                                  min={0}
-                                  max={10}
-                                  value={autoRetryMax}
-                                  onChange={(event) => setAutoRetryMax(event.target.value)}
-                                  onBlur={() => {
-                                    const parsed = Number.parseInt(autoRetryMax, 10);
-                                    const next = Number.isFinite(parsed)
-                                      ? Math.min(Math.max(parsed, 0), 10)
-                                      : 0;
-                                    setAutoRetryMax(next.toString());
-                                    if (next === saved.current.autoRetryMax) return;
-                                    const previous = saved.current.autoRetryMax;
-                                    saved.current.autoRetryMax = next;
-                                    void saveSettings({ autoRetryMax: next }, () => {
-                                      saved.current.autoRetryMax = previous;
-                                      setAutoRetryMax(previous.toString());
-                                    });
-                                  }}
-                                />
-                                <FieldDescription>{m.editor_auto_retries_help()}</FieldDescription>
-                              </Field>
-                              <Field>
-                                <FieldLabel htmlFor="workflow-auto-retry-wait">
-                                  {m.editor_retry_wait()}
-                                </FieldLabel>
-                                <Input
-                                  id="workflow-auto-retry-wait"
-                                  type="number"
-                                  min={0}
-                                  max={3600}
-                                  value={autoRetryWait}
-                                  onChange={(event) => setAutoRetryWait(event.target.value)}
-                                  onBlur={() => {
-                                    const parsed = Number.parseFloat(autoRetryWait);
-                                    const seconds = Number.isFinite(parsed)
-                                      ? Math.min(Math.max(parsed, 0), 3600)
-                                      : 0;
-                                    const next = Math.round(seconds * 1000);
-                                    setAutoRetryWait((next / 1000).toString());
-                                    if (next === saved.current.autoRetryBackoffMs) return;
-                                    const previous = saved.current.autoRetryBackoffMs;
-                                    saved.current.autoRetryBackoffMs = next;
-                                    void saveSettings({ autoRetryBackoffMs: next }, () => {
-                                      saved.current.autoRetryBackoffMs = previous;
-                                      setAutoRetryWait((previous / 1000).toString());
-                                    });
-                                  }}
-                                />
-                              </Field>
-                            </section>
-                            <section className="flex flex-col gap-4">
-                              <h3 className="font-medium text-muted-foreground">
-                                {m.editor_settings_run_data()}
-                              </h3>
-                              <div className="flex items-center justify-between gap-2">
-                                <label htmlFor="workflow-save-success">
-                                  {m.editor_save_success_data()}
-                                </label>
-                                <Switch
-                                  id="workflow-save-success"
-                                  checked={saveSuccessData}
-                                  onCheckedChange={(next) => {
-                                    setSaveSuccessData(next);
-                                    void saveSettings({ saveSuccessData: next }, () =>
-                                      setSaveSuccessData(!next),
-                                    );
-                                  }}
-                                />
-                              </div>
-                              <div className="flex items-center justify-between gap-2">
-                                <label htmlFor="workflow-save-failure">
-                                  {m.editor_save_failure_data()}
-                                </label>
-                                <Switch
-                                  id="workflow-save-failure"
-                                  checked={saveFailureData}
-                                  onCheckedChange={(next) => {
-                                    setSaveFailureData(next);
-                                    void saveSettings({ saveFailureData: next }, () =>
-                                      setSaveFailureData(!next),
-                                    );
-                                  }}
-                                />
-                              </div>
-                              <p className="text-pretty text-muted-foreground">
-                                {m.editor_run_data_help()}
-                              </p>
-                            </section>
-                          </div>
-                        </SheetContent>
-                      </Sheet>
-                      <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />
-                      <Button
-                        onClick={publish}
-                        disabled={!hasChanges}
-                        title={hasChanges ? m.editor_publish_hint() : m.editor_publish_none()}
-                      >
-                        <HugeiconsIcon icon={Rocket01Icon} />
-                        {m.editor_publish()}
-                      </Button>
-                      <div className="ml-1 flex items-center gap-2">
-                        <Switch
-                          id="workflow-active"
-                          checked={active}
-                          onCheckedChange={toggleActive}
-                        />
-                        <label htmlFor="workflow-active">{m.editor_active()}</label>
-                      </div>
-                    </div>
-                  </div>
+                  {toolbar}
                   <div className="flex min-h-0 flex-1">
                     <div ref={setCanvasEl} className="relative min-w-0 flex-1 overflow-clip">
                       {/* While an AI agent works, a soft glow marks the canvas that it changes. */}
@@ -2417,27 +2936,9 @@ export function Editor({
                       >
                         <div className="absolute inset-0 animate-[agent-glow_2.4s_ease-in-out_infinite] shadow-[inset_0_0_32px_6px_color-mix(in_oklch,var(--primary)_40%,transparent),inset_0_0_0_1px_color-mix(in_oklch,var(--primary)_45%,transparent)] motion-reduce:animate-none" />
                       </div>
-                      <EdgeCountContext.Provider value={edgeCounts}>
-                        <NodeStatusContext.Provider value={statuses}>
-                          <EditorActionsContext.Provider
-                            value={{
-                              addAfter: (nodeId, port) => {
-                                setAddFrom({ nodeId, port });
-                                setAddOpen(true);
-                              },
-                              addSupply: (nodeId, port) => {
-                                setAddSupply({ nodeId, port });
-                                setAddOpen(true);
-                              },
-                              executeNode: (nodeId) =>
-                                void executeStep(nodes.find((n) => n.id === nodeId) ?? null),
-                              openNode: setOpenId,
-                              insertOnEdge: (edgeId) => {
-                                setInsertEdgeId(edgeId);
-                                setAddOpen(true);
-                              },
-                            }}
-                          >
+                      <EdgeCountContext.Provider value={edgeCountStore}>
+                        <NodeStatusContext.Provider value={statusStore}>
+                          <EditorActionsContext.Provider value={editorActions}>
                             <ReactFlow
                               nodes={nodes}
                               edges={edges}
@@ -2450,56 +2951,21 @@ export function Editor({
                               // The plus button of a port is a handle. A click opens its menu, not a connection.
                               connectOnClick={false}
                               isValidConnection={isValidConnection}
-                              onNodeDoubleClick={(_, node) => setOpenId(node.id)}
+                              onNodeDoubleClick={onNodeDoubleClick}
                               connectionLineComponent={ZerodotConnectionLine}
-                              defaultEdgeOptions={{
-                                type: "zerodot",
-                                style: { strokeWidth: 1.25, stroke: EDGE_COLOR },
-                              }}
+                              defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
                               zoomOnDoubleClick={false}
                               // Drag selects. Hold Space, Cmd or Ctrl to pan. Middle or right button pans too.
                               selectionOnDrag
-                              panOnDrag={[1, 2]}
-                              panActivationKeyCode={["Space", "Meta", "Control"]}
-                              onInit={(instance) => {
-                                flowRef.current = instance;
-                              }}
+                              panOnDrag={PAN_ON_DRAG}
+                              panActivationKeyCode={PAN_ACTIVATION_KEYS}
+                              onInit={onFlowInit}
+                              onlyRenderVisibleElements={nodes.length > 150}
                               fitView
-                              fitViewOptions={{ minZoom: 1.307, maxZoom: 1.307, padding: 0.3 }}
-                              proOptions={{ hideAttribution: true }}
+                              fitViewOptions={FIT_VIEW_OPTIONS}
+                              proOptions={PRO_OPTIONS}
                             >
-                              <Background />
-                              {/* On a phone the menu button sits in the bottom-left corner. */}
-                              <Controls
-                                className="max-md:mb-18!"
-                                showZoom={false}
-                                showFitView={false}
-                                showInteractive={false}
-                              >
-                                <Tooltip label={m.editor_zoom_in()} side="right">
-                                  <ControlButton onClick={() => flowRef.current?.zoomIn()}>
-                                    <HugeiconsIcon icon={PlusSignIcon} className="fill-none" />
-                                  </ControlButton>
-                                </Tooltip>
-                                <Tooltip label={m.editor_zoom_out()} side="right">
-                                  <ControlButton onClick={() => flowRef.current?.zoomOut()}>
-                                    <HugeiconsIcon icon={MinusSignIcon} className="fill-none" />
-                                  </ControlButton>
-                                </Tooltip>
-                                <Tooltip label={m.editor_fit_view()} side="right">
-                                  <ControlButton onClick={fit}>
-                                    <HugeiconsIcon icon={FullScreenIcon} className="fill-none" />
-                                  </ControlButton>
-                                </Tooltip>
-                                <Tooltip label={m.editor_auto_arrange()} side="right">
-                                  <ControlButton onClick={arrangeAndFit}>
-                                    <HugeiconsIcon
-                                      icon={WorkflowSquare10Icon}
-                                      className="fill-none"
-                                    />
-                                  </ControlButton>
-                                </Tooltip>
-                              </Controls>
+                              {canvasControls}
                             </ReactFlow>
                           </EditorActionsContext.Provider>
                         </NodeStatusContext.Provider>
@@ -2512,346 +2978,17 @@ export function Editor({
                           onClose={() => setPasteReport(null)}
                         />
                       )}
-                      <div className="absolute top-4 right-4 z-10 flex flex-col items-center gap-2">
-                        <Button
-                          size="icon-lg"
-                          variant="outline"
-                          className="group rounded-full bg-card shadow-md hover:border-primary hover:bg-primary hover:text-primary-foreground"
-                          aria-label={m.editor_add_node()}
-                          title={m.editor_add_node_tab()}
-                          onClick={() => setAddOpen(true)}
-                        >
-                          <HugeiconsIcon icon={PlusSignIcon} />
-                        </Button>
-                        <Tooltip label={m.buildai_button()} side="left">
-                          <Button
-                            size="icon-sm"
-                            variant="outline"
-                            className="group rounded-full bg-card text-primary shadow-md hover:border-primary hover:bg-primary hover:text-primary-foreground"
-                            aria-label={m.buildai_button()}
-                            onClick={() => openBuildWithAi({ workflowId: workflow.id })}
-                          >
-                            <HugeiconsIcon icon={MagicWand01Icon} />
-                          </Button>
-                        </Tooltip>
-                      </div>
-                      <div className="absolute bottom-6 left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-3 max-md:bottom-20">
-                        <div className="flex items-center rounded-full">
-                          <div
-                            className={cn(
-                              "grid transition-[grid-template-columns,opacity] duration-300 ease-out",
-                              listeningId
-                                ? "grid-cols-[0fr] opacity-0"
-                                : "grid-cols-[1fr] opacity-100",
-                            )}
-                            inert={!!listeningId}
-                          >
-                            <div className="flex items-center gap-2 overflow-hidden p-1 -m-1">
-                              {runActive ? (
-                                <Button
-                                  size="icon-lg"
-                                  className="shrink-0 rounded-full shadow-md"
-                                  aria-label={m.editor_stop_workflow()}
-                                  title={m.editor_stop_workflow()}
-                                  onClick={stopRun}
-                                >
-                                  <HugeiconsIcon icon={StopIcon} className="fill-current" />
-                                </Button>
-                              ) : (
-                                <Button
-                                  size="icon-lg"
-                                  className="shrink-0 rounded-full shadow-md"
-                                  aria-label={m.editor_execute_workflow()}
-                                  title={m.editor_execute_workflow()}
-                                  onClick={testRun}
-                                >
-                                  <HugeiconsIcon icon={PlayIcon} />
-                                </Button>
-                              )}
-                              {!runActive && (runId || Object.keys(ios).length > 0) && (
-                                <Button
-                                  size="icon-lg"
-                                  variant="outline"
-                                  className="shrink-0 rounded-full bg-card shadow-md"
-                                  aria-label={m.editor_clear_results()}
-                                  title={m.editor_clear_results()}
-                                  onClick={clearResults}
-                                >
-                                  <HugeiconsIcon icon={Delete02Icon} />
-                                </Button>
-                              )}
-                            </div>
-                          </div>
-                          <div
-                            className={cn(
-                              "grid transition-[grid-template-columns,opacity] duration-300 ease-out",
-                              listeningId
-                                ? "grid-cols-[1fr] opacity-100"
-                                : "grid-cols-[0fr] opacity-0",
-                            )}
-                            inert={!listeningId}
-                          >
-                            <div className="overflow-hidden p-1 -m-1">
-                              <div
-                                role="status"
-                                className="flex w-[28rem] max-w-[calc(100vw-4rem)] items-center gap-3 whitespace-nowrap rounded-full border bg-card py-1.5 pr-1.5 pl-4 shadow-md"
-                              >
-                                <span className="relative flex size-2 shrink-0">
-                                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary opacity-60" />
-                                  <span className="relative inline-flex size-2 rounded-full bg-primary" />
-                                </span>
-                                <span className="flex min-w-0 flex-1 flex-col">
-                                  <span>{m.editor_listening()}</span>
-                                  {listeningId && testUrls[listeningId] && (
-                                    <code className="truncate text-muted-foreground text-xs">
-                                      {testUrls[listeningId]}
-                                    </code>
-                                  )}
-                                </span>
-                                <Button
-                                  size="icon-lg"
-                                  className="shrink-0 rounded-full"
-                                  aria-label={m.editor_stop_listening()}
-                                  title={m.editor_stop_listening()}
-                                  onClick={stopListening}
-                                >
-                                  <HugeiconsIcon icon={StopIcon} className="fill-current" />
-                                </Button>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
+                      {canvasOverlay}
                     </div>
                   </div>
-                  <Sheet
-                    modal={false}
-                    open={addOpen}
-                    onOpenChange={(open) => {
-                      setAddOpen(open);
-                      if (!open) {
-                        setAddQuery("");
-                        setAddApp(null);
-                        setInsertEdgeId(null);
-                        setAddFrom(null);
-                        setAddSupply(null);
-                        setAddBefore(null);
-                        setAddConsumer(null);
-                        setAddAt(null);
-                      }
-                      setAddActive(0);
-                    }}
-                  >
-                    <SheetContent container={canvasEl}>
-                      <SheetHeader className={cn(addApp && "bg-muted/50")}>
-                        {addApp ? (
-                          <div className="flex items-center gap-2">
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              aria-label={m.editor_back_to_nodes()}
-                              onClick={() => openApp(null)}
-                            >
-                              <HugeiconsIcon icon={ArrowLeft01Icon} />
-                            </Button>
-                            {addAppEntry && (
-                              <NodeIcon
-                                name={addAppEntry.icon}
-                                src={addAppEntry.iconUrl}
-                                category={addAppEntry.category}
-                                className="size-7 [&>svg]:size-4"
-                              />
-                            )}
-                            <SheetTitle>{addApp}</SheetTitle>
-                          </div>
-                        ) : (
-                          <SheetTitle>{m.editor_add_node()}</SheetTitle>
-                        )}
-                        <Input
-                          autoFocus
-                          placeholder={
-                            addApp
-                              ? m.editor_search_app_nodes({ app: addApp })
-                              : m.editor_search_nodes()
-                          }
-                          aria-label={m.editor_search_nodes()}
-                          value={addQuery}
-                          onChange={(event) => {
-                            setAddQuery(event.target.value);
-                            setAddActive(0);
-                          }}
-                          onKeyDown={(event) => {
-                            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                              event.preventDefault();
-                              const step = event.key === "ArrowDown" ? 1 : -1;
-                              const count = addFlat.length;
-                              if (count)
-                                setAddActive(
-                                  (i) => (Math.min(i, count - 1) + step + count) % count,
-                                );
-                            } else if (event.key === "Enter" && activeRow) {
-                              event.preventDefault();
-                              pickRow(activeRow);
-                            } else if (event.key === "Backspace" && addApp && !addQuery) {
-                              event.preventDefault();
-                              openApp(null);
-                            }
-                          }}
-                        />
-                      </SheetHeader>
-                      <div
-                        className={cn(
-                          "flex min-h-0 flex-1 flex-col overflow-y-auto",
-                          addApp ? "gap-3 pb-2" : "gap-4 p-2",
-                        )}
-                      >
-                        {addGroups.map(([category, rows]) => {
-                          const open = isCategoryOpen(category);
-                          return (
-                            <div key={category} className="flex flex-col">
-                              <button
-                                type="button"
-                                tabIndex={-1}
-                                aria-expanded={open}
-                                className={cn(
-                                  "flex items-center gap-1 text-left font-medium capitalize hover:bg-muted",
-                                  addApp ? "border-b px-4 py-2" : "rounded-lg px-2 py-1.5",
-                                )}
-                                onClick={() => toggleCategory(category)}
-                              >
-                                {!addApp && (
-                                  <HugeiconsIcon
-                                    icon={ArrowRight01Icon}
-                                    className={cn(
-                                      "size-4 text-muted-foreground transition-transform duration-150 ease-out",
-                                      open && "rotate-90",
-                                    )}
-                                  />
-                                )}
-                                {category} ({rows.length})
-                                {addApp && category === "triggers" && (
-                                  <HugeiconsIcon
-                                    icon={FlashIcon}
-                                    className="size-3.5 fill-primary text-primary"
-                                  />
-                                )}
-                                {addApp && (
-                                  <HugeiconsIcon
-                                    icon={ArrowRight01Icon}
-                                    className={cn(
-                                      "ml-auto size-4 text-muted-foreground transition-transform duration-150 ease-out",
-                                      open ? "rotate-90" : "-rotate-90",
-                                    )}
-                                  />
-                                )}
-                              </button>
-                              {open &&
-                                rows.map((row) => {
-                                  const first = row.kind === "app" ? row.entries[0] : row.entry;
-                                  if (!first) return null;
-                                  const actions =
-                                    row.kind === "app"
-                                      ? row.entries
-                                          .filter((e) => e.category !== "trigger")
-                                          .reduce((sum, e) => sum + (e.actions?.length ?? 1), 0)
-                                      : 0;
-                                  const triggers =
-                                    row.kind === "app" ? row.entries.length - actions : 0;
-                                  return (
-                                    <button
-                                      key={row.key}
-                                      id={`add-node-${row.key}`}
-                                      type="button"
-                                      tabIndex={-1}
-                                      className={cn(
-                                        "flex items-center text-left hover:bg-muted",
-                                        addApp
-                                          ? "gap-2.5 px-4 py-1.5"
-                                          : "gap-3 rounded-lg px-2 py-2",
-                                        row.key === activeKey && "bg-muted",
-                                      )}
-                                      onMouseMove={() => {
-                                        const i = addFlat.findIndex((r) => r.key === row.key);
-                                        if (i >= 0) setAddActive(i);
-                                      }}
-                                      onClick={() => pickRow(row)}
-                                    >
-                                      <NodeIcon
-                                        name={first.icon}
-                                        src={first.iconUrl}
-                                        category={first.category}
-                                        className={
-                                          addApp ? "size-6 [&>svg]:size-4" : "size-9 [&>svg]:size-5"
-                                        }
-                                      />
-                                      <span className="flex min-w-0 flex-1 flex-col">
-                                        <span className="flex items-center gap-2">
-                                          {row.kind === "app"
-                                            ? row.app
-                                            : (row.action?.label ?? row.entry.label)}
-                                          {row.kind === "node" &&
-                                            row.entry.category === "trigger" && (
-                                              <HugeiconsIcon
-                                                icon={FlashIcon}
-                                                className="size-3.5 fill-primary text-primary"
-                                              />
-                                            )}
-                                        </span>
-                                        {row.kind === "app" ? (
-                                          <span className="text-muted-foreground">
-                                            {[
-                                              actions > 0 &&
-                                                `${actions} ${actions === 1 ? "action" : "actions"}`,
-                                              triggers > 0 &&
-                                                `${triggers} ${triggers === 1 ? "trigger" : "triggers"}`,
-                                            ]
-                                              .filter(Boolean)
-                                              .join(", ")}
-                                          </span>
-                                        ) : (
-                                          !addApp &&
-                                          row.entry.description && (
-                                            <span className="text-muted-foreground">
-                                              {row.entry.description}
-                                            </span>
-                                          )
-                                        )}
-                                      </span>
-                                      {row.kind === "app" && (
-                                        <HugeiconsIcon
-                                          icon={ArrowRight01Icon}
-                                          className="size-4 text-muted-foreground"
-                                        />
-                                      )}
-                                    </button>
-                                  );
-                                })}
-                            </div>
-                          );
-                        })}
-                        {/* The packages that are not installed have no supply kinds to filter by. */}
-                        {!addApp && !addSupply && !addConsumer && (
-                          <AvailableNodePackages
-                            query={addQuery}
-                            onInstalled={() => setCatalogTick((tick) => tick + 1)}
-                            showEmpty={addGroups.length === 0}
-                          />
-                        )}
-                        {addGroups.length === 0 && (addApp || addSupply || addConsumer) && (
-                          <p className="px-2 text-muted-foreground">{m.editor_no_nodes_found()}</p>
-                        )}
-                      </div>
-                    </SheetContent>
-                  </Sheet>
+                  {addSheet}
                   <NodeDialog
                     tables={tables}
                     workflows={otherWorkflows}
                     defaultTimezone={defaultTimezone}
                     projectSlug={projectSlug}
                     credentials={credentials}
-                    onCredentialCreated={(created) =>
-                      setCredentials((all) => [...all.filter((c) => c.id !== created.id), created])
-                    }
+                    onCredentialCreated={onCredentialCreated}
                     node={selected}
                     hasInput={
                       selected !== null &&
@@ -2870,12 +3007,12 @@ export function Editor({
                     webhookUrl={webhookUrl}
                     testUrl={selected ? (testUrls[selected.id] ?? null) : null}
                     listening={selected !== null && listeningId === selected.id}
-                    onListen={() => listenForTestEvent()}
-                    onStopListen={stopListening}
+                    onListen={onListen}
+                    onStopListen={onStopListen}
                     // Listening goes on after the dialog closes. The node shows it on the canvas.
-                    onClose={() => setOpenId(null)}
-                    onChange={updateSelected}
-                    onExecuteStep={() => void executeStep()}
+                    onClose={onCloseDialog}
+                    onChange={onChangeSelected}
+                    onExecuteStep={onExecuteStep}
                     busy={runStatus === "queued" || runStatus === "running"}
                   />
                 </div>

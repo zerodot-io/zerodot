@@ -108,6 +108,44 @@ export function toGraph(nodes: ZerodotFlowNode[], edges: Edge[]): Graph {
   };
 }
 
+type CachedNode = { x: number; y: number; json: string };
+
+// The JSON of a node by its graph node object. Moving a node keeps the object, so a drag reuses it.
+const nodeJson = new WeakMap<GraphNode, CachedNode>();
+let lastEdges: Edge[] | null = null;
+let lastEdgesJson = "[]";
+
+/**
+ * Gives exactly `JSON.stringify(toGraph(nodes, edges))`. It skips the work for nodes that did not
+ * change, so a big pinned value is not stringified again on each drag frame.
+ */
+export function graphJson(nodes: ZerodotFlowNode[], edges: Edge[]): string {
+  const parts: string[] = [];
+  for (const n of nodes) {
+    const graphNode = n.data.graphNode;
+    const { x, y } = n.position;
+    let cached = nodeJson.get(graphNode);
+    if (!cached || cached.x !== x || cached.y !== y) {
+      cached = { x, y, json: JSON.stringify({ ...graphNode, position: n.position }) };
+      nodeJson.set(graphNode, cached);
+    }
+    parts.push(cached.json);
+  }
+  if (edges !== lastEdges) {
+    lastEdgesJson = JSON.stringify(
+      edges.map((e) => ({
+        id: e.id,
+        from: e.source,
+        fromPort: e.sourceHandle ?? "out",
+        to: e.target,
+        toPort: e.targetHandle ?? "in",
+      })),
+    );
+    lastEdges = edges;
+  }
+  return `{"schema":1,"nodes":[${parts.join(",")}],"edges":${lastEdgesJson}}`;
+}
+
 export function parseGraph(raw: unknown): Graph {
   return graphSchema.parse(raw);
 }

@@ -6,10 +6,9 @@ export const SearchContext = createContext("");
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Text with each match of the search text marked. */
-export function Marked({ text }: { text: string }) {
-  const query = useContext(SearchContext).trim();
-  if (!query) return <>{text}</>;
+/** `text` with each match of `query` in a mark element. `query` must be trimmed. */
+export function markText(text: string, query: string): ReactNode {
+  if (!query) return text;
   const parts: ReactNode[] = [];
   let last = 0;
   for (const match of text.matchAll(new RegExp(escapeRegExp(query), "gi"))) {
@@ -22,5 +21,10 @@ export function Marked({ text }: { text: string }) {
     last = match.index + match[0].length;
   }
   if (last < text.length) parts.push(text.slice(last));
-  return <>{parts}</>;
+  return parts;
+}
+
+/** Text with each match of the search text marked. */
+export function Marked({ text }: { text: string }) {
+  return <>{markText(text, useContext(SearchContext).trim())}</>;
 }

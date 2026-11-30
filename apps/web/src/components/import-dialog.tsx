@@ -303,7 +303,7 @@ function MissingNodesDialog({
           <DialogDescription>
             This workflow uses nodes that are not installed here.{" "}
             {canInstall
-              ? "{m.import_install_nodes_text()}"
+              ? m.import_install_nodes_text()
               : "Ask an instance admin to install them. You can import now, but those steps do not run until then."}
           </DialogDescription>
         </DialogHeader>
@@ -390,7 +390,7 @@ function MissingNodesDialog({
             onClick={() => void finish(false)}
           >
             {busy && !canInstall && <Spinner />}
-            {ready ? "Import" : "{m.import_import_anyway()}"}
+            {ready ? "Import" : m.import_import_anyway()}
           </Button>
           {canInstall && (
             <Button disabled={busy} onClick={() => void finish(true)}>
