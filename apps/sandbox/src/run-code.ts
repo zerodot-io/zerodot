@@ -18,7 +18,9 @@ export class CodeError extends Error {
 }
 
 // The wrapper is one line, so line numbers in an error match the code of the user.
-const HEADER = '(async function ($input, $trigger, $node, $vars, $run) { "use strict"; ';
+// `$json`, `$` and `$execution` are the n8n names, so code in both forms runs.
+const HEADER =
+  '(async function ($input, $trigger, $node, $vars, $run, $json, $, $execution) { "use strict"; ';
 
 /**
  * Run user code in a new V8 isolate. The isolate has no Node API, no network, no timers, and no
@@ -119,7 +121,40 @@ async function execute(
         freeze(scope.$vars);
         const user = globalThis.__user;
         delete globalThis.__user;
-        const value = await user(scope.$input, scope.$trigger, scope.$node, scope.$vars, scope.$run);
+        // n8n helpers. They are not enumerable, so a spread or JSON of the value does not show them.
+        const itemsOf = (data) => {
+          const item = { json: data };
+          return { item, first: () => item, last: () => item, all: () => [item] };
+        };
+        const addHelpers = (data) => {
+          if (!data || typeof data !== "object" || Object.isFrozen(data)) return data;
+          const helpers = itemsOf(data);
+          for (const key of ["item", "first", "last", "all"]) {
+            if (!Object.prototype.hasOwnProperty.call(data, key)) {
+              Object.defineProperty(data, key, { value: helpers[key], enumerable: false });
+            }
+          }
+          return data;
+        };
+        const nodes = scope.$node || {};
+        const byName = (name) => {
+          if (!Object.prototype.hasOwnProperty.call(nodes, name)) {
+            throw new Error('No output of node "' + name + '". It has not run before this node');
+          }
+          const data = nodes[name].data;
+          return { ...itemsOf(data), json: data, data };
+        };
+        const run = scope.$run || {};
+        const value = await user(
+          addHelpers(scope.$input),
+          scope.$trigger,
+          nodes,
+          scope.$vars,
+          run,
+          scope.$input,
+          byName,
+          { id: run.id },
+        );
         return JSON.stringify(value);
       })()
     `;

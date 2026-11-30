@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   ExpressionError,
   evaluateExpression,
+  n8nToNative,
   resolveConfig,
   resolveTemplate,
   StrictRecord,
@@ -148,5 +149,39 @@ describe("$fromAI", () => {
       }),
       6,
     );
+  });
+});
+
+describe("n8n expression names", () => {
+  const scope = {
+    $input: { quotes: [{ quote: "Hi", author: "Ann" }] },
+    $node: { "Fetch Quotes": { data: { total: 3 } } },
+    $run: { id: "run-1", startedAt: "" },
+  };
+
+  it("reads $json as the input", () => {
+    assert.equal(evaluateExpression("$json.quotes[0].author", scope), "Ann");
+    assert.equal(
+      resolveTemplate("{{ $json.quotes[0].quote }} by {{ $input.quotes[0].author }}", scope),
+      "Hi by Ann",
+    );
+  });
+
+  it("reads $json as the current item when there is one", () => {
+    assert.equal(evaluateExpression("$json.n", { ...scope, $item: { n: 7 } }), 7);
+  });
+
+  it("reads other nodes and the run in the n8n forms", () => {
+    assert.equal(evaluateExpression("$('Fetch Quotes').item.json.total", scope), 3);
+    assert.equal(evaluateExpression('$("Fetch Quotes").first().json.total', scope), 3);
+    assert.equal(evaluateExpression('$node["Fetch Quotes"].json.total', scope), 3);
+    assert.equal(evaluateExpression('$node["Fetch Quotes"].data.total', scope), 3);
+    assert.equal(evaluateExpression("$input.item.json.quotes[0].author", scope), "Ann");
+    assert.equal(evaluateExpression("$input.first().json.quotes[0].author", scope), "Ann");
+    assert.equal(evaluateExpression("$execution.id", scope), "run-1");
+  });
+
+  it("keeps the zerodot forms as they are", () => {
+    assert.equal(n8nToNative('$node["A"].data.x + $input.a'), '$node["A"].data.x + $input.a');
   });
 });
