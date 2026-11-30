@@ -522,7 +522,10 @@ function evaluate(node: Node, scope: Record<string, unknown>, path: string): unk
     case "lit":
       return node.value;
     case "id":
-      return Object.hasOwn(scope, node.name) ? scope[node.name] : undefined;
+      if (Object.hasOwn(scope, node.name)) return scope[node.name];
+      // n8n name: the current item in a node that runs once for each item, else the input.
+      if (node.name === "$json") return Object.hasOwn(scope, "$item") ? scope.$item : scope.$input;
+      return undefined;
     case "member": {
       const object = evaluate(node.object, scope, path);
       const key = evaluate(node.key, scope, path);
@@ -640,14 +643,108 @@ function stringify(value: unknown): string {
   return String(value);
 }
 
+/** `$('Name')`, with an optional `.item`, `.first()`, `.last()` or `.all()`, and `.json`. */
+const N8N_NODE_CALL =
+  /\$\(\s*(['"])(.+?)\1\s*\)(?:\.(?:item|first\(\)|last\(\)|all\(\)))?(?:\.json\b)?/g;
+/** `$node["Name"].json`. The zerodot form `$node["Name"].data` does not match. */
+const N8N_NODE_JSON = /\$node\[\s*(['"])(.+?)\1\s*\]\.json\b/g;
+/** `$node.Name.json`. */
+const N8N_NODE_DOT_JSON = /\$node\.([A-Za-z_]\w*)\.json\b/g;
+/** `$input.item.json`, `$input.first()`, `$input.last()` and `$input.all()`, with an optional `.json`. */
+const N8N_INPUT = /\$input\.(?:item\.json\b|(?:first|last|all)\(\)(?:\.json\b)?)/g;
+
+/**
+ * Changes the n8n names in an expression to the zerodot names, so both forms work.
+ * `$('Name').item.json` and `$node["Name"].json` become `$node["Name"].data`.
+ * `$input.item.json` and `$input.first().json` become `$json`. `$execution.id` becomes `$run.id`.
+ * `$json` stays: it is the current item in a node that runs once for each item, else `$input`.
+ */
+export function n8nToNative(source: string): string {
+  if (!source.includes("$")) return source;
+  const ref = (name: string) => `$node[${JSON.stringify(name)}].data`;
+  return source
+    .replace(N8N_NODE_CALL, (_m, _q: string, name: string) => ref(name))
+    .replace(N8N_NODE_JSON, (_m, _q: string, name: string) => ref(name))
+    .replace(N8N_NODE_DOT_JSON, (_m, name: string) => ref(name))
+    .replace(N8N_INPUT, "$json")
+    .replace(/\$execution\.id\b/g, "$run.id");
+}
+
+function parse(source: string): Node {
+  return new Parser(tokenize(n8nToNative(source))).parse();
+}
+
+function collectNames(node: Node, names: Set<string>): void {
+  switch (node.type) {
+    case "id":
+      names.add(node.name);
+      return;
+    case "member":
+      collectNames(node.object, names);
+      collectNames(node.key, names);
+      return;
+    case "includes":
+      collectNames(node.object, names);
+      collectNames(node.arg, names);
+      return;
+    case "convert":
+      collectNames(node.object, names);
+      return;
+    case "unary":
+      collectNames(node.arg, names);
+      return;
+    case "binary":
+      collectNames(node.left, names);
+      collectNames(node.right, names);
+      return;
+    case "cond":
+      collectNames(node.test, names);
+      collectNames(node.yes, names);
+      collectNames(node.no, names);
+      return;
+    default:
+      return;
+  }
+}
+
+/**
+ * The expressions of a text that are not valid, or that read a name the run does not give.
+ * `isKnown` says if a node can read a name. Returns one message for each problem.
+ */
+export function templateProblems(input: string, isKnown: (name: string) => boolean): string[] {
+  if (!input.includes("{{")) return [];
+  let segments: Segment[];
+  try {
+    segments = splitTemplate(input);
+  } catch (error) {
+    return [error instanceof ExpressionError ? error.detail : String(error)];
+  }
+  const problems: string[] = [];
+  for (const segment of segments) {
+    if (!("expression" in segment)) continue;
+    try {
+      const names = new Set<string>();
+      collectNames(parse(segment.expression), names);
+      for (const name of names) {
+        if (!isKnown(name)) {
+          problems.push(`"{{ ${segment.expression} }}" reads "${name}", which does not exist`);
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof ExpressionError)) throw error;
+      problems.push(`"{{ ${segment.expression} }}": ${error.detail}`);
+    }
+  }
+  return problems;
+}
+
 /** Throws an `ExpressionError` when the source is not valid. Nothing is evaluated. */
 export function parseExpression(source: string): void {
-  new Parser(tokenize(source)).parse();
+  parse(source);
 }
 
 export function evaluateExpression(source: string, scope: Record<string, unknown>): unknown {
-  const ast = new Parser(tokenize(source)).parse();
-  return evaluate(ast, scope, "");
+  return evaluate(parse(source), scope, "");
 }
 
 type Segment = { text: string } | { expression: string };

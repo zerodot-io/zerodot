@@ -30,6 +30,7 @@ import {
   redirect,
   useNavigate,
   useRouter,
+  useRouterState,
 } from "@tanstack/react-router";
 import { authClient } from "@zerodot/auth/client";
 import {
@@ -133,6 +134,11 @@ function ProjectLayout() {
   const [aiFocusTick, setAiFocusTick] = useState(0);
   const [activeWorkflowId, setActiveWorkflowId] = useState<string | undefined>(undefined);
   const [aiWorkflowOverride, setAiWorkflowOverride] = useState<string | undefined>(undefined);
+  // The workflow list never shows the AI panel. "Build with AI" there makes a workflow first.
+  const aiHidden = useRouterState({
+    select: (state) =>
+      state.matches.some((match) => match.routeId === "/p/$projectSlug/workflows/"),
+  });
   const slug = project.slug;
   const canCreateKey = project.role.split(",").some((r) => r === "owner" || r === "admin");
   const navItems = getNavItems();
@@ -241,13 +247,17 @@ function ProjectLayout() {
           search: { all: true },
         }),
     })),
-    {
-      id: "build-with-ai",
-      group: m.palette_group_actions(),
-      label: m.buildai_button(),
-      icon: <HugeiconsIcon icon={MagicWand01Icon} className="size-4" />,
-      run: () => openBuildWithAi(),
-    },
+    ...(aiHidden
+      ? []
+      : [
+          {
+            id: "build-with-ai",
+            group: m.palette_group_actions(),
+            label: m.buildai_button(),
+            icon: <HugeiconsIcon icon={MagicWand01Icon} className="size-4" />,
+            run: () => openBuildWithAi(),
+          },
+        ]),
     {
       id: "new-project",
       group: m.palette_group_actions(),
@@ -356,17 +366,19 @@ function ProjectLayout() {
                   )}
                 </Fragment>
               ))}
-              <button
-                type="button"
-                onClick={() => {
-                  setNavOpen(false);
-                  openBuildWithAi();
-                }}
-                className={sheetButton}
-              >
-                <HugeiconsIcon icon={MagicWand01Icon} className="size-4 text-primary" />
-                {m.buildai_button()}
-              </button>
+              {!aiHidden && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNavOpen(false);
+                    openBuildWithAi();
+                  }}
+                  className={sheetButton}
+                >
+                  <HugeiconsIcon icon={MagicWand01Icon} className="size-4 text-primary" />
+                  {m.buildai_button()}
+                </button>
+              )}
             </nav>
             <div className="flex flex-col border-t pt-2">
               <p className="px-3 py-2 text-muted-foreground">{m.nav_projects()}</p>
@@ -630,8 +642,8 @@ function ProjectLayout() {
         </ProjectSidebarContext.Provider>
       </div>
       <BuildWithAiPanel
-        desktopOpen={aiOpen}
-        mobileOpen={mobileAiOpen}
+        desktopOpen={aiOpen && !aiHidden}
+        mobileOpen={mobileAiOpen && !aiHidden}
         tab={aiTab}
         focusTick={aiFocusTick}
         onTabChange={setAiTab}

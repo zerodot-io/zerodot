@@ -1,20 +1,130 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   canBeTool,
+  type FieldCondition,
   fanInProblems,
   fromAIInputs,
   type Graph,
   inputPortsOf,
   isSupplyEdge,
+  isVisible,
+  type NodeDefinition,
   type NodeRegistry,
   outputPortsOf,
   SUPPLY_OUT_PORT,
   suppliesOf,
   supplyPortOf,
   TOOL_KIND,
+  templateProblems,
 } from "@zerodot/engine";
+import { z } from "zod";
 
 const EXPRESSION = "{{";
+
+/**
+ * Names that the other tool (n8n) knows and a run does not give. A node package can add its own
+ * `$` names, so only these and names without `$` are problems.
+ */
+const UNSUPPORTED_NAMES = new Set([
+  "$now",
+  "$today",
+  "$items",
+  "$prevNode",
+  "$workflow",
+  "$parameter",
+  "$binary",
+  "$position",
+  "$runIndex",
+  "$itemIndex",
+  "$jmespath",
+  "$if",
+  "$max",
+  "$min",
+]);
+
+const isKnownName = (name: string) => name.startsWith("$") && !UNSUPPORTED_NAMES.has(name);
+
+/** Problems of each `{{ }}` in the strings of a config value, with the path of each. */
+function expressionProblems(value: unknown, path: string, out: string[]): void {
+  if (typeof value === "string") {
+    for (const problem of templateProblems(value, isKnownName)) {
+      out.push(
+        `${path}: ${problem}. Use $input, $node["Name"].data, $trigger, $vars, or a Code node`,
+      );
+    }
+  } else if (Array.isArray(value)) {
+    for (const [index, item] of value.entries()) expressionProblems(item, `${path}[${index}]`, out);
+  } else if (value !== null && typeof value === "object") {
+    for (const [key, item] of Object.entries(value))
+      expressionProblems(item, `${path}.${key}`, out);
+  }
+}
+
+/** The JSON Schema of a top-level config field, with the meta that the editor and this check read. */
+type FieldSchema = {
+  default?: unknown;
+  showWhen?: FieldCondition | FieldCondition[];
+  hideWhen?: FieldCondition | FieldCondition[];
+  /** The field is required when it shows. */
+  requiredWhenShown?: boolean;
+  /** The field is required when it shows and one of these conditions holds. */
+  requiredWhen?: FieldCondition | FieldCondition[];
+};
+
+const fieldSchemas = new WeakMap<NodeDefinition, Record<string, FieldSchema>>();
+
+function fieldsOf(definition: NodeDefinition): Record<string, FieldSchema> {
+  const cached = fieldSchemas.get(definition);
+  if (cached) return cached;
+  let fields: Record<string, FieldSchema> = {};
+  try {
+    const schema = z.toJSONSchema(definition.config, { io: "input", unrepresentable: "any" }) as {
+      properties?: Record<string, FieldSchema>;
+    };
+    fields = schema.properties ?? {};
+  } catch {
+    // A schema that JSON Schema cannot show has no required fields to check.
+  }
+  fieldSchemas.set(definition, fields);
+  return fields;
+}
+
+const isEmpty = (value: unknown) =>
+  value === undefined || value === null || (typeof value === "string" && value.trim() === "");
+
+/**
+ * Top-level fields that show for the config, are required (`requiredWhenShown`, or a
+ * `requiredWhen` condition that holds), and have no value. Defaults count, so a "" default is
+ * empty. An expression is a value.
+ */
+function requiredFieldProblems(
+  definition: NodeDefinition,
+  config: Record<string, unknown>,
+): string[] {
+  const fields = fieldsOf(definition);
+  const defaults = (definition.defaultConfig ?? {}) as Record<string, unknown>;
+  const read = (key: string) => config[key] ?? defaults[key] ?? fields[key]?.default;
+  const operation = read("operation");
+  const problems: string[] = [];
+  for (const [key, field] of Object.entries(fields)) {
+    if (!field.requiredWhenShown && field.requiredWhen === undefined) continue;
+    if (!isVisible(field, read)) continue;
+    if (
+      !field.requiredWhenShown &&
+      field.requiredWhen !== undefined &&
+      !isVisible({ showWhen: field.requiredWhen }, read)
+    ) {
+      continue;
+    }
+    if (!isEmpty(read(key))) continue;
+    problems.push(
+      typeof operation === "string"
+        ? `config.${key} is needed for operation ${operation}`
+        : `config.${key} is needed`,
+    );
+  }
+  return problems;
+}
 
 function valueAt(root: unknown, path: PropertyKey[]): unknown {
   let current = root;
@@ -38,6 +148,16 @@ export function checkGraphNodes(graph: Graph, registry: NodeRegistry): string[] 
     if (!definition) {
       problems.push(`"${node.name}": unknown node type "${node.type}"`);
       continue;
+    }
+    const rawKeys = new Set(definition.rawConfigKeys ?? []);
+    for (const [key, value] of Object.entries(node.config ?? {})) {
+      if (rawKeys.has(key)) continue;
+      const found: string[] = [];
+      expressionProblems(value, `config.${key}`, found);
+      for (const problem of found) problems.push(`"${node.name}": ${problem}`);
+    }
+    for (const problem of requiredFieldProblems(definition, node.config ?? {})) {
+      problems.push(`"${node.name}": ${problem}`);
     }
     const result = definition.config.safeParse(node.config);
     if (result.success) continue;

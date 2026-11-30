@@ -577,6 +577,33 @@ describe("validateGraphNodes", () => {
     );
     assert.deepEqual(problems, []);
   });
+
+  it("names expressions that cannot run, and accepts the n8n names", () => {
+    const problems = validateGraphNodes(
+      graph([
+        {
+          id: "a",
+          type: "http.request",
+          name: "Call",
+          config: {
+            method: "GET",
+            url: "{{ $json.url }}/{{ $('Start').item.json.id }}",
+            headers: { a: "{{ Math.random() }}", b: "{{ $now }}", c: "{{ quotes[0] }}" },
+          },
+        },
+        {
+          id: "b",
+          type: "code.js",
+          name: "Code",
+          config: { code: 'return { x: "{{ Math.random() }}" };' },
+        },
+      ]),
+    );
+    assert.equal(problems.length, 3, problems.join("\n"));
+    assert.ok(problems.some((p) => p.includes("config.headers.a") && p.includes("Function calls")));
+    assert.ok(problems.some((p) => p.includes("config.headers.b") && p.includes('"$now"')));
+    assert.ok(problems.some((p) => p.includes("config.headers.c") && p.includes('"quotes"')));
+  });
 });
 
 describe("trigger.http_poll", () => {

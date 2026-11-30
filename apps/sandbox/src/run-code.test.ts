@@ -140,3 +140,41 @@ describe("console", () => {
     assert.equal(await run("return typeof __log;"), "undefined");
   });
 });
+
+describe("runCode n8n names", () => {
+  const scope = {
+    $input: { a: 2, item: "mine" },
+    $node: { Fetch: { data: { total: 3 } } },
+    $run: { id: "run-1", startedAt: "" },
+  };
+
+  it("reads $json, $input helpers, $() and $execution", async () => {
+    const result = await run(
+      `return {
+        json: $json.a,
+        first: $input.first().json.a,
+        all: $input.all().length,
+        own: $input.item,
+        node: $('Fetch').item.json.total,
+        nodeFirst: $('Fetch').first().json.total,
+        run: $execution.id,
+        spread: { ...$input },
+      };`,
+      scope,
+    );
+    assert.deepEqual(result, {
+      json: 2,
+      first: 2,
+      all: 1,
+      own: "mine",
+      node: 3,
+      nodeFirst: 3,
+      run: "run-1",
+      spread: { a: 2, item: "mine" },
+    });
+  });
+
+  it("names a node that has not run", async () => {
+    await assert.rejects(run("return $('Nope').item.json;", scope), /No output of node "Nope"/);
+  });
+});

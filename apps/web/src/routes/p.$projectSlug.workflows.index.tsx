@@ -341,8 +341,15 @@ function Workflows() {
     await router.invalidate();
   }
 
+  /** The AI panel is not on this page. Make a workflow, open it, then open the panel there. */
+  async function onBuildWithAi() {
+    const id = await onCreate();
+    // The editor sets the open workflow, so the panel follows it.
+    if (id) openBuildWithAi();
+  }
+
   /** Creates a workflow with a free default name. One renames it in the editor. */
-  async function onCreate() {
+  async function onCreate(): Promise<string | undefined> {
     const taken = new Set(workflows.map((w) => w.name));
     const untitled = m.workflows_untitled();
     let name: string = untitled;
@@ -354,8 +361,10 @@ function Workflows() {
         to: "/p/$projectSlug/workflows/$workflowId",
         params: { projectSlug, workflowId: created.id },
       });
+      return created.id;
     } catch (error) {
       toast.error(error instanceof Error ? error.message : m.workflows_create_failed());
+      return undefined;
     } finally {
       setPending(false);
     }
@@ -407,7 +416,7 @@ function Workflows() {
                 <HugeiconsIcon icon={FileImportIcon} />
                 {m.workflows_import()}
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => openBuildWithAi()}>
+              <DropdownMenuItem disabled={pending} onClick={() => void onBuildWithAi()}>
                 <HugeiconsIcon icon={MagicWand01Icon} />
                 {m.buildai_button()}
               </DropdownMenuItem>
@@ -644,7 +653,12 @@ function Workflows() {
               {pending ? <Spinner /> : <HugeiconsIcon icon={PlusSignIcon} />}
               {m.workflows_new()}
             </Button>
-            <Button type="button" variant="outline" onClick={() => openBuildWithAi()}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={() => void onBuildWithAi()}
+            >
               <HugeiconsIcon icon={MagicWand01Icon} />
               {m.buildai_button()}
             </Button>
