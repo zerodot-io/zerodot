@@ -12,7 +12,7 @@ You need:
 2. Run the script on the VPS as root:
 
    ```sh
-   curl -fsSL https://raw.githubusercontent.com/zerodot-io/zerodot/main/scripts/install.sh -o install.sh
+   curl -fsSL https://zerodot.io/install.sh -o install.sh
    bash install.sh zerodot.example.com
    ```
 
