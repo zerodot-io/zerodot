@@ -12,6 +12,16 @@ export function localeName(locale: Locale): string {
       return m.language_name_en({}, { locale });
     case "es":
       return m.language_name_es({}, { locale });
+    case "ta":
+      return m.language_name_ta({}, { locale });
+    case "hi":
+      return m.language_name_hi({}, { locale });
+    case "fr":
+      return m.language_name_fr({}, { locale });
+    case "de":
+      return m.language_name_de({}, { locale });
+    case "pt-BR":
+      return m.language_name_pt_br({}, { locale });
   }
 }
 

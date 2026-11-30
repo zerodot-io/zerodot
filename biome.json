@@ -12,6 +12,7 @@
       "!packages/ui/src/components/charts",
       "!**/node_modules",
       "!**/.zerodot",
+      "!.claude/worktrees",
       "!pnpm-lock.yaml",
       "!packages/db/drizzle/meta"
     ]
