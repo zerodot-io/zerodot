@@ -169,6 +169,20 @@
       "when": 1795844987804,
       "tag": "0023_user_locale",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796022095363,
+      "tag": "0024_ai_providers",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796024504151,
+      "tag": "0025_ai_chat_threads",
+      "breakpoints": true
     }
   ]
 }

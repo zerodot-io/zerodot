@@ -18,6 +18,7 @@ import { Route as InviteInvitationIdRouteImport } from './routes/invite.$invitat
 import { Route as PProjectSlugRouteImport } from './routes/p.$projectSlug'
 import { Route as ShareTokenRouteImport } from './routes/share.$token'
 import { Route as SystemNodesRouteImport } from './routes/system_.nodes'
+import { Route as ApiAiChatRouteImport } from './routes/api.ai.chat'
 import { Route as PProjectSlugApiKeysRouteImport } from './routes/p.$projectSlug.api-keys'
 import { Route as PProjectSlugCredentialsRouteImport } from './routes/p.$projectSlug.credentials'
 import { Route as PProjectSlugInsightsRouteImport } from './routes/p.$projectSlug.insights'
@@ -73,6 +74,11 @@ const ShareTokenRoute = ShareTokenRouteImport.update({
 const SystemNodesRoute = SystemNodesRouteImport.update({
   id: '/system_/nodes',
   path: '/system/nodes',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAiChatRoute = ApiAiChatRouteImport.update({
+  id: '/api/ai/chat',
+  path: '/api/ai/chat',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PProjectSlugApiKeysRoute = PProjectSlugApiKeysRouteImport.update({
@@ -144,6 +150,7 @@ export interface FileRoutesByFullPath {
   '/p/$projectSlug': typeof PProjectSlugRouteWithChildren
   '/share/$token': typeof ShareTokenRoute
   '/system/nodes': typeof SystemNodesRoute
+  '/api/ai/chat': typeof ApiAiChatRoute
   '/p/$projectSlug/api-keys': typeof PProjectSlugApiKeysRoute
   '/p/$projectSlug/credentials': typeof PProjectSlugCredentialsRoute
   '/p/$projectSlug/insights': typeof PProjectSlugInsightsRoute
@@ -166,6 +173,7 @@ export interface FileRoutesByTo {
   '/p/$projectSlug': typeof PProjectSlugRouteWithChildren
   '/share/$token': typeof ShareTokenRoute
   '/system/nodes': typeof SystemNodesRoute
+  '/api/ai/chat': typeof ApiAiChatRoute
   '/p/$projectSlug/api-keys': typeof PProjectSlugApiKeysRoute
   '/p/$projectSlug/credentials': typeof PProjectSlugCredentialsRoute
   '/p/$projectSlug/insights': typeof PProjectSlugInsightsRoute
@@ -189,6 +197,7 @@ export interface FileRoutesById {
   '/p/$projectSlug': typeof PProjectSlugRouteWithChildren
   '/share/$token': typeof ShareTokenRoute
   '/system_/nodes': typeof SystemNodesRoute
+  '/api/ai/chat': typeof ApiAiChatRoute
   '/p/$projectSlug/api-keys': typeof PProjectSlugApiKeysRoute
   '/p/$projectSlug/credentials': typeof PProjectSlugCredentialsRoute
   '/p/$projectSlug/insights': typeof PProjectSlugInsightsRoute
@@ -213,6 +222,7 @@ export interface FileRouteTypes {
     | '/p/$projectSlug'
     | '/share/$token'
     | '/system/nodes'
+    | '/api/ai/chat'
     | '/p/$projectSlug/api-keys'
     | '/p/$projectSlug/credentials'
     | '/p/$projectSlug/insights'
@@ -235,6 +245,7 @@ export interface FileRouteTypes {
     | '/p/$projectSlug'
     | '/share/$token'
     | '/system/nodes'
+    | '/api/ai/chat'
     | '/p/$projectSlug/api-keys'
     | '/p/$projectSlug/credentials'
     | '/p/$projectSlug/insights'
@@ -257,6 +268,7 @@ export interface FileRouteTypes {
     | '/p/$projectSlug'
     | '/share/$token'
     | '/system_/nodes'
+    | '/api/ai/chat'
     | '/p/$projectSlug/api-keys'
     | '/p/$projectSlug/credentials'
     | '/p/$projectSlug/insights'
@@ -280,6 +292,7 @@ export interface RootRouteChildren {
   PProjectSlugRoute: typeof PProjectSlugRouteWithChildren
   ShareTokenRoute: typeof ShareTokenRoute
   SystemNodesRoute: typeof SystemNodesRoute
+  ApiAiChatRoute: typeof ApiAiChatRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -345,6 +358,13 @@ declare module '@tanstack/react-router' {
       path: '/system/nodes'
       fullPath: '/system/nodes'
       preLoaderRoute: typeof SystemNodesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/ai/chat': {
+      id: '/api/ai/chat'
+      path: '/api/ai/chat'
+      fullPath: '/api/ai/chat'
+      preLoaderRoute: typeof ApiAiChatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/p/$projectSlug/api-keys': {
@@ -469,6 +489,7 @@ const rootRouteChildren: RootRouteChildren = {
   PProjectSlugRoute: PProjectSlugRouteWithChildren,
   ShareTokenRoute: ShareTokenRoute,
   SystemNodesRoute: SystemNodesRoute,
+  ApiAiChatRoute: ApiAiChatRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

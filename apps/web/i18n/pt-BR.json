@@ -855,5 +855,12 @@
   "expr_detail_input": "dados do nó anterior",
   "expr_detail_trigger": "dados do gatilho",
   "expr_detail_vars": "variáveis do projeto (somente leitura)",
-  "expr_detail_run": "informações sobre esta execução"
+  "expr_detail_run": "informações sobre esta execução",
+  "buildai_existing_key_placeholder": "Cole uma chave de API existente",
+  "buildai_mcp_connect_hint": "Aponte seu cliente MCP para este URL. O ponto final é o mesmo para todas as chaves neste projeto.",
+  "buildai_mcp_reuse_key": "Qualquer chave de API para este projeto funciona aqui, incluindo as chaves que você criou antes. A criação de uma nova chave é opcional.",
+  "buildai_mcp_url_label": "URL do servidor MCP",
+  "buildai_use_another_key": "Use outra chave",
+  "buildai_use_existing_key": "Use uma chave existente",
+  "buildai_use_key": "Use esta chave"
 }

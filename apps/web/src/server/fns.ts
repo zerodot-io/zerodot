@@ -984,6 +984,36 @@ export const adminSetSignup = createServerFn({ method: "POST" })
     return updateSignupSetting(await adminHeaders(), data);
   });
 
+const adminAiProviderIdSchema = z.enum(["openai", "anthropic", "google", "openai-compatible"]);
+
+export const getAdminAiProvidersFn = createServerFn({ method: "GET" }).handler(async () => {
+  const { getAiProvidersSetting } = await adminServer();
+  return getAiProvidersSetting(await adminHeaders());
+});
+
+export const adminSetAiProviderFn = createServerFn({ method: "POST" })
+  .validator(
+    z.object({
+      provider: adminAiProviderIdSchema,
+      enabled: z.boolean(),
+      apiKey: z.string().max(1000).optional(),
+      baseUrl: z.string().max(500).optional(),
+      label: z.string().max(80).optional(),
+      models: z.array(z.string().max(120)).max(50).optional(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const { setAiProviderSetting } = await adminServer();
+    return setAiProviderSetting(await adminHeaders(), data);
+  });
+
+export const adminRemoveAiProviderFn = createServerFn({ method: "POST" })
+  .validator(z.object({ provider: adminAiProviderIdSchema }))
+  .handler(async ({ data }) => {
+    const { removeAiProviderSetting } = await adminServer();
+    return removeAiProviderSetting(await adminHeaders(), data.provider);
+  });
+
 // ---- Node packages ----
 
 const nodePackageServer = createServerOnlyFn(() => import("@zerodot/server/node-packages.server"));

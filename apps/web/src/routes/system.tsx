@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { createFileRoute, Link, notFound, redirect } from "@tanstack/react-router";
+import type { AiProviderSummary } from "@zerodot/server/ai-providers";
 import {
   Badge,
   Button,
@@ -26,6 +27,7 @@ import {
 import { Bar, BarChart, BarXAxis, ChartTooltip, Grid, LineSparkline } from "@zerodot/ui/charts";
 import { useCallback, useEffect, useState } from "react";
 import { releaseUrl } from "../components/about-dialog";
+import { AiProvidersSection } from "../components/ai-providers-section";
 import { AccountForm, PasskeyList, PasswordForm } from "../components/auth-settings";
 import { ConfirmDialog } from "../components/confirm-dialog";
 import { SYSTEM_TABS, SystemHeader, type SystemTab } from "../components/system-header";
@@ -37,10 +39,13 @@ import {
   adminCleanQueue,
   adminPauseQueue,
   adminPromoteJob,
+  adminRemoveAiProviderFn,
   adminRemoveJob,
   adminResumeQueue,
   adminRetryJob,
+  adminSetAiProviderFn,
   adminSetSignup,
+  getAdminAiProvidersFn,
   getAdminJobs,
   getAdminOverview,
   getAdminSignup,
@@ -349,6 +354,29 @@ function SignupRow() {
         onCheckedChange={(next) => void change(next)}
       />
     </div>
+  );
+}
+
+function InstanceAiProviders() {
+  const [providers, setProviders] = useState<AiProviderSummary[] | null>(null);
+
+  useEffect(() => {
+    getAdminAiProvidersFn().then(setProviders, (error) => toast.error(errorText(error)));
+  }, []);
+
+  return (
+    <AiProvidersSection
+      description={m.ai_providers_help_instance()}
+      providers={providers}
+      onSave={async (input) => {
+        setProviders(await adminSetAiProviderFn({ data: input }));
+        window.dispatchEvent(new Event("zerodot:ai-models-changed"));
+      }}
+      onRemove={async (provider) => {
+        setProviders(await adminRemoveAiProviderFn({ data: { provider } }));
+        window.dispatchEvent(new Event("zerodot:ai-models-changed"));
+      }}
+    />
   );
 }
 
@@ -1058,6 +1086,8 @@ function System() {
               <SignupRow />
             </div>
           </Section>
+
+          <InstanceAiProviders />
 
           <Section title={m.sys_recent_admin_actions()}>
             {overview.audit.length === 0 ? (

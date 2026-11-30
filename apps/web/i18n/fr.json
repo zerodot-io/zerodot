@@ -855,5 +855,12 @@
   "expr_detail_input": "données du nœud précédent",
   "expr_detail_trigger": "données du déclencheur",
   "expr_detail_vars": "variables du projet (lecture seule)",
-  "expr_detail_run": "informations sur cette exécution"
+  "expr_detail_run": "informations sur cette exécution",
+  "buildai_existing_key_placeholder": "Collez une clé API existante",
+  "buildai_mcp_connect_hint": "Pointez votre client MCP vers cette URL. Le point de terminaison est le même pour chaque clé de ce projet.",
+  "buildai_mcp_reuse_key": "Toute clé API pour ce projet fonctionne ici, y compris les clés que vous avez créées auparavant. La création d'une nouvelle clé est facultative.",
+  "buildai_mcp_url_label": "MCP server URL",
+  "buildai_use_another_key": "Utiliser une autre clé",
+  "buildai_use_existing_key": "Utiliser une clé existante",
+  "buildai_use_key": "Utilisez cette clé"
 }

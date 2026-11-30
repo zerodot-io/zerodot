@@ -855,5 +855,12 @@
   "expr_detail_input": "Daten des vorherigen Knotens",
   "expr_detail_trigger": "Daten des Triggers",
   "expr_detail_vars": "Projektvariablen (schreibgeschützt)",
-  "expr_detail_run": "Informationen zu dieser Ausführung"
+  "expr_detail_run": "Informationen zu dieser Ausführung",
+  "buildai_existing_key_placeholder": "Fügen Sie einen vorhandenen API-Schlüssel ein",
+  "buildai_mcp_connect_hint": "Richten Sie Ihren MCP-Client auf diese URL. Der Endpunkt ist für jeden Schlüssel in diesem Projekt derselbe.",
+  "buildai_mcp_reuse_key": "Hier funktioniert jeder API-Schlüssel für dieses Projekt, einschließlich der Schlüssel, die Sie zuvor erstellt haben. Das Erstellen eines neuen Schlüssels ist optional.",
+  "buildai_mcp_url_label": "MCP-Server-URL",
+  "buildai_use_another_key": "Verwenden Sie einen anderen Schlüssel",
+  "buildai_use_existing_key": "Verwenden Sie einen vorhandenen Schlüssel",
+  "buildai_use_key": "Benutzen Sie diesen Schlüssel"
 }

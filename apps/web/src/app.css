@@ -1,6 +1,14 @@
 @import "@zerodot/ui/font.css";
 @import "@zerodot/ui/styles.css";
+@import "generative-loaders/styles.css";
 @source "../../../packages/ui/src";
+
+:root {
+  --tl-color: var(--foreground);
+  --tl-ink: var(--foreground);
+  --tl-muted: var(--muted);
+  --tl-font: inherit;
+}
 
 body {
   @apply bg-background text-foreground text-sm antialiased;
@@ -122,6 +130,18 @@ body {
   animation: ai-enter 300ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 
+/* New chat message / tool card entrance (Emil ease-out, subtle rise + scale from 0.985). */
+@keyframes ai-msg-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+}
+
+.ai-msg-enter {
+  animation: ai-msg-enter 180ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ai-shimmer {
     animation: none;
@@ -134,6 +154,10 @@ body {
   }
 
   .ai-enter {
+    animation-name: none;
+  }
+
+  .ai-msg-enter {
     animation-name: none;
   }
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 export * from "./admin";
+export * from "./ai-chat";
 export * from "./api-key";
 export * from "./auth";
 export * from "./credential";

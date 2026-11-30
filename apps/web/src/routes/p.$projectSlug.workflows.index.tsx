@@ -45,10 +45,10 @@ import {
 } from "@zerodot/ui";
 import { Bar, BarChart, BarXAxis, ChartTooltip, Grid, LineSparkline } from "@zerodot/ui/charts";
 import { type ReactNode, useEffect, useState } from "react";
-import { BuildWithAiDialog } from "../components/build-with-ai-dialog";
 import { ConfirmDialog } from "../components/confirm-dialog";
 import { ImportDialog, type ImportResult } from "../components/import-dialog";
 import { MoveDialog } from "../components/move-dialog";
+import { useProjectSidebar } from "../components/project-sidebar-context";
 import { ShareDialog } from "../components/share-dialog";
 import { FEED_TOOLTIP, TooltipPanel } from "../components/tooltip-panel";
 import { formatAge } from "../lib/admin-format";
@@ -172,12 +172,12 @@ function Workflows() {
   const { workflows, insights } = Route.useLoaderData();
   const { projectSlug } = Route.useParams();
   const { project, projects } = Route.useRouteContext();
+  const { openBuildWithAi } = useProjectSidebar();
   const router = useRouter();
   const VIEWS = getViews();
   const SORTS = getSorts();
   const [pending, setPending] = useState(false);
   const [importing, setImporting] = useState(false);
-  const [buildingWithAi, setBuildingWithAi] = useState(false);
   const [imported, setImported] = useState<ImportResult | null>(null);
   const [sharing, setSharing] = useState<{ id: string; name: string } | null>(null);
   const [toDelete, setToDelete] = useState<{ id: string; name: string } | null>(null);
@@ -407,7 +407,7 @@ function Workflows() {
                 <HugeiconsIcon icon={FileImportIcon} />
                 {m.workflows_import()}
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setBuildingWithAi(true)}>
+              <DropdownMenuItem onClick={() => openBuildWithAi()}>
                 <HugeiconsIcon icon={MagicWand01Icon} />
                 {m.buildai_button()}
               </DropdownMenuItem>
@@ -644,7 +644,7 @@ function Workflows() {
               {pending ? <Spinner /> : <HugeiconsIcon icon={PlusSignIcon} />}
               {m.workflows_new()}
             </Button>
-            <Button type="button" variant="outline" onClick={() => setBuildingWithAi(true)}>
+            <Button type="button" variant="outline" onClick={() => openBuildWithAi()}>
               <HugeiconsIcon icon={MagicWand01Icon} />
               {m.buildai_button()}
             </Button>
@@ -865,13 +865,6 @@ function Workflows() {
           projectSlug={projectSlug}
           onClose={() => setImporting(false)}
           onImported={(result) => void onImported(result)}
-        />
-      )}
-      {buildingWithAi && (
-        <BuildWithAiDialog
-          projectSlug={projectSlug}
-          canCreateKey={project.role.split(",").some((r) => r === "owner" || r === "admin")}
-          onClose={() => setBuildingWithAi(false)}
         />
       )}
       {moving && (

@@ -126,7 +126,6 @@ import {
   testWebhookUrlFn,
   updateWorkflowSettingsFn,
 } from "../../server/fns";
-import { BuildWithAiDialog } from "../build-with-ai-dialog";
 import type { SavedCredential } from "../credential-dialog";
 import {
   CredentialsContext,
@@ -356,7 +355,6 @@ const NOOP_TYPE = "flow.noop";
 
 export function Editor({
   projectSlug,
-  canCreateKey,
   workflow,
   credentials: initialCredentials,
   variables,
@@ -364,7 +362,6 @@ export function Editor({
   otherWorkflows,
   moveTargets,
 }: {
-  canCreateKey: boolean;
   moveTargets: MoveTarget[];
   otherWorkflows: { id: string; name: string }[];
   tables: TableHint[];
@@ -374,13 +371,17 @@ export function Editor({
   variables: VariableHint[];
 }) {
   const [credentials, setCredentials] = useState(initialCredentials);
-  const { sidebarHidden, openAbout } = useProjectSidebar();
+  const { sidebarHidden, openAbout, openBuildWithAi, setActiveWorkflowId } = useProjectSidebar();
   const router = useRouter();
   const initial = useMemo(() => toFlow(parseGraph(workflow.draftGraph)), [workflow.draftGraph]);
   const [nodes, setNodes, onNodesChange] = useNodesState<ZerodotFlowNode>(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [buildingWithAi, setBuildingWithAi] = useState(false);
+
+  useEffect(() => {
+    setActiveWorkflowId(workflow.id);
+    return () => setActiveWorkflowId(undefined);
+  }, [workflow.id, setActiveWorkflowId]);
   const flowRef = useRef<ReactFlowInstance<ZerodotFlowNode, Edge> | null>(null);
   const fit = useCallback(() => {
     flowRef.current?.fitView({ minZoom: 1.307, maxZoom: 1.307, padding: 0.3, duration: 300 });
@@ -2037,16 +2038,6 @@ export function Editor({
                       </span>
                     </span>
                     <div className="ml-auto flex items-center gap-2">
-                      {/* A workflow action, so it sits with the others. On a phone only the icon shows. */}
-                      <Button
-                        variant="ghost"
-                        className="transition-transform duration-150 ease-out active:scale-[0.97]"
-                        aria-label={m.buildai_button()}
-                        onClick={() => setBuildingWithAi(true)}
-                      >
-                        <HugeiconsIcon icon={MagicWand01Icon} />
-                        <span className="max-md:hidden">{m.buildai_button()}</span>
-                      </Button>
                       <DropdownMenu>
                         <Tooltip label={m.editor_more()} side="bottom">
                           <DropdownMenuTrigger render={<Button variant="ghost" size="icon" />}>
@@ -2521,24 +2512,29 @@ export function Editor({
                           onClose={() => setPasteReport(null)}
                         />
                       )}
-                      {buildingWithAi && (
-                        <BuildWithAiDialog
-                          projectSlug={projectSlug}
-                          canCreateKey={canCreateKey}
-                          workflowId={workflow.id}
-                          onClose={() => setBuildingWithAi(false)}
-                        />
-                      )}
-                      <Button
-                        size="icon-lg"
-                        variant="outline"
-                        className="group absolute top-4 right-4 z-10 rounded-full bg-card shadow-md hover:border-primary hover:bg-primary hover:text-primary-foreground"
-                        aria-label={m.editor_add_node()}
-                        title={m.editor_add_node_tab()}
-                        onClick={() => setAddOpen(true)}
-                      >
-                        <HugeiconsIcon icon={PlusSignIcon} />
-                      </Button>
+                      <div className="absolute top-4 right-4 z-10 flex flex-col items-center gap-2">
+                        <Button
+                          size="icon-lg"
+                          variant="outline"
+                          className="group rounded-full bg-card shadow-md hover:border-primary hover:bg-primary hover:text-primary-foreground"
+                          aria-label={m.editor_add_node()}
+                          title={m.editor_add_node_tab()}
+                          onClick={() => setAddOpen(true)}
+                        >
+                          <HugeiconsIcon icon={PlusSignIcon} />
+                        </Button>
+                        <Tooltip label={m.buildai_button()} side="left">
+                          <Button
+                            size="icon-sm"
+                            variant="outline"
+                            className="group rounded-full bg-card text-primary shadow-md hover:border-primary hover:bg-primary hover:text-primary-foreground"
+                            aria-label={m.buildai_button()}
+                            onClick={() => openBuildWithAi({ workflowId: workflow.id })}
+                          >
+                            <HugeiconsIcon icon={MagicWand01Icon} />
+                          </Button>
+                        </Tooltip>
+                      </div>
                       <div className="absolute bottom-6 left-1/2 z-10 flex -translate-x-1/2 flex-col items-center gap-3 max-md:bottom-20">
                         <div className="flex items-center rounded-full">
                           <div
