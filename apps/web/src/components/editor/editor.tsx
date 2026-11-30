@@ -42,6 +42,8 @@ import {
   FieldDescription,
   FieldLabel,
   Input,
+  Logo,
+  LogoMark,
   Sheet,
   SheetContent,
   SheetHeader,
@@ -138,6 +140,7 @@ import {
 import { MoveDialog, type MoveTarget } from "../move-dialog";
 import { NodeIcon } from "../node-icon";
 import { AvailableNodePackages } from "../node-packages";
+import { useProjectSidebar } from "../project-sidebar-context";
 import type { TableHint } from "../schema-form";
 import { ShareDialog } from "../share-dialog";
 import { TimezoneSelect } from "../timezone-select";
@@ -371,6 +374,7 @@ export function Editor({
   variables: VariableHint[];
 }) {
   const [credentials, setCredentials] = useState(initialCredentials);
+  const { sidebarHidden, openAbout } = useProjectSidebar();
   const router = useRouter();
   const initial = useMemo(() => toFlow(parseGraph(workflow.draftGraph)), [workflow.draftGraph]);
   const [nodes, setNodes, onNodesChange] = useNodesState<ZerodotFlowNode>(initial.nodes);
@@ -1923,6 +1927,23 @@ export function Editor({
               <InputDataContext.Provider value={selected ? inputFor(selected) : undefined}>
                 <div data-editor className="flex h-svh min-w-0 flex-col overflow-hidden">
                   <div className="flex items-center gap-1.5 border-b px-4 py-2 max-md:px-2">
+                    <Tooltip label={m.nav_about()} side="bottom">
+                      <button
+                        type="button"
+                        onClick={openAbout}
+                        className={cn(
+                          "flex cursor-pointer items-center rounded-md px-1.5 py-0.5 transition-colors duration-150 ease-out hover:bg-muted",
+                          !sidebarHidden && "md:hidden",
+                        )}
+                      >
+                        <LogoMark className="text-base md:hidden" />
+                        <Logo className="text-base max-md:hidden" />
+                      </button>
+                    </Tooltip>
+                    <span
+                      aria-hidden="true"
+                      className={cn("mx-0.5 h-4 w-px bg-border", !sidebarHidden && "md:hidden")}
+                    />
                     <Link
                       to="/p/$projectSlug/workflows"
                       params={{ projectSlug }}

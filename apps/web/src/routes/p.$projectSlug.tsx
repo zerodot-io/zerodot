@@ -50,6 +50,7 @@ import { CommandPalette, type PaletteAction } from "../components/command-palett
 import { FeedbackWidget, openFeedback, setFeedbackUser } from "../components/feedback-widget";
 import { LanguageMenu, LanguageSelect } from "../components/language-select";
 import { NewProjectInput, ProjectDialog } from "../components/project-dialog";
+import { ProjectSidebarContext } from "../components/project-sidebar-context";
 import { type Release, UpdateNotice } from "../components/update-notice";
 import { m } from "../lib/i18n";
 import { getIsInstanceAdmin, getProjectFn, getUpdateFn } from "../server/fns";
@@ -121,6 +122,10 @@ function ProjectLayout() {
   const navItems = getNavItems();
   const { widgetId, system } = rootRoute.useLoaderData();
   const feedbackProperties = useMemo(() => ({ version: __APP_VERSION__, system }), [system]);
+  const sidebarState = useMemo(
+    () => ({ sidebarHidden: hidden, openAbout: () => setAbout(true) }),
+    [hidden],
+  );
 
   // Once per layout mount. The layout stays mounted while you move between pages.
   useEffect(() => {
@@ -553,7 +558,9 @@ function ProjectLayout() {
           }}
         />
       )}
-      <Outlet />
+      <ProjectSidebarContext.Provider value={sidebarState}>
+        <Outlet />
+      </ProjectSidebarContext.Provider>
     </div>
   );
 }
