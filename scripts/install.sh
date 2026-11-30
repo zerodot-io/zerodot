@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Install or update Zerodot on an Ubuntu or Debian server, with HTTPS from Caddy.
+# Install or update Zerodot on a Linux server: Ubuntu, Debian, Fedora, RHEL (Rocky, Alma) or Arch.
+# HTTPS comes from Caddy (default), nginx with certbot, or a Cloudflare Tunnel.
 #
-#   sudo bash install.sh zerodot.example.com            # asks what it needs to ask
-#   sudo bash install.sh --check                     # looks at the server, changes nothing
-#   sudo bash install.sh zerodot.example.com --native   # without Docker
+#   sudo bash install.sh zerodot.example.com                      # asks what it needs to ask
+#   sudo bash install.sh --check                                  # looks at the server, changes nothing
+#   sudo bash install.sh zerodot.example.com --native             # without Docker
+#   sudo bash install.sh zerodot.example.com --proxy nginx        # nginx on this server
+#   sudo bash install.sh zerodot.example.com --proxy cloudflared  # Cloudflare Tunnel, no open ports
+#   sudo bash install.sh zerodot.example.com --postgres host --valkey host   # Docker, host database
 #
 # Run it again to update. It keeps your .env and your secrets.
 # Run `bash install.sh --help` for all options.
@@ -23,14 +27,27 @@ NAME=""
 DIR_ARG="${ZERODOT_DIR:-}"
 YES=0
 CHECK=0
-SKIP_PROXY=0
+PROXY=""          # caddy | nginx | cloudflared | none
+PROXY_ARG=""
+PG_MODE=""        # Docker mode: docker | host | url
+RD_MODE=""        # Docker mode: docker | host | url
 NO_TUI=0
+ALLOW_HOST_CHANGES=0
+ADDR=""           # domain | sslip | ip
+SCHEME=https
+DO_SWAP=""        # 1 | 0 | empty = ask
+DO_FIREWALL=""
+DO_CERTBOT=""
+TUNNEL_TOKEN="${ZERODOT_TUNNEL_TOKEN:-}"
 
 usage() {
   cat <<'EOF'
 Usage: install.sh [domain] [options]
 
-  domain          Public address, for example zerodot.example.com. Needed for a new instance.
+  domain          Public address, for example zerodot.example.com. Without it, the script asks.
+
+  --no-domain     No domain: use <server-ip>.sslip.io, with HTTPS (needs ports 80 and 443).
+  --ip            No domain: use the server IP over plain HTTP. For tests or a private network only.
 
   --docker        Run with Docker Compose (default).
   --native        Run without Docker: systemd services, host Postgres and Valkey.
@@ -38,8 +55,20 @@ Usage: install.sh [domain] [options]
   --new           Set up another instance. Skips the question.
   --name NAME     Name of the instance (default: zerodot). Used for the folder, services and database.
   --dir PATH      Folder for the code (default: /var/www/NAME).
-  --no-proxy      Do not touch Caddy. The script prints what to add to your proxy.
+  --proxy KIND    Who receives the web traffic: caddy (default), nginx, cloudflared or none.
+                  none: the script changes no proxy and prints the upstream.
+  --no-proxy      Same as --proxy none.
+  --postgres WHERE  docker (own container; Docker mode only) or host (Postgres on this server).
+                  For another Postgres, set DATABASE_URL.
+  --valkey WHERE    docker (own container; Docker mode only) or host (Valkey/Redis on this server).
+                  For another Valkey, set VALKEY_URL.
   --no-tui        Plain questions instead of dialog screens.
+  --allow-host-changes
+                  With --yes: let the script change Postgres, Valkey, SELinux and nginx.conf
+                  settings that other apps can share. Without it, --yes stops before such a change.
+  --swap, --no-swap          Add 3 GB swap when RAM is low (default: yes).
+  --firewall, --no-firewall  Allow ports 80 and 443 in ufw or firewalld (default: yes).
+  --certbot, --no-certbot    nginx: get a certificate from Let's Encrypt (default: yes).
   --check         Look at the server and say what would happen. Changes nothing.
   -y, --yes       Do not ask. Use the default answer.
   -h, --help      This text.
@@ -48,8 +77,11 @@ Environment variables:
   ZERODOT_REPO       Git address of the code.
   ZERODOT_BRANCH     Branch to install (default: the default branch of the repository).
   ZERODOT_DIR        Same as --dir.
-  DATABASE_URL    Native mode: use this Postgres and do not create a database.
-  VALKEY_URL      Native mode: use this Valkey or Redis and do not install one.
+  ZERODOT_PORT       Docker mode: the localhost port of the proxy container (default: first free from 3000).
+  DATABASE_URL       Use this Postgres and do not create a database (both modes).
+  VALKEY_URL         Use this Valkey or Redis and do not install one (both modes).
+  ZERODOT_TUNNEL_TOKEN  Token of a Cloudflare Tunnel (--proxy cloudflared). Else the script asks.
+  CERTBOT_EMAIL      Email for Let's Encrypt (--proxy nginx). Optional.
 EOF
 }
 
@@ -61,8 +93,20 @@ while (($#)); do
     --new) ACTION=new ;;
     --name) NAME="${2:-}"; shift ;;
     --dir) DIR_ARG="${2:-}"; shift ;;
-    --no-proxy) SKIP_PROXY=1 ;;
+    --proxy) PROXY_ARG="${2:-}"; shift ;;
+    --no-proxy) PROXY_ARG=none ;;
+    --postgres) PG_MODE="${2:-}"; shift ;;
+    --valkey) RD_MODE="${2:-}"; shift ;;
     --check) CHECK=1 ;;
+    --allow-host-changes) ALLOW_HOST_CHANGES=1 ;;
+    --no-domain) ADDR=sslip ;;
+    --ip) ADDR=ip; SCHEME=http ;;
+    --swap) DO_SWAP=1 ;;
+    --no-swap) DO_SWAP=0 ;;
+    --firewall) DO_FIREWALL=1 ;;
+    --no-firewall) DO_FIREWALL=0 ;;
+    --certbot) DO_CERTBOT=1 ;;
+    --no-certbot) DO_CERTBOT=0 ;;
     --no-tui) NO_TUI=1 ;;
     -y | --yes) YES=1 ;;
     -h | --help) usage; exit 0 ;;
@@ -71,6 +115,9 @@ while (($#)); do
   esac
   shift
 done
+[[ -z "$PROXY_ARG" || "$PROXY_ARG" =~ ^(caddy|nginx|cloudflared|none)$ ]] || { echo "--proxy must be caddy, nginx, cloudflared or none." >&2; exit 1; }
+[[ -z "$PG_MODE" || "$PG_MODE" =~ ^(docker|host)$ ]] || { echo "--postgres must be docker or host." >&2; exit 1; }
+[[ -z "$RD_MODE" || "$RD_MODE" =~ ^(docker|host)$ ]] || { echo "--valkey must be docker or host." >&2; exit 1; }
 
 # ---------------------------------------------------------------------------
 # Output
@@ -130,10 +177,124 @@ tui_menu() {
 tui_input() { REPLY=$(whiptail --title "$1" --inputbox "$2" 11 78 "$3" 3>&1 1>&2 2>&3 </dev/tty) || tui_cancel; }
 # tui_yesno TITLE TEXT  -> status
 tui_yesno() { whiptail --title "$1" --yesno "$2" 22 78 </dev/tty; }
+# ask_secret PROMPT  -> REPLY. Does not show what is typed.
+ask_secret() {
+  REPLY=""
+  if ((YES)) || ! have_tty; then return; fi
+  if ((TUI)); then
+    REPLY=$(whiptail --title "Secret" --passwordbox "$1" 11 78 3>&1 1>&2 2>&3 </dev/tty) || tui_cancel
+  else
+    read -r -s -p "$1 " REPLY </dev/tty || REPLY=""
+    echo
+  fi
+}
+# choose TITLE TEXT DEFAULT TAG LABEL [TAG LABEL ...]  -> REPLY (a TAG).
+# A menu on a terminal. With --yes or no terminal: DEFAULT.
+choose() {
+  local title="$1" text="$2" def="$3" i n
+  shift 3
+  REPLY="$def"
+  if ((YES)) || ! have_tty; then return 0; fi
+  local args=("$@")
+  n=$((${#args[@]} / 2))
+  if ((TUI)); then
+    REPLY=$(whiptail --title "$title" --default-item "$def" --menu "$text" 22 78 "$n" "${args[@]}" 3>&1 1>&2 2>&3 </dev/tty) || tui_cancel
+    return 0
+  fi
+  printf '\n%s%s%s\n%s\n' "$B" "$title" "$N" "$text"
+  local d=1
+  for ((i = 0; i < n; i++)); do
+    [[ "${args[2 * i]}" == "$def" ]] && d=$((i + 1))
+    printf '  %d) %s\n' $((i + 1)) "${args[2 * i + 1]}"
+  done
+  ask "Choose [1-$n, default $d]: " "$d"
+  [[ "$REPLY" =~ ^[0-9]+$ ]] && ((REPLY >= 1 && REPLY <= n)) || die "Not a valid choice."
+  REPLY="${args[2 * (REPLY - 1)]}"
+}
+
+# choose_many TITLE TEXT TAG LABEL on|off [...]  -> CHOSEN (the TAGs that are on).
+# A checklist on a terminal. With --yes or no terminal: the ones marked on.
+CHOSEN=()
+choose_many() {
+  local title="$1" text="$2" i n out
+  shift 2
+  local args=("$@")
+  n=$((${#args[@]} / 3))
+  CHOSEN=()
+  ((n > 0)) || return 0
+  if ((YES)) || ! have_tty; then
+    for ((i = 0; i < n; i++)); do [[ "${args[3 * i + 2]}" == on ]] && CHOSEN+=("${args[3 * i]}"); done
+    return 0
+  fi
+  if ((TUI)); then
+    local items=()
+    for ((i = 0; i < n; i++)); do items+=("${args[3 * i]}" "${args[3 * i + 1]}" "$([[ ${args[3 * i + 2]} == on ]] && echo ON || echo OFF)"); done
+    out=$(whiptail --title "$title" --separate-output --checklist "$text\n(Space to select, Enter to accept)" 22 78 "$n" "${items[@]}" 3>&1 1>&2 2>&3 </dev/tty) || tui_cancel
+    while IFS= read -r i; do [[ -n "$i" ]] && CHOSEN+=("$i"); done <<<"$out"
+    return 0
+  fi
+  printf '\n%s%s%s\n%s\n' "$B" "$title" "$N" "$text"
+  for ((i = 0; i < n; i++)); do
+    local def=N
+    [[ "${args[3 * i + 2]}" == on ]] && def=Y
+    ask "  ${args[3 * i + 1]}? [$([[ $def == Y ]] && echo Y/n || echo y/N)] " "$def"
+    [[ "$REPLY" =~ ^[Yy] ]] && CHOSEN+=("${args[3 * i]}")
+  done
+  return 0
+}
+chosen() { [[ " ${CHOSEN[*]} " == *" $1 "* ]]; }
+
+# The public IPv4 address of this server.
+public_ip() { curl -s4 --max-time 6 https://api.ipify.org 2>/dev/null || curl -s4 --max-time 6 https://ifconfig.me 2>/dev/null || true; }
+
+# yes_no TITLE TEXT  -> status. Yes with --yes or no terminal.
+yes_no() {
+  if ((YES)) || ! have_tty; then return 0; fi
+  if ((TUI)); then tui_yesno "$1" "$2"; else printf '\n%s\n' "$2"; confirm "$1?"; fi
+}
+# ask_change TITLE TEXT  -> status. For a change to a service that other apps can use.
+# Without a person to ask, only --allow-host-changes says yes.
+ask_change() {
+  if ((YES)) || ! have_tty; then
+    ((ALLOW_HOST_CHANGES)) && return 0
+    printf '\n%s\n' "$2" >&2
+    return 1
+  fi
+  if ((TUI)); then tui_yesno "$1" "$2"; else printf '\n%s\n' "$2"; ask "$1? [y/N] " "N"; [[ "$REPLY" =~ ^[Yy] ]]; fi
+}
+
+# A Cloudflare Tunnel token -> TUNNEL_TOKEN.
+ask_tunnel_token() {
+  if [[ -z "$TUNNEL_TOKEN" ]]; then
+    printf '\n  Make a tunnel: Cloudflare dashboard > Zero Trust > Networks > Tunnels > Create a tunnel (cloudflared).\n  Copy the token from the install command (the long text after --token).\n'
+    ask_secret "Tunnel token:"
+    TUNNEL_TOKEN="$REPLY"
+  fi
+  [[ -n "$TUNNEL_TOKEN" ]] || die "A Cloudflare Tunnel token is needed. Set ZERODOT_TUNNEL_TOKEN and run again."
+  # The token is base64 JSON with the account (a), the tunnel (t) and a secret (s).
+  [[ "$(printf '%s' "$TUNNEL_TOKEN" | base64 -d 2>/dev/null || true)" == *'"t":'* ]] \
+    || die "That is not a tunnel token. Copy the text after --token in the install command of the tunnel."
+}
+
+# Parts of a URL such as postgres://user:pass@host:5432/db. IPv6 hosts are not supported.
+url_host() { printf '%s' "$1" | sed -E 's#^[a-z]+://([^@/]*@)?([^:/?]+).*#\2#'; }
+url_port() { printf '%s' "$1" | sed -nE 's#^[a-z]+://([^@/]*@)?[^:/?]+:([0-9]+).*#\2#p'; }
+url_user() { printf '%s' "$1" | sed -nE 's#^[a-z]+://([^:@/]+)(:[^@/]*)?@.*#\1#p'; }
+url_pass() { printf '%s' "$1" | sed -nE 's#^[a-z]+://[^:@/]*:([^@/]*)@.*#\1#p'; }
+url_path() { printf '%s' "$1" | sed -nE 's#^[a-z]+://[^/]+/([^?]*).*#\1#p'; }
+is_local_host() { [[ "$1" == localhost || "$1" == 127.0.0.1 || "$1" == host.docker.internal ]]; }
+# Containers reach the host as host.docker.internal.
+to_docker_host() { printf '%s' "$1" | sed -E 's#^([a-z]+://([^@/]*@)?)(localhost|127\.0\.0\.1)([:/?]|$)#\1host.docker.internal\4#'; }
 
 ver_ge() { [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" == "$2" ]]; }
 # Do not write `cmd | grep -q`: grep exits early, cmd gets SIGPIPE, and pipefail reports a failure.
-port_in_use() { [[ -n "$(ss -ltnH "sport = :$1" 2>/dev/null || true)" ]]; }
+port_in_use() {
+  if command -v ss >/dev/null; then [[ -n "$(ss -ltnH "sport = :$1" 2>/dev/null || true)" ]]; return; fi
+  # No ss: read the kernel table. State 0A = LISTEN. The port is hex.
+  local hex
+  hex=$(printf '%04X' "$1")
+  [[ -n "$(awk -v p=":$hex" '$4 == "0A" && substr($2, length($2) - 4) == p' /proc/net/tcp /proc/net/tcp6 2>/dev/null)" ]]
+}
 unit_exists() { local out; out=$(systemctl list-unit-files "$1" 2>/dev/null || true); [[ "$out" == *"$1"* ]]; }
 ufw_active() { command -v ufw >/dev/null && [[ "$(ufw status 2>/dev/null || true)" == *"Status: active"* ]]; }
 listener() { ss -ltnpH "sport = :$1" 2>/dev/null | grep -o 'users:(("[^"]*"' | head -1 | cut -d'"' -f2 || true; }
@@ -149,9 +310,192 @@ free_port() {
 }
 
 # ---------------------------------------------------------------------------
+# What the script changed. If it stops, it prints the list, so you know the state.
+# ---------------------------------------------------------------------------
+CHANGES=()
+LOG_FILE=/var/log/zerodot-install.log
+changed() {
+  CHANGES+=("$*")
+  { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG_FILE"; } 2>/dev/null || true
+}
+on_exit() {
+  local status=$?
+  if ((status != 0 && ${#CHANGES[@]} > 0)); then
+    printf '\n%sThe script stopped. Before it stopped, it changed:%s\n' "$Y" "$N" >&2
+    printf '  - %s\n' "${CHANGES[@]}" >&2
+    printf 'Run it again to continue: it skips the steps that are done. Log: %s\n' "$LOG_FILE" >&2
+  fi
+}
+
+# backup FILE: copy with the time in the name, so an older copy is never overwritten. -> BACKUP
+BACKUP=""
+backup() {
+  BACKUP=""
+  [[ -f "$1" ]] || return 0
+  local base n=1
+  base="$1.bak-zerodot-$(date +%Y%m%d%H%M%S)"
+  BACKUP="$base"
+  while [[ -e "$BACKUP" ]]; do BACKUP="$base-$n"; n=$((n + 1)); done
+  cp -p "$1" "$BACKUP"
+  changed "Copy of $1 in $BACKUP"
+}
+
+svc_active() { systemctl is-active --quiet "$1" 2>/dev/null; }
+# svc_start UNIT: start and enable a service that the script installed.
+svc_start() {
+  systemctl enable "$1" >/dev/null 2>&1 || true
+  if svc_active "$1"; then systemctl reload "$1" 2>/dev/null || systemctl restart "$1"; else systemctl start "$1"; fi
+}
+
+# ---------------------------------------------------------------------------
+# Packages: apt (Debian, Ubuntu), dnf (Fedora, RHEL, Rocky, Alma), pacman (Arch).
+# Installed packages are not upgraded, and the system is never upgraded.
+# ---------------------------------------------------------------------------
+PKG=""          # apt | dnf | pacman
+OS_FAMILY=""    # debian | fedora | rhel | arch
+PKG_FRESH=0
+export DEBIAN_FRONTEND=noninteractive
+# needrestart (Ubuntu) must not restart other services after an install. It only lists them.
+export NEEDRESTART_MODE=l NEEDRESTART_SUSPEND=1
+
+pkg_refresh() {
+  ((PKG_FRESH)) && return 0
+  PKG_FRESH=1
+  case "$PKG" in
+    apt) apt-get -o DPkg::Lock::Timeout=300 update -qq || note "apt-get update failed (a broken repository?). Using the package lists that are on the server." ;;
+    dnf) dnf -q makecache >/dev/null 2>&1 || note "dnf makecache failed. Using the cached package lists." ;;
+    pacman) ;; # 'pacman -Sy' without '-u' breaks Arch (partial upgrade). Use the local lists.
+  esac
+}
+
+pacman_wait() {
+  local i
+  for i in $(seq 1 100); do [[ -e /var/lib/pacman/db.lck ]] || return 0; sleep 3; done
+  die "pacman is locked (/var/lib/pacman/db.lck). Wait for the other pacman to finish."
+}
+
+# pkg_install PACKAGE...: real package names. Installed packages stay as they are.
+pkg_install() {
+  pkg_refresh
+  local missing=() p
+  for p in "$@"; do pkg_installed "$p" || missing+=("$p"); done
+  ((${#missing[@]})) || return 0
+  local log rc=0
+  log=$(mktemp)
+  case "$PKG" in
+    apt) apt-get -o DPkg::Lock::Timeout=300 install -y -qq --no-upgrade "${missing[@]}" >"$log" 2>&1 || rc=$? ;;
+    # No --allowerasing: dnf must not remove other packages (podman, runc...) to make room.
+    dnf) dnf install -y -q "${missing[@]}" >"$log" 2>&1 || rc=$? ;;
+    pacman)
+      pacman_wait
+      pacman -S --needed --noconfirm "${missing[@]}" >"$log" 2>&1 || rc=$?
+      ((rc == 0)) || { tail -5 "$log" >&2; rm -f "$log"; die "pacman cannot install ${missing[*]} (see above). If it says 'not found' or 404, the package lists are old: run 'pacman -Syu' (full upgrade) yourself, then run this script again."; }
+      ;;
+  esac
+  if ((rc != 0)); then
+    note "Could not install: ${missing[*]}"
+    tail -8 "$log" >&2
+    rm -f "$log"
+    return 1
+  fi
+  rm -f "$log"
+  changed "Installed packages: ${missing[*]}"
+}
+pkg_installed() {
+  case "$PKG" in
+    apt) [[ "$(dpkg-query -W -f '${Status}' "$1" 2>/dev/null || true)" == "install ok installed" ]] ;;
+    dnf) rpm -q --whatprovides "$1" >/dev/null 2>&1 ;;
+    pacman) pacman -Qq "$1" >/dev/null 2>&1 ;;
+  esac
+}
+pkg_available() {
+  pkg_refresh
+  case "$PKG" in
+    apt) [[ -n "$(apt-cache policy "$1" 2>/dev/null | awk '/Candidate:/ && $2 != "(none)" {print $2}')" ]] ;;
+    dnf) dnf -q info "$1" >/dev/null 2>&1 ;;
+    pacman) pacman -Si "$1" >/dev/null 2>&1 ;;
+  esac
+}
+# pkg_first CANDIDATE...: install the first package that exists. -> REPLY (empty if none)
+pkg_first() {
+  local p
+  REPLY=""
+  for p in "$@"; do
+    if pkg_installed "$p" || pkg_available "$p"; then pkg_install "$p" && { REPLY="$p"; return 0; }; fi
+  done
+  return 0
+}
+
+# Names of the same thing in each family.
+pkgs_base() { case "$PKG" in apt) echo git curl openssl ca-certificates iproute2 tar ;; dnf) echo git curl openssl ca-certificates iproute tar ;; pacman) echo git curl openssl ca-certificates iproute2 tar ;; esac; }
+pkgs_build() { case "$PKG" in apt) echo python3 make g++ ;; dnf) echo python3 make gcc-c++ ;; pacman) echo python make gcc ;; esac; }
+pkgs_xz() { case "$PKG" in apt) echo xz-utils ;; *) echo xz ;; esac; }
+pkgs_certbot() { case "$PKG" in apt | dnf) echo certbot python3-certbot-nginx ;; pacman) echo certbot certbot-nginx ;; esac; }
+nologin_shell() { command -v nologin 2>/dev/null || echo /usr/sbin/nologin; }
+
+# Add a package repository file. Repositories that exist are not changed.
+add_repo_file() {
+  local url="$1" dest="$2"
+  [[ -f "$dest" ]] && return 0
+  curl -fsSL "$url" -o "$dest" || die "Cannot download $url."
+  changed "Added package repository $dest"
+  PKG_FRESH=0
+}
+
+# ---------------------------------------------------------------------------
+# Firewall: ufw or firewalld. The script only adds rules. It never turns a firewall on or off.
+# ---------------------------------------------------------------------------
+firewalld_active() { command -v firewall-cmd >/dev/null && [[ "$(firewall-cmd --state 2>/dev/null || true)" == running ]]; }
+# firewalld: write the rule to the saved config and to the running config. No --reload: on some
+# Docker versions a reload removes the rules of Docker.
+fwd() { firewall-cmd -q --permanent "$@" && firewall-cmd -q "$@"; }
+fw_name() { if ufw_active; then echo ufw; elif firewalld_active; then echo firewalld; fi; }
+fw_open_web() {
+  if ufw_active; then
+    ufw allow 80/tcp >/dev/null && ufw allow 443/tcp >/dev/null && changed "ufw: allowed 80/tcp and 443/tcp"
+  elif firewalld_active; then
+    fwd --add-service=http && fwd --add-service=https && changed "firewalld: allowed http and https"
+  fi
+  return 0
+}
+# fw_allow_from SUBNET ADDRESS PORT: let a Docker network reach a port on the host.
+fw_allow_from() {
+  if ufw_active; then
+    ufw allow from "$1" to "$2" port "$3" proto tcp >/dev/null && changed "ufw: allowed $1 to $2 port $3"
+  elif firewalld_active; then
+    local zone=docker
+    firewall-cmd -q --permanent --info-zone=docker >/dev/null 2>&1 || zone=$(firewall-cmd --get-default-zone)
+    fwd --zone="$zone" --add-rich-rule="rule family=ipv4 source address=$1 destination address=$2 port port=$3 protocol=tcp accept" \
+      && changed "firewalld ($zone): allowed $1 to $2 port $3"
+  fi
+  return 0
+}
+
+# ---------------------------------------------------------------------------
+# SELinux (Fedora, RHEL): nginx and Caddy need a switch to connect to the app.
+# ---------------------------------------------------------------------------
+selinux_enforcing() { command -v getenforce >/dev/null && [[ "$(getenforce 2>/dev/null)" == Enforcing ]]; }
+selinux_allow_proxy() {
+  selinux_enforcing || return 0
+  # Caddy is confined only on some systems. Look at the SELinux type of its process.
+  if [[ "$PROXY" == caddy ]] && svc_active caddy \
+    && [[ "$(ps -eo label=,comm= 2>/dev/null | awk '$2 == "caddy" {print $1; exit}')" != *httpd_t* ]]; then
+    return 0
+  fi
+  [[ "$(getsebool httpd_can_network_connect 2>/dev/null || true)" == *" on" ]] && return 0
+  ask_change "SELinux" "SELinux stops web servers from opening connections. ${PROXY} must connect to the app on 127.0.0.1.
+The script sets the SELinux boolean httpd_can_network_connect to on." \
+    || die "SELinux not changed. Run 'setsebool -P httpd_can_network_connect 1', then run again."
+  setsebool -P httpd_can_network_connect 1
+  changed "SELinux: httpd_can_network_connect on"
+}
+
+# ---------------------------------------------------------------------------
 # Existing installs
 # ---------------------------------------------------------------------------
 is_zerodot_dir() { [[ -f "$1/docker-compose.yml" && -f "$1/apps/web/package.json" ]] && grep -q '"@zerodot/web"' "$1/apps/web/package.json"; }
+# An install, not only a copy of the code (a developer clone has no .env and no state file).
+is_zerodot_install() { is_zerodot_dir "$1" && [[ -f "$1/$STATE_FILE" || -f "$1/.env" ]]; }
 
 # state_get DIR KEY. Reads .zerodot-install, else guesses from .env.
 state_get() {
@@ -163,6 +507,7 @@ state_get() {
     case "$key" in
       DOMAIN) value=$(grep -m1 '^ZERODOT_BASE_URL=' "$dir/.env" 2>/dev/null | cut -d= -f2- | sed -E 's|^https?://||; s|/.*$||' || true) ;;
       NAME) value=$(basename "$dir") ;;
+      SCHEME) value=$(grep -m1 '^ZERODOT_BASE_URL=' "$dir/.env" 2>/dev/null | sed -nE 's#^ZERODOT_BASE_URL=(https?)://.*#\1#p' || true); value="${value:-https}" ;;
       MODE)
         if unit_exists "$(basename "$dir")-api.service"; then value=native; else value=docker; fi
         ;;
@@ -185,7 +530,7 @@ scan_installs() {
     real=$(readlink -f "$d")
     [[ "$seen" == *" $real "* ]] && continue
     seen="$seen$real "
-    if is_zerodot_dir "$real"; then
+    if is_zerodot_install "$real"; then
       INSTALLS+=("$real")
       for k in WEB_PORT API_PORT WORKER_PORT SANDBOX_PORT PORT; do
         p=$(state_get "$real" "$k")
@@ -220,26 +565,57 @@ PG_STATE=none; PG_VERNUM=0; PG_PORT=5432
 RD_STATE=none; RD_CLI=""; RD_VERSION=""; RD_POLICY=""; RD_AUTH=0
 
 check_os() {
+  local id like
   # Read it in a subshell: the file sets NAME, which is also the name of the instance.
   if [[ -r /etc/os-release ]]; then
     OS_ID=$(. /etc/os-release && echo "${ID:-}")
     OS_VER=$(. /etc/os-release && echo "${VERSION_ID:-0}")
+    like=$(. /etc/os-release && echo "${ID_LIKE:-}")
   fi
-  command -v apt-get >/dev/null || { bad "No apt-get. This script supports Ubuntu and Debian."; return; }
-  case "$OS_ID" in
+  id="$OS_ID"
+  if command -v apt-get >/dev/null; then PKG=apt
+  elif command -v dnf >/dev/null; then PKG=dnf
+  elif command -v pacman >/dev/null; then PKG=pacman
+  fi
+  case " $id $like " in
+    *" ubuntu "* | *" debian "*) OS_FAMILY=debian ;;
+    *" fedora "*) [[ "$id" == fedora ]] && OS_FAMILY=fedora || OS_FAMILY=rhel ;;
+    *" rhel "* | *" centos "*) OS_FAMILY=rhel ;;
+    *" arch "*) OS_FAMILY=arch ;;
+  esac
+  case "$id" in
     ubuntu) if ver_ge "$OS_VER" 22.04; then ok "Ubuntu $OS_VER"; else bad "Ubuntu $OS_VER is too old. Use 22.04 or newer."; fi ;;
     debian) if ver_ge "$OS_VER" 12; then ok "Debian $OS_VER"; else bad "Debian $OS_VER is too old. Use 12 or newer."; fi ;;
-    *) note "$OS_ID is not tested. Ubuntu 22.04+ and Debian 12+ are." ;;
+    fedora) if ver_ge "$OS_VER" 40; then ok "Fedora $OS_VER"; else bad "Fedora $OS_VER is too old. Use 40 or newer."; fi ;;
+    rhel | rocky | almalinux | centos | ol)
+      if ver_ge "${OS_VER%%.*}" 9; then ok "$id $OS_VER"; else bad "$id $OS_VER is too old. Use version 9 or newer."; fi ;;
+    arch) ok "Arch Linux" ;;
+    *)
+      if [[ -n "$OS_FAMILY" ]]; then note "$id is not tested. It is like $OS_FAMILY, so the script treats it as $OS_FAMILY."
+      else bad "$id is not supported. Use Ubuntu 22.04+, Debian 12+, Fedora 40+, RHEL/Rocky/Alma 9+ or Arch."; fi
+      ;;
   esac
+  [[ -n "$PKG" && -n "$OS_FAMILY" ]] || bad "No supported package manager (apt, dnf or pacman)."
   ARCH=$(uname -m)
   case "$ARCH" in
     x86_64 | aarch64) ok "CPU type $ARCH" ;;
     *) bad "CPU type $ARCH is not supported (x86_64 or aarch64)." ;;
   esac
-  command -v systemctl >/dev/null && [[ -d /run/systemd/system ]] && ok "systemd" || note "No systemd. Native mode and Caddy need it."
+  if command -v systemctl >/dev/null && [[ -d /run/systemd/system ]]; then ok "systemd"; else bad "No systemd. The script needs systemd (services, Caddy, nginx, Docker)."; fi
+  command -v ss >/dev/null || note "No 'ss' command (iproute2). The script sees used ports, but not which program uses them."
   VIRT=$(systemd-detect-virt 2>/dev/null || true)
   [[ -n "$VIRT" ]] || VIRT=none
+  if selinux_enforcing; then ok "SELinux is enforcing (the script asks before it changes a setting)"; fi
   return 0
+}
+
+# The code comes from GitHub and the images from GHCR. Neither has IPv6.
+check_network() {
+  if ! command -v curl >/dev/null; then note "No curl yet (the script installs it). Network not checked."; return; fi
+  if curl -fsI --max-time 8 https://github.com >/dev/null 2>&1; then ok "github.com can be reached"
+  else bad "github.com cannot be reached. On an IPv6-only server, turn on NAT64/DNS64 or add IPv4."; fi
+  if curl -sI --max-time 8 https://ghcr.io/v2/ >/dev/null 2>&1; then ok "ghcr.io can be reached"
+  else note "ghcr.io cannot be reached. Docker mode then builds the images here (10 minutes, 4 GB RAM)."; fi
 }
 
 check_resources() {
@@ -265,18 +641,28 @@ check_resources() {
   fi
 }
 
+PORT_OWNER=""   # the program on port 80 or 443, empty when both are free
 check_ports() {
   local who p
   for p in 80 443; do
     if port_in_use "$p"; then
       who=$(listener "$p")
-      if [[ "$who" == "caddy" ]]; then
-        ok "Port $p is used by Caddy (good, the script adds a site to it)"
-      else
-        note "Port $p is used by ${who:-another program}. Caddy cannot start next to it."
-        PROXY_FOREIGN=1
-        tip "Port $p is taken by ${who:-another program}: the script will not install Caddy. Add a proxy rule to ${who:-it} by hand (the script prints the upstream)."
-      fi
+      who="${who:-unknown}"
+      # Caddy or nginx that systemd does not run (by hand, a panel, a container): not ours to change.
+      if [[ "$who" == caddy || "$who" == nginx ]] && ! svc_active "$who"; then who="$who (not a systemd service)"; fi
+      [[ -n "$PORT_OWNER" ]] || PORT_OWNER="$who"
+      case "$who" in
+        caddy) ok "Port $p is used by Caddy (the script can add a site to it)" ;;
+        nginx) ok "Port $p is used by nginx (the script can add a site to it: --proxy nginx)" ;;
+        docker-proxy)
+          note "Port $p is used by a container (Traefik, Nginx Proxy Manager, Caddy in Docker...)."
+          tip "Port $p belongs to a proxy in Docker: use --proxy none and add the upstream the script prints, or --proxy cloudflared."
+          ;;
+        *)
+          note "Port $p is used by $who. Neither Caddy nor nginx can start next to it."
+          tip "Port $p is taken by $who: use --proxy none (add the rule by hand) or --proxy cloudflared."
+          ;;
+      esac
     else
       ok "Port $p is free"
     fi
@@ -290,8 +676,16 @@ check_docker() {
   fi
   HAS_DOCKER=1
   local dv cv
+  if [[ "$(docker --version 2>/dev/null || true)" == *[Pp]odman* ]]; then
+    bad "'docker' is Podman (podman-docker). Zerodot needs Docker Engine. Use --native, or install Docker CE."
+    return
+  fi
   dv=$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)
-  if [[ -z "$dv" ]]; then note "Docker is installed but the service does not answer."; return; fi
+  if [[ -z "$dv" ]]; then
+    note "Docker is installed but the service does not answer."
+    tip "Start Docker (systemctl start docker) and run again. The script does not start it: that also starts your other containers."
+    return
+  fi
   cv=$(docker compose version --short 2>/dev/null | sed 's/^v//' || true)
   if [[ -z "$cv" ]]; then
     bad "Docker $dv has no Compose v2. Update Docker."
@@ -310,6 +704,8 @@ detect_postgres() {
   if port_in_use 5432 || [[ -S /var/run/postgresql/.s.PGSQL.5432 ]]; then
     PG_STATE=running
   elif command -v pg_lsclusters >/dev/null && [[ -n "$(pg_lsclusters -h 2>/dev/null)" ]]; then
+    PG_STATE=installed
+  elif command -v postgres >/dev/null || [[ -f /var/lib/pgsql/data/PG_VERSION || -f /var/lib/postgres/data/PG_VERSION ]]; then
     PG_STATE=installed
   elif command -v psql >/dev/null; then
     PG_STATE=client
@@ -336,7 +732,10 @@ report_postgres() {
         tip "Native mode needs root access to Postgres. Set DATABASE_URL to use your own database."
       fi
       ;;
-    installed) note "Postgres is installed but not running." ;;
+    installed)
+      note "Postgres is installed but not running."
+      tip "Native mode does not start a stopped Postgres (it can be stopped on purpose). Start it, or set DATABASE_URL."
+      ;;
     client) note "Only the Postgres client (psql) is installed." ;;
     *) ok "No Postgres on this server (Docker brings one; native mode installs one)" ;;
   esac
@@ -379,25 +778,33 @@ report_redis() {
         tip "Native mode can share this Valkey/Redis, in its own database number."
       fi
       ;;
-    installed) note "Valkey/Redis is installed but not running." ;;
+    installed)
+      note "Valkey/Redis is installed but not running."
+      tip "Native mode does not start or change a stopped Valkey/Redis. Start it, or set VALKEY_URL."
+      ;;
     *) ok "No Valkey/Redis on this server (Docker brings one; native mode installs one)" ;;
   esac
 }
 
 check_other() {
   if command -v caddy >/dev/null; then ok "Caddy $(caddy version 2>/dev/null | awk '{print $1}')"; else ok "No Caddy yet (the script can install it)"; fi
-  if ufw_active; then
-    ok "Firewall (ufw) is on: the script opens 80 and 443"
-  else
-    note "No active firewall."
-    tip "Turn on a firewall: ufw allow OpenSSH && ufw allow 80 && ufw allow 443 && ufw enable"
-  fi
+  if command -v nginx >/dev/null; then ok "nginx $(nginx -v 2>&1 | sed 's#.*/##')"; fi
+  if unit_exists cloudflared.service; then ok "cloudflared runs a tunnel here (--proxy cloudflared adds to it)"; fi
+  case "$(fw_name)" in
+    ufw) ok "Firewall (ufw) is on: for Caddy or nginx the script allows 80 and 443" ;;
+    firewalld) ok "Firewall (firewalld) is on: for Caddy or nginx the script allows http and https" ;;
+    *)
+      note "No active firewall (ufw or firewalld)."
+      tip "Turn on a firewall. Allow SSH first, then 80 and 443."
+      ;;
+  esac
   if command -v node >/dev/null; then ok "Node $(node -v) found (native mode may use a private Node if it does not fit)"; fi
 }
 
 preflight() {
   say "Checking this server"
   check_os
+  check_network
   check_resources
   check_ports
   check_docker
@@ -406,7 +813,14 @@ preflight() {
   check_other
 }
 
-PROXY_FOREIGN=0
+# The proxy to use when nobody says: the one that already has the ports, else Caddy.
+default_proxy() {
+  case "$PORT_OWNER" in
+    "" | caddy) echo caddy ;;
+    nginx) echo nginx ;;
+    *) echo none ;;
+  esac
+}
 
 # ---------------------------------------------------------------------------
 # Main flow: step 1, look around
@@ -414,7 +828,29 @@ PROXY_FOREIGN=0
 if ((CHECK == 0)); then
   [[ $EUID -eq 0 ]] || die "Run as root (use sudo)."
 fi
-[[ -n "$DOMAIN" && ! "$DOMAIN" =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] && die "'$DOMAIN' is not a domain name."
+# check_domain: lower case, no scheme, no trailing dot. An IP address gets a hint.
+check_domain() {
+  DOMAIN=$(printf '%s' "$DOMAIN" | tr '[:upper:]' '[:lower:]' | sed -E 's#^https?://##; s#/.*$##; s#\.$##')
+  if [[ "$DOMAIN" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
+    # An IP address: the address question offers sslip.io (HTTPS) or plain HTTP.
+    SERVER_IP="$DOMAIN"; DOMAIN=""; ADDR="${ADDR:-nodomain}"
+    return 0
+  fi
+  [[ "$DOMAIN" == *:* ]] && die "Give the domain without a port: ${DOMAIN%%:*}"
+  [[ "$DOMAIN" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z][a-z0-9-]*[a-z0-9]$ ]] \
+    || die "'$DOMAIN' is not a domain name. Example: zerodot.example.com"
+}
+SERVER_IP=""
+[[ -z "$DOMAIN" ]] || check_domain
+if ((CHECK == 0)); then
+  # One run at a time.
+  exec 9>/run/zerodot-install.lock
+  flock -n 9 || die "Another run of install.sh is active. Wait for it to finish."
+  trap on_exit EXIT
+  # A command that fails without a message: say which one.
+  set -E
+  trap 'printf "%serror:%s this command failed (line %s): %s\n" "$R" "$N" "$LINENO" "$BASH_COMMAND" >&2' ERR
+fi
 
 init_tui
 banner
@@ -448,6 +884,7 @@ fi
 if ((CHECK)); then
   say "Result"
   printf '  Recommended mode: %s%s%s. %s\n' "$B" "$RECOMMEND" "$N" "$RECOMMEND_WHY"
+  printf '  Proxy: %s%s%s (change with --proxy caddy|nginx|cloudflared|none).\n' "$B" "$(default_proxy)" "$N"
   if ((${#SUGGEST[@]} > 0)); then
     printf '\n  Tips:\n'
     for t in "${SUGGEST[@]}"; do printf '   - %s\n' "$t"; done
@@ -518,31 +955,78 @@ if [[ "$ACTION" == update ]]; then
   NAME=$(state_get "$DIR" NAME)
   MODE=$(state_get "$DIR" MODE)
   STORED_DOMAIN=$(state_get "$DIR" DOMAIN)
+  SCHEME=$(state_get "$DIR" SCHEME)
   [[ -n "$DOMAIN" && "$DOMAIN" != "$STORED_DOMAIN" ]] && die "This install uses $STORED_DOMAIN. To use $DOMAIN, set up another instance (--new)."
   DOMAIN="$STORED_DOMAIN"
   [[ -n "$DOMAIN" ]] || die "Cannot find the domain of $DIR (no ZERODOT_BASE_URL in its .env)."
-  say "Updating $DIR ($DOMAIN, $MODE)"
+  # Installs from before these settings used Caddy (or no proxy) and the database containers.
+  STORED_PROXY=$(state_get "$DIR" PROXY)
+  PROXY="${PROXY_ARG:-${STORED_PROXY:-$(default_proxy)}}"
+  if [[ -n "$STORED_PROXY" && "$PROXY" != "$STORED_PROXY" ]]; then
+    tip "The proxy changed from $STORED_PROXY to $PROXY. The old $STORED_PROXY site for $DOMAIN stays. Remove it by hand."
+  fi
+  if [[ "$MODE" == docker ]]; then
+    for kind in PG RD; do
+      stored=$(state_get "$DIR" "${kind}_MODE"); stored="${stored:-docker}"
+      wanted="$([[ $kind == PG ]] && echo "$PG_MODE" || echo "$RD_MODE")"
+      [[ -z "$wanted" || "$wanted" == "$stored" || "$stored" == url ]] \
+        || die "This install keeps its $([[ $kind == PG ]] && echo Postgres || echo Valkey) in '$stored'. The script does not move data. See https://zerodot.io/docs/backup-and-move"
+      if [[ $kind == PG ]]; then PG_MODE="$stored"; else RD_MODE="$stored"; fi
+    done
+  fi
+  say "Updating $DIR ($DOMAIN, $MODE, proxy $PROXY)"
 else
-  if [[ -z "$DOMAIN" ]]; then
-    if ((TUI)); then
-      tui_input "Domain" "Public address of this instance.\nPoint its DNS A record to ${server_ip_hint:-this server} first.\nExample: zerodot.example.com" ""
-    else
-      ask "Domain for this instance (example: zerodot.example.com): " ""
+  # 1. Address.
+  if [[ -n "$DOMAIN" ]]; then
+    ADDR=domain
+  else
+    if [[ -z "$ADDR" || "$ADDR" == nodomain ]]; then
+      def=domain; [[ "$ADDR" == nodomain ]] && def=sslip
+      ((YES)) && [[ -z "$ADDR" ]] && die "Give a domain, or --no-domain (sslip.io with HTTPS), or --ip (plain HTTP)."
+      choose "Address" "How do people open this instance?" "$def" \
+        domain "My domain (example: zerodot.example.com). HTTPS." \
+        sslip "No domain: <server-ip>.sslip.io. HTTPS, works at once." \
+        ip "No domain: the server IP over plain HTTP. Tests only, not secure."
+      ADDR="$REPLY"
     fi
-    DOMAIN="$REPLY"
-    [[ "$DOMAIN" =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] || die "A valid domain is needed (example: zerodot.example.com)."
+    case "$ADDR" in
+      domain)
+        if ((TUI)); then
+          tui_input "Domain" "Public address of this instance.\nPoint its DNS A record to this server first.\nExample: zerodot.example.com" ""
+        else
+          ask "Domain (example: zerodot.example.com): " ""
+        fi
+        DOMAIN="$REPLY"
+        [[ -n "$DOMAIN" ]] || die "A domain is needed (example: zerodot.example.com)."
+        check_domain
+        [[ -n "$DOMAIN" ]] || die "That is an IP address. Pick a no-domain option instead."
+        ;;
+      sslip | ip)
+        SERVER_IP="${SERVER_IP:-$(public_ip)}"
+        if [[ -z "$SERVER_IP" ]]; then
+          ask "Public IPv4 address of this server: " ""
+          SERVER_IP="$REPLY"
+        fi
+        [[ "$SERVER_IP" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || die "Cannot find the public IPv4 address. Give it: install.sh <ip> --ip"
+        if [[ "$ADDR" == sslip ]]; then DOMAIN="${SERVER_IP//./-}.sslip.io"; else DOMAIN="$SERVER_IP"; SCHEME=http; fi
+        ;;
+      *) die "Unknown address choice '$ADDR'." ;;
+    esac
   fi
   for d in "${INSTALLS[@]}"; do
     [[ "$(state_get "$d" DOMAIN)" == "$DOMAIN" ]] && die "$DOMAIN is already used by $d."
   done
+
+  # 2. Name.
   if [[ -z "$NAME" ]]; then
-    if ((${#INSTALLS[@]} == 0)); then NAME=zerodot; else NAME="zerodot-${DOMAIN%%.*}"; fi
+    if ((${#INSTALLS[@]} == 0)); then NAME=zerodot; else NAME="zerodot-${DOMAIN%%.*}"; NAME="${NAME//[^a-z0-9-]/-}"; fi
     if ((TUI)); then
-      tui_input "Instance name" "Used for the folder, the services and the database.\nLower-case letters, digits and '-'." "$NAME"
+      ((YES)) || tui_input "Instance name" "Used for the folder, the services and the database.\nLower-case letters, digits and '-'." "$NAME"
+      ((YES)) || NAME="$REPLY"
     else
       ask "Name of this instance [$NAME]: " "$NAME"
+      NAME="$REPLY"
     fi
-    NAME="$REPLY"
   fi
   [[ "$NAME" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || die "Name '$NAME' is not valid. Use lower-case letters, digits and '-'."
   DIR="${DIR_ARG:-/var/www/$NAME}"
@@ -550,23 +1034,115 @@ else
     is_zerodot_dir "$DIR" && die "$DIR is already a Zerodot install. Use --update, or pick another --name."
     [[ -z "$(ls -A "$DIR" 2>/dev/null)" ]] || die "$DIR exists and is not empty."
   fi
+
+  # 3. Mode.
   if [[ -z "$MODE" ]]; then
-    if ((YES)) || ! have_tty; then
-      MODE="$RECOMMEND"
-    elif ((TUI)); then
-      d_label="Docker - own containers for Zerodot, Postgres and Valkey"
-      n_label="Native - no Docker; systemd; reuses Postgres and Valkey if found"
-      [[ "$RECOMMEND" == docker ]] && d_label="$d_label  (recommended)" || n_label="$n_label  (recommended)"
-      tui_menu "How do you want to run Zerodot?" "$RECOMMEND_WHY" docker "$d_label" native "$n_label"
-      MODE="$REPLY"
-    else
-      printf '\nHow do you want to run Zerodot?\n'
-      printf '  1) Docker   - own containers for Zerodot, Postgres and Valkey%s\n' "$([[ $RECOMMEND == docker ]] && echo '  (recommended)')"
-      printf '  2) Native   - no Docker; systemd services; reuses Postgres and Valkey on this server if found%s\n' "$([[ $RECOMMEND == native ]] && echo '  (recommended)')"
-      printf '  Why: %s\n' "$RECOMMEND_WHY"
-      ask "Choose [1/2]: " "$([[ $RECOMMEND == docker ]] && echo 1 || echo 2)"
-      case "$REPLY" in 2 | [Nn]*) MODE=native ;; *) MODE=docker ;; esac
+    d_label="Docker - containers for Zerodot (and Postgres, Valkey if you want)"
+    n_label="Native - no Docker; systemd services on this server"
+    [[ "$RECOMMEND" == docker ]] && d_label="$d_label  (recommended)" || n_label="$n_label  (recommended)"
+    choose "How do you want to run Zerodot?" "$RECOMMEND_WHY" "$RECOMMEND" docker "$d_label" native "$n_label"
+    MODE="$REPLY"
+  fi
+
+  # 4. Proxy. A tunnel needs a domain in your Cloudflare account.
+  PROXY="$PROXY_ARG"
+  if [[ -z "$PROXY" ]]; then
+    PROXY=$(default_proxy)
+    opts=(caddy "Caddy - $([[ $SCHEME == https ]] && echo 'automatic HTTPS. ' )Installed if missing"
+      nginx "nginx - a site in nginx$([[ $SCHEME == https ]] && echo ', HTTPS from certbot')")
+    [[ "$ADDR" == domain ]] && opts+=(cloudflared "Cloudflare Tunnel - no open ports, HTTPS from Cloudflare")
+    opts+=(none "None - change no proxy; print the upstream for yours")
+    choose "Proxy" "Who receives the web traffic? Ports 80 and 443: ${PORT_OWNER:-free}." "$PROXY" "${opts[@]}"
+    PROXY="$REPLY"
+  fi
+  [[ "$PROXY" != cloudflared || "$ADDR" == domain ]] || die "A Cloudflare Tunnel needs a domain in your Cloudflare account."
+
+  # 5 and 6. Database and queue.
+  if [[ -n "${DATABASE_URL:-}" ]]; then
+    PG_CHOICE=url
+  else
+    opts=()
+    [[ "$MODE" == docker ]] && opts+=(docker "Own Postgres 17 container")
+    ((PG_VERNUM >= 130000)) && opts+=(host "Postgres $((PG_VERNUM / 10000)) on this server - new database and user")
+    [[ "$MODE" == native && "$PG_STATE" == none ]] && opts+=(install "Install Postgres on this server")
+    opts+=(url "Another Postgres - I give a DATABASE_URL")
+    def="${opts[0]}"
+    [[ -n "$PG_MODE" ]] && def="$PG_MODE"
+    if [[ -n "$PG_MODE" ]]; then REPLY="$PG_MODE"; else choose "Postgres" "Where does the database run?" "$def" "${opts[@]}"; fi
+    PG_CHOICE="$REPLY"
+    if [[ "$PG_CHOICE" == url ]]; then
+      ((YES)) && die "Set DATABASE_URL to use another Postgres."
+      if ((TUI)); then tui_input "DATABASE_URL" "postgres://user:password@host:5432/database?sslmode=require\nURL-encode special characters in the password." ""; else ask "DATABASE_URL: " ""; fi
+      [[ "$REPLY" == postgres://* || "$REPLY" == postgresql://* ]] || die "That is not a postgres:// URL."
+      export DATABASE_URL="$REPLY"
     fi
+  fi
+  if [[ -n "${VALKEY_URL:-}" ]]; then
+    RD_CHOICE=url
+  else
+    opts=()
+    [[ "$MODE" == docker ]] && opts+=(docker "Own Valkey 8 container")
+    [[ "$RD_STATE" == running ]] && ((RD_AUTH == 0)) && opts+=(host "Valkey/Redis ${RD_VERSION} on this server - own database number")
+    [[ "$MODE" == native && "$RD_STATE" == none ]] && opts+=(install "Install Valkey on this server")
+    opts+=(url "Another Valkey or Redis - I give a VALKEY_URL")
+    def="${opts[0]}"
+    if [[ -n "$RD_MODE" ]]; then REPLY="$RD_MODE"; else choose "Valkey" "Where does the job queue run?" "$def" "${opts[@]}"; fi
+    RD_CHOICE="$REPLY"
+    if [[ "$RD_CHOICE" == url ]]; then
+      ((YES)) && die "Set VALKEY_URL to use another Valkey."
+      if ((TUI)); then tui_input "VALKEY_URL" "redis://:password@host:6379/0  (rediss:// for TLS)" ""; else ask "VALKEY_URL: " ""; fi
+      [[ "$REPLY" == redis://* || "$REPLY" == rediss://* ]] || die "That is not a redis:// URL."
+      export VALKEY_URL="$REPLY"
+    fi
+  fi
+  if [[ "$MODE" == native && ( "$PG_CHOICE" == docker || "$RD_CHOICE" == docker ) ]]; then
+    die "--postgres docker and --valkey docker are for Docker mode. Native mode uses Postgres and Valkey on this server (or DATABASE_URL, VALKEY_URL)."
+  fi
+  if [[ "$MODE" == docker ]]; then
+    PG_MODE="$PG_CHOICE"; RD_MODE="$RD_CHOICE"
+    if [[ "$PG_MODE" == url ]] && is_local_host "$(url_host "$DATABASE_URL")"; then PG_MODE=host; fi
+    if [[ "$RD_MODE" == url ]] && is_local_host "$(url_host "$VALKEY_URL")"; then RD_MODE=host; fi
+  fi
+
+  # 7. Extras.
+  extras=()
+  if ((MEM_MB < 3900 && SWAP_MB == 0)) && [[ -z "$DO_SWAP" ]]; then
+    extras+=(swap "Add 3 GB swap (RAM is ${MEM_MB} MB; the build needs it)" on)
+  fi
+  if [[ -n "$(fw_name)" && "$PROXY" =~ ^(caddy|nginx)$ && -z "$DO_FIREWALL" ]]; then
+    extras+=(firewall "Allow ports 80 and 443 in $(fw_name)" on)
+  fi
+  if [[ "$PROXY" == nginx && "$SCHEME" == https && -z "$DO_CERTBOT" ]]; then
+    extras+=(certbot "Get a free HTTPS certificate with certbot" on)
+  fi
+  if ((${#extras[@]})); then
+    choose_many "Extras" "Pick what the script also does." "${extras[@]}"
+    [[ -n "$DO_SWAP" ]] || { chosen swap && DO_SWAP=1 || DO_SWAP=0; }
+    [[ -n "$DO_FIREWALL" ]] || { chosen firewall && DO_FIREWALL=1 || DO_FIREWALL=0; }
+    [[ -n "$DO_CERTBOT" ]] || { chosen certbot && DO_CERTBOT=1 || DO_CERTBOT=0; }
+  fi
+fi
+DO_SWAP="${DO_SWAP:-1}"; DO_FIREWALL="${DO_FIREWALL:-1}"; DO_CERTBOT="${DO_CERTBOT:-1}"
+[[ "$PROXY" =~ ^(caddy|nginx|cloudflared|none)$ ]] || die "Unknown proxy '$PROXY'."
+# Caddy and nginx need ports 80 and 443 for themselves.
+if [[ "$PROXY" == caddy || "$PROXY" == nginx ]] && [[ -n "$PORT_OWNER" && "$PORT_OWNER" != "$PROXY" ]]; then
+  die "Ports 80/443 are used by $PORT_OWNER, so $PROXY cannot use them. Use --proxy $([[ $PORT_OWNER == caddy || $PORT_OWNER == nginx ]] && echo "$PORT_OWNER" || echo none), or --proxy cloudflared."
+fi
+# Ask for the tunnel token now, before anything changes.
+if [[ "$PROXY" == cloudflared ]] && ! unit_exists cloudflared.service; then
+  if [[ -z "$TUNNEL_TOKEN" && -f "$DIR/.env" ]]; then
+    TUNNEL_TOKEN=$(grep -m1 '^ZERODOT_TUNNEL_TOKEN=' "$DIR/.env" | cut -d= -f2- || true)
+  fi
+  ask_tunnel_token
+fi
+if [[ "$MODE" == docker ]]; then
+  PG_MODE="${PG_MODE:-docker}"; RD_MODE="${RD_MODE:-docker}"
+  if [[ "$PG_MODE" == host && -z "${DATABASE_URL:-}" ]]; then
+    ((PG_VERNUM >= 130000)) || die "--postgres host needs Postgres 13+ running on this server, with access as the postgres user. Or set DATABASE_URL."
+  fi
+  if [[ "$RD_MODE" == host && -z "${VALKEY_URL:-}" ]]; then
+    [[ "$RD_STATE" == running ]] || die "--valkey host needs Valkey or Redis running on this server on port 6379. Or set VALKEY_URL."
+    ((RD_AUTH == 0)) || die "Valkey/Redis on this server needs a password. Set VALKEY_URL=redis://:PASSWORD@127.0.0.1:6379/N and run again."
   fi
 fi
 [[ "$MODE" == docker || "$MODE" == native ]] || die "Unknown mode '$MODE'."
@@ -575,26 +1151,64 @@ if [[ "$MODE" == docker && "$DOCKER_OK" == 0 && "$HAS_DOCKER" == 1 ]]; then
 fi
 DBNAME="${NAME//-/_}"
 
+# Checks that stop the run before it changes anything.
+if [[ "$MODE" == native && -z "${DATABASE_URL:-}" ]] && ! grep -qs '^DATABASE_URL=postgres.*@127\.0\.0\.1:' "$DIR/.env"; then
+  case "$PG_STATE" in
+    installed) die "Postgres is installed but stopped. The script does not start it. Start it (systemctl start postgresql), or set DATABASE_URL." ;;
+    client) die "Only the Postgres client is installed. Install the Postgres server, or set DATABASE_URL." ;;
+    running) ((PG_VERNUM > 0)) || die "Postgres runs, but the script cannot log in as the postgres user. Set DATABASE_URL to a database for Zerodot." ;;
+  esac
+fi
+if [[ "$MODE" == native && -z "${VALKEY_URL:-}" ]] && ! grep -qs '^VALKEY_URL=.*127\.0\.0\.1' "$DIR/.env"; then
+  [[ "$RD_STATE" != installed ]] || die "Valkey/Redis is installed but stopped. The script does not start or change it. Start it, or set VALKEY_URL."
+  ((RD_AUTH == 0)) || die "Valkey/Redis on this server needs a password. Set VALKEY_URL=redis://:PASSWORD@127.0.0.1:6379/N and run again."
+fi
+if [[ "$ACTION" == update && ! -f "$DIR/.env" ]]; then
+  die "$DIR has no .env. A new .env has new secret keys, and the saved credentials cannot be opened with them. Put back the old .env (from a backup), then run again."
+fi
+# A Docker volume from an old install with the same folder name holds a database with another password.
+if [[ "$MODE" == docker && "$PG_MODE" == docker && ! -f "$DIR/.env" ]] && command -v docker >/dev/null; then
+  project=$(basename "$DIR" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')
+  if [[ -n "$(docker volume ls -q --filter "name=^${project}_postgres-data\$" 2>/dev/null)" ]]; then
+    die "Docker volume ${project}_postgres-data is from an old install. It holds a database with the old password.
+Put the old .env in $DIR to use it, or pick another --name. To delete the old data: docker volume rm ${project}_postgres-data"
+  fi
+fi
+
 # ---------------------------------------------------------------------------
 # Step 3: plan
 # ---------------------------------------------------------------------------
 plan_text() {
-  printf '  Action:   %s\n  Mode:     %s\n  Name:     %s\n  Folder:   %s\n  Address:  https://%s\n' "$ACTION" "$MODE" "$NAME" "$DIR" "$DOMAIN"
+  printf '  Action:   %s\n  Mode:     %s\n  Name:     %s\n  Folder:   %s\n  Address:  %s://%s\n' "$ACTION" "$MODE" "$NAME" "$DIR" "$SCHEME" "$DOMAIN"
   if [[ "$MODE" == native ]]; then
     case "$PG_STATE" in
       external) echo "  Database: your DATABASE_URL" ;;
       running) echo "  Database: share Postgres on this server (new database '$DBNAME' and user)" ;;
-      *) echo "  Database: install Postgres from apt" ;;
+      *) echo "  Database: install Postgres (package)" ;;
     esac
     case "$RD_STATE" in
       external) echo "  Queue:    your VALKEY_URL" ;;
       running) echo "  Queue:    share Valkey/Redis on this server (own database number)" ;;
-      *) echo "  Queue:    install Valkey (or Redis) from apt" ;;
+      *) echo "  Queue:    install Valkey or Redis (package)" ;;
     esac
   else
-    echo "  Database: Postgres 17 container    Queue: Valkey 8 container"
+    case "$PG_MODE" in
+      host) echo "  Database: Postgres on this server, reached from the containers" ;;
+      url) echo "  Database: your DATABASE_URL" ;;
+      *) echo "  Database: Postgres 17 container" ;;
+    esac
+    case "$RD_MODE" in
+      host) echo "  Queue:    Valkey/Redis on this server, reached from the containers" ;;
+      url) echo "  Queue:    your VALKEY_URL" ;;
+      *) echo "  Queue:    Valkey 8 container" ;;
+    esac
   fi
-  if ((SKIP_PROXY || PROXY_FOREIGN)); then echo "  Proxy:    not changed (you add the rule)"; else echo "  Proxy:    Caddy (installed if missing)"; fi
+  case "$PROXY" in
+    caddy) echo "  Proxy:    Caddy (installed if missing)" ;;
+    nginx) echo "  Proxy:    nginx site (nginx installed if missing), HTTPS from certbot" ;;
+    cloudflared) echo "  Proxy:    Cloudflare Tunnel (no ports opened)" ;;
+    none) echo "  Proxy:    not changed (you add the rule)" ;;
+  esac
 }
 PLAN=$(plan_text)
 say "Plan"
@@ -617,34 +1231,54 @@ fi
 # Step 4: base packages, swap, firewall
 # ---------------------------------------------------------------------------
 say "Installing base packages"
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y -qq git curl openssl ca-certificates >/dev/null
+# shellcheck disable=SC2046
+pkg_install $(pkgs_base)
 
-if ((MEM_MB < 3900 && SWAP_MB == 0)); then
+# Swap. Never touches a swap file that exists. Failure is only a warning.
+add_swap() {
+  local fs
+  if [[ "$VIRT" == lxc || "$VIRT" == openvz ]]; then note "No swap: a container ($VIRT) cannot add swap."; return; fi
+  if [[ -e /swapfile ]]; then note "/swapfile exists but is off. Not touched. Turn it on with: swapon /swapfile"; return; fi
   say "Adding 3 GB swap (RAM is ${MEM_MB} MB)"
-  fallocate -l 3G /swapfile
-  chmod 600 /swapfile
-  mkswap /swapfile >/dev/null
-  swapon /swapfile
-  grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
-fi
+  fs=$(stat -f -c %T / 2>/dev/null || true)
+  if [[ "$fs" == btrfs ]]; then
+    # A swap file on btrfs must not use copy-on-write.
+    btrfs filesystem mkswapfile --size 3g /swapfile >/dev/null 2>&1 || { rm -f /swapfile; note "Cannot make a swap file on btrfs. Add swap by hand."; return; }
+  else
+    fallocate -l 3G /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=3072 status=none
+    chmod 600 /swapfile
+    mkswap /swapfile >/dev/null
+  fi
+  if swapon /swapfile 2>/dev/null; then
+    grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+    changed "Added 3 GB swap in /swapfile (and in /etc/fstab)"
+  else
+    rm -f /swapfile
+    note "swapon failed. No swap added."
+  fi
+}
+if ((MEM_MB < 3900 && SWAP_MB == 0 && DO_SWAP)); then add_swap; fi
 
-if ufw_active; then
-  ufw allow 80/tcp >/dev/null
-  ufw allow 443/tcp >/dev/null
-fi
+if [[ "$PROXY" == caddy || "$PROXY" == nginx ]] && ((DO_FIREWALL)); then fw_open_web; fi
 
 # ---------------------------------------------------------------------------
 # Step 5: code
 # ---------------------------------------------------------------------------
 say "Getting the code in $DIR"
 if [[ -d "$DIR/.git" ]]; then
-  git -C "$DIR" pull --ff-only
+  # Local changes stay. A pull that cannot fast-forward stops here and changes nothing.
+  # Native mode: the service user owns the folder. Git as root then stops ("dubious ownership"),
+  # so run it as the owner.
+  owner=$(stat -c %U "$DIR")
+  as_owner=()
+  [[ "$owner" == root ]] || as_owner=(runuser -u "$owner" -- env HOME="$DIR")
+  GIT_TERMINAL_PROMPT=0 "${as_owner[@]}" git -C "$DIR" pull --ff-only \
+    || die "git pull failed in $DIR. Local changes or another branch? See: git -C $DIR status"
 else
   mkdir -p "$(dirname "$DIR")"
   GIT_TERMINAL_PROMPT=0 git clone ${ZERODOT_BRANCH:+-b "$ZERODOT_BRANCH"} "$ZERODOT_REPO" "$DIR" \
     || die "Clone failed. Check the network and ZERODOT_REPO ($ZERODOT_REPO)."
+  changed "Cloned the code to $DIR"
 fi
 cd "$DIR"
 
@@ -671,11 +1305,18 @@ set_env_once() { grep -Eq "^${1}=.+" .env || set_env "$1" "$2"; }
 get_env() { grep -m1 "^${1}=" .env | cut -d= -f2- || true; }
 
 # Write the state early, so a run that stops half-way can continue as the same mode.
-printf 'MODE=%s\nNAME=%s\nDOMAIN=%s\n' "$MODE" "$NAME" "$DOMAIN" > "$STATE_FILE"
+write_state() {
+  {
+    printf 'MODE=%s\nNAME=%s\nDOMAIN=%s\nSCHEME=%s\nPROXY=%s\n' "$MODE" "$NAME" "$DOMAIN" "$SCHEME" "$PROXY"
+    [[ "$MODE" == docker ]] && printf 'PG_MODE=%s\nRD_MODE=%s\n' "$PG_MODE" "$RD_MODE"
+    for k in "$@"; do printf '%s=%s\n' "$k" "${!k}"; done
+  } > "$STATE_FILE"
+}
+write_state
 
 set_env_once ZERODOT_SECRET_KEY "$(openssl rand -base64 32)"
 set_env_once BETTER_AUTH_SECRET "$(openssl rand -base64 32)"
-set_env ZERODOT_BASE_URL "https://${DOMAIN}"
+set_env ZERODOT_BASE_URL "${SCHEME}://${DOMAIN}"
 set_env ZERODOT_TRUST_PROXY "true"
 
 # ===========================================================================
@@ -690,18 +1331,15 @@ docker_mode() {
   else
     # An install from before this setting. Its database was made with the password "zerodot".
     set_env_once ZERODOT_DB_PASSWORD "zerodot"
-    [[ "$(get_env ZERODOT_DB_PASSWORD)" != zerodot ]] \
+    [[ "$(get_env ZERODOT_DB_PASSWORD)" != zerodot || "$PG_MODE" != docker ]] \
       || tip "The database password is still 'zerodot'. docs/deploy-vps.md tells how to change it."
   fi
 
-  if ! command -v docker >/dev/null; then
-    say "Installing Docker"
-    curl -fsSL https://get.docker.com | sh
-  fi
+  command -v docker >/dev/null || install_docker
   docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is missing. Update Docker and run again."
   ver_ge "$(docker compose version --short | sed 's/^v//')" 2.24.0 || die "Docker Compose is older than 2.24. Update Docker."
 
-  # The proxy listens on localhost only, so only Caddy can reach it.
+  # The proxy listens on localhost only, so only the proxy on this server can reach it.
   if [[ -n "${ZERODOT_PORT:-}" ]]; then
     PORT="$ZERODOT_PORT"
   elif [[ -f docker-compose.override.yml ]] && grep -Eq '127\.0\.0\.1:[0-9]+:3000' docker-compose.override.yml; then
@@ -710,27 +1348,358 @@ docker_mode() {
     free_port 3000
     PORT="$FREE_PORT"
   fi
-  cat > docker-compose.override.yml <<CONF
-# Written by scripts/install.sh. Binds the proxy to localhost so only Caddy can reach it.
-services:
-  proxy:
-    ports: !override
-      - "127.0.0.1:${PORT}:3000"
-CONF
+
+  docker_database
+  docker_queue
+  docker_tunnel_token
+  write_override
 
   # Use the images from GHCR. Build on the server only if the pull fails.
-  if docker compose pull --quiet; then
-    say "Starting"
-    docker compose up -d
-  else
+  if ! docker compose pull --quiet; then
     say "Pull failed. Building on this server (the first build takes about 10 minutes)"
-    docker compose up -d --build
+    docker compose build
   fi
+  # Make the network first: the database on this server must allow its address.
+  docker compose up --no-start >/dev/null
+  # After a move to Postgres or Valkey outside Docker, compose no longer manages the old
+  # container. Stop it. Its data volume stays.
+  local svc ids project
+  project=$(docker compose config 2>/dev/null | sed -n 's/^name: //p' | head -1)
+  for svc in postgres valkey; do
+    [[ "$svc" == postgres && "$PG_MODE" == docker ]] && continue
+    [[ "$svc" == valkey && "$RD_MODE" == docker ]] && continue
+    ids=$(docker ps -q --filter "label=com.docker.compose.project=${project}" --filter "label=com.docker.compose.service=${svc}")
+    if [[ -n "$ids" ]]; then
+      docker stop $ids >/dev/null
+      changed "Stopped the old $svc container of ${project} (its volume ${project}_${svc}-data stays)"
+    fi
+  done
+  if [[ "$PG_MODE" == host || "$RD_MODE" == host ]]; then
+    docker_host_access
+  fi
+  [[ "$PG_MODE" == docker ]] || docker_reach postgres "$(get_env DATABASE_URL)" 5432
+  [[ "$RD_MODE" == docker ]] || docker_reach valkey "$(get_env VALKEY_URL)" 6379
+
+  say "Starting"
+  docker compose up -d --remove-orphans
 
   UPSTREAM_PORT="$PORT"
-  wait_http "http://127.0.0.1:${PORT}/" || { docker compose ps; die "The app did not start. See: docker compose logs"; }
+  wait_http "http://127.0.0.1:${PORT}/" || {
+    docker compose ps
+    docker compose logs --tail 20 api || true
+    die "The app did not start. See: cd $DIR && docker compose logs"
+  }
   CADDY_KIND="single"
-  printf 'MODE=docker\nNAME=%s\nDOMAIN=%s\nPORT=%s\n' "$NAME" "$DOMAIN" "$PORT" > "$STATE_FILE"
+  write_state PORT
+}
+
+install_docker() {
+  say "Installing Docker"
+  case "$OS_FAMILY" in
+    debian) curl -fsSL https://get.docker.com | sh ;;
+    fedora | rhel)
+      # The Docker CE repository. get.docker.com does not know Rocky and Alma.
+      add_repo_file "https://download.docker.com/linux/$([[ $OS_FAMILY == fedora ]] && echo fedora || echo centos)/docker-ce.repo" /etc/yum.repos.d/docker-ce.repo
+      pkg_install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin \
+        || die "Docker CE did not install. If dnf names a conflict with podman, buildah or runc: the script does not remove them. Remove them yourself, or use --native."
+      ;;
+    arch) pkg_install docker docker-compose docker-buildx ;;
+  esac
+  command -v docker >/dev/null || die "Docker did not install."
+  changed "Installed Docker"
+  svc_start docker
+}
+
+# Postgres for the containers: own container, the one on this server, or DATABASE_URL.
+docker_database() {
+  local url
+  case "$PG_MODE" in
+    docker) return ;;
+    url)
+      [[ -z "${DATABASE_URL:-}" ]] || set_env DATABASE_URL "$DATABASE_URL"
+      ;;
+    host)
+      if [[ -n "${DATABASE_URL:-}" ]]; then
+        set_env DATABASE_URL "$(to_docker_host "$DATABASE_URL")"
+      elif [[ "$(get_env DATABASE_URL)" != *"@host.docker.internal:"* ]]; then
+        # A new database and user, as in native mode.
+        pg_create_db
+        set_env DATABASE_URL "postgres://${DBNAME}:${PG_NEW_PASS}@host.docker.internal:${PG_PORT}/${DBNAME}"
+      else
+        ok "Database: keeping DATABASE_URL from .env"
+      fi
+      ;;
+  esac
+  url=$(get_env DATABASE_URL)
+  [[ -n "$url" ]] || die "No DATABASE_URL. Set it and run again."
+  case "$url" in *sslmode=* | *@host.docker.internal:*) ;; *) note "DATABASE_URL has no sslmode. A hosted database (RDS, Neon, Supabase) usually needs ?sslmode=require." ;; esac
+  [[ "$url" != *":6543/"* ]] || note "Port 6543 is a pooler in transaction mode on Supabase. Use the session pooler or a direct connection."
+}
+
+# Valkey for the containers: own container, the one on this server, or VALKEY_URL.
+docker_queue() {
+  case "$RD_MODE" in
+    docker) return ;;
+    url) [[ -z "${VALKEY_URL:-}" ]] || set_env VALKEY_URL "$VALKEY_URL" ;;
+    host)
+      if [[ -n "${VALKEY_URL:-}" ]]; then
+        set_env VALKEY_URL "$(to_docker_host "$VALKEY_URL")"
+      elif [[ "$(get_env VALKEY_URL)" != *"host.docker.internal"* ]]; then
+        redis_free_db
+        set_env VALKEY_URL "redis://host.docker.internal:6379/${RD_DB}"
+      else
+        ok "Queue: keeping VALKEY_URL from .env"
+      fi
+      ;;
+  esac
+  [[ -n "$(get_env VALKEY_URL)" ]] || die "No VALKEY_URL. Set it and run again."
+  [[ "$(get_env VALKEY_URL)" != *upstash* ]] || note "Upstash is a poor fit for the job queue (request limits, eviction). A normal Valkey or Redis is better."
+}
+
+# A tunnel container runs when the tunnel is new. A cloudflared on this server gets a hostname instead.
+TUNNEL_IN_DOCKER=0
+docker_tunnel_token() {
+  [[ "$PROXY" == cloudflared ]] || return 0
+  if unit_exists cloudflared.service; then return 0; fi
+  TUNNEL_IN_DOCKER=1
+  [[ -n "$TUNNEL_TOKEN" ]] || TUNNEL_TOKEN=$(get_env ZERODOT_TUNNEL_TOKEN)
+  ask_tunnel_token
+  set_env ZERODOT_TUNNEL_TOKEN "$TUNNEL_TOKEN"
+}
+
+# docker-compose.override.yml, made from the choices. Run the script again to change it.
+write_override() {
+  local s ext=0 hosts=0
+  [[ "$PG_MODE" == docker && "$RD_MODE" == docker ]] || ext=1
+  [[ "$PG_MODE" == host || "$RD_MODE" == host ]] && hosts=1
+  {
+    echo "# Written by scripts/install.sh. Run the script again to change it. Edits here are lost."
+    echo "services:"
+    echo "  proxy:"
+    echo "    ports: !override"
+    echo "      - \"127.0.0.1:${PORT}:3000\""
+    # SELinux: label the mounted Caddyfile so the container can read it.
+    if selinux_enforcing; then
+      echo "    volumes: !override"
+      echo "      - ./Caddyfile:/etc/caddy/Caddyfile:ro,z"
+    fi
+    # A profile that nobody turns on: the container is not made.
+    [[ "$PG_MODE" == docker ]] || printf '  postgres:\n    profiles: [bundled-postgres]\n'
+    [[ "$RD_MODE" == docker ]] || printf '  valkey:\n    profiles: [bundled-valkey]\n'
+    if ((ext)); then
+      for s in web api worker; do
+        echo "  $s:"
+        ((hosts)) && echo '    extra_hosts: ["host.docker.internal:host-gateway"]'
+        echo "    environment:"
+        [[ "$PG_MODE" == docker ]] || echo '      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}'
+        [[ "$RD_MODE" == docker ]] || echo '      VALKEY_URL: ${VALKEY_URL:?set VALKEY_URL}'
+        local deps=()
+        [[ "$PG_MODE" == docker ]] && deps+=("      postgres: { condition: service_healthy }")
+        [[ "$RD_MODE" == docker ]] && deps+=("      valkey: { condition: service_healthy }")
+        [[ "$s" == worker ]] && deps+=("      sandbox: { condition: service_started }")
+        if ((${#deps[@]})); then
+          echo "    depends_on: !override"
+          printf '%s\n' "${deps[@]}"
+        else
+          echo "    depends_on: !reset []"
+        fi
+      done
+    fi
+    if ((TUNNEL_IN_DOCKER)); then
+      cat <<'CONF'
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    command: [tunnel, --no-autoupdate, run]
+    environment:
+      TUNNEL_TOKEN: ${ZERODOT_TUNNEL_TOKEN:?set ZERODOT_TUNNEL_TOKEN}
+    restart: unless-stopped
+    depends_on: [proxy]
+CONF
+    fi
+  } > docker-compose.override.yml
+}
+
+# The address of the host as the containers see it (host-gateway): the docker0 bridge.
+docker_gateway() {
+  local gw=""
+  [[ -f /etc/docker/daemon.json ]] && gw=$(grep -o '"host-gateway-ip"[^,}]*' /etc/docker/daemon.json | grep -oE '[0-9]+(\.[0-9]+){3}' || true)
+  [[ -n "$gw" ]] || gw=$(ip -4 -o addr show docker0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
+  echo "${gw:-172.17.0.1}"
+}
+
+# The subnet of the default network of this compose project.
+compose_subnet() {
+  local project net
+  project=$(docker compose config 2>/dev/null | sed -n 's/^name: //p' | head -1)
+  net=$(docker network ls -q --filter "label=com.docker.compose.project=${project}" --filter "label=com.docker.compose.network=default" | head -1)
+  [[ -n "$net" ]] || return 0
+  docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$net" | tr ' ' '\n' | grep -m1 -E '^[0-9.]+/[0-9]+$' || true
+}
+
+# Postgres and Valkey on this server listen on localhost only, as a rule. The containers come
+# from the Docker network, so the services must also listen on the bridge address and let that
+# network in. Ask first: this changes services that other apps can use.
+docker_host_access() {
+  local gw subnet
+  gw=$(docker_gateway)
+  subnet=$(compose_subnet)
+  [[ -n "$subnet" ]] || die "Cannot find the Docker network of this install. Run: docker compose up --no-start, then run the script again."
+  say "Letting the containers ($subnet) reach this server ($gw)"
+  [[ "$PG_MODE" == host ]] && pg_allow_docker "$gw" "$subnet"
+  [[ "$RD_MODE" == host ]] && rd_allow_docker "$gw" "$subnet"
+  return 0
+}
+
+# pg_hba_add LINE: put LINE before the first rule (the first match wins), with a copy of the file.
+pg_hba_add() {
+  local hba="$1" line="$2"
+  grep -qxF "$line" "$hba" && return 0
+  backup "$hba"
+  awk -v add="# Added by Zerodot install.sh (${NAME})\n${line}" '!done && $0 !~ /^[[:space:]]*(#|$)/ { print add; done = 1 } { print } END { if (!done) print add }' "$BACKUP" > "$hba"
+  changed "pg_hba.conf: added '$line'"
+}
+
+pg_allow_docker() {
+  local gw="$1" subnet="$2" url listen hba enc method line user db port restart=0
+  url=$(get_env DATABASE_URL)
+  user=$(url_user "$url"); db=$(url_path "$url"); port=$(url_port "$url")
+  user="${user:-all}"; db="${db:-all}"; port="${port:-5432}"
+  detect_postgres
+  ((PG_VERNUM > 0)) || die "Cannot log in to Postgres as the postgres user. Let ${subnet} reach Postgres by hand: listen_addresses, pg_hba.conf and the firewall."
+  listen=$(pg_run -c 'show listen_addresses')
+  hba=$(pg_run -c 'show hba_file')
+  enc=$(pg_run -c 'show password_encryption')
+  method=scram-sha-256; [[ "$enc" == md5 ]] && method=md5
+  line="host ${db} ${user} ${subnet} ${method}"
+  local todo=()
+  if [[ "$listen" != "*" && ",${listen// /}," != *",${gw},"* ]]; then
+    todo+=("listen_addresses: '${listen}' -> '${listen},${gw}'. Postgres RESTARTS: other apps lose their connections for some seconds.")
+    restart=1
+  fi
+  grep -qxF "$line" "$hba" || todo+=("${hba}: add '${line}' (only this database and user, only the Docker network)")
+  [[ -n "$(fw_name)" ]] && todo+=("$(fw_name): allow ${subnet} to ${gw} port ${port}")
+  if ((${#todo[@]})); then
+    ask_change "Change Postgres" "Postgres on this server must let the Zerodot containers in:
+$(printf ' - %s\n' "${todo[@]}")
+${gw} is the Docker bridge. It is not on the internet." \
+      || die "Postgres not changed. Make these changes by hand and run again (or add --allow-host-changes):
+$(printf ' - %s\n' "${todo[@]}")"
+    if ((restart)); then
+      pg_run -c "alter system set listen_addresses = '${listen},${gw}'"
+      changed "Postgres: listen_addresses = '${listen},${gw}' (postgresql.auto.conf; undo: ALTER SYSTEM RESET listen_addresses)"
+    fi
+    pg_hba_add "$hba" "$line"
+    [[ -z "$(fw_name)" ]] || fw_allow_from "$subnet" "$gw" "$port"
+  fi
+  # At boot, the bridge address exists only after Docker starts.
+  after_docker postgresql@.service
+  after_docker postgresql.service
+  if ((restart)); then systemctl restart postgresql; sleep 3; else pg_run -c 'select pg_reload_conf()' >/dev/null; fi
+  local max
+  max=$(pg_run -c 'show max_connections' || echo 0)
+  max="${max:-0}"
+  ((max >= 150)) || note "Postgres max_connections is ${max}. One worker uses about 30, web and api 10 each. Other apps share it."
+  ok "Postgres lets the containers in"
+}
+
+# rd_check_policy CLI...: the queue loses jobs if Valkey evicts keys. Other apps can need eviction.
+rd_check_policy() {
+  local policy maxmem
+  policy=$("$@" config get maxmemory-policy 2>/dev/null | sed -n 2p | tr -d '\r')
+  maxmem=$("$@" config get maxmemory 2>/dev/null | sed -n 2p | tr -d '\r')
+  [[ "$policy" == noeviction || -z "$policy" ]] && return 0
+  if [[ "${maxmem:-0}" == 0 ]]; then
+    note "Valkey/Redis uses '$policy' but has no maxmemory, so it evicts nothing now. If someone sets maxmemory, jobs can vanish."
+    return 0
+  fi
+  ask_change "Valkey eviction" "Valkey/Redis on this server evicts keys ('$policy', maxmemory ${maxmem}). The job queue loses jobs when it does.
+The script can set 'maxmemory-policy noeviction'. Other apps that use it as a cache then get errors when memory is full." \
+    || die "Valkey/Redis not changed. Use the Valkey container (--valkey docker), another Valkey (VALKEY_URL), or set 'maxmemory-policy noeviction' yourself."
+  "$@" config set maxmemory-policy noeviction >/dev/null
+  "$@" config rewrite >/dev/null 2>&1 || note "Could not save maxmemory-policy to the Valkey config file. Add it there, or it goes back at the next restart."
+  changed "Valkey/Redis: maxmemory-policy '$policy' -> 'noeviction'"
+}
+
+rd_allow_docker() {
+  local gw="$1" subnet="$2" cli=("${RD_CLI:-redis-cli}" -h 127.0.0.1) bind major url u pw
+  detect_redis
+  # The password and user from VALKEY_URL (URL-encoded).
+  url=$(get_env VALKEY_URL); u=$(url_user "$url"); pw=$(url_pass "$url")
+  [[ -z "$pw" ]] || cli+=(--no-auth-warning -a "$(printf '%b' "${pw//%/\\x}")")
+  [[ -z "$u" ]] || cli+=(--user "$u")
+  [[ -z "$(url_port "$url")" ]] || cli+=(-p "$(url_port "$url")")
+  command -v "${cli[0]}" >/dev/null || die "No valkey-cli or redis-cli. Install one, or let ${subnet} reach Valkey by hand."
+  RD_VERSION=$("${cli[@]}" info server 2>/dev/null | tr -d '\r' | grep -E '^(valkey_version|redis_version):' | head -1 | cut -d: -f2 || true)
+  bind=$("${cli[@]}" config get bind 2>&1 | sed -n 2p | tr -d '\r')
+  # CONFIG can be renamed or turned off. Then the script cannot see or change anything.
+  [[ -n "$bind" ]] || die "Cannot read the Valkey config (CONFIG is turned off?). Add ${gw} to 'bind' by hand, or use --valkey docker."
+  major=$(printf '%s' "$RD_VERSION" | cut -d. -f1)
+  local todo=() newbind=""
+  if [[ " $bind " != *" * "* && " $bind " != *" 0.0.0.0 "* && " $bind " != *"${gw}"* ]]; then
+    # "-" = optional address (Valkey and Redis 7+): no failure when the bridge is missing.
+    ((${major:-0} >= 7)) || die "Valkey/Redis ${RD_VERSION} cannot change 'bind' while it runs. Add ${gw} to 'bind' in its config, restart it, and run again."
+    newbind="${bind} -${gw}"
+    todo+=("bind: '${bind}' -> '${newbind}' (no restart)")
+  fi
+  # With no password, protected mode (Valkey, Redis 7+) refuses all clients that are not on
+  # localhost, whatever 'bind' says. Find this before any change.
+  local pmode
+  pmode=$("${cli[@]}" config get protected-mode 2>/dev/null | sed -n 2p | tr -d '\r')
+  if [[ -z "$pw" && "$pmode" == yes ]]; then
+    todo+=("protected-mode: yes -> no (Valkey has no password; 'bind' still lets in only localhost and ${gw}). Better: give Valkey a password and set VALKEY_URL.")
+  fi
+  [[ -n "$(fw_name)" ]] && todo+=("$(fw_name): allow ${subnet} to ${gw} port 6379")
+  if ((${#todo[@]})); then
+    ask_change "Change Valkey" "Valkey/Redis on this server must let the Zerodot containers in:
+$(printf ' - %s\n' "${todo[@]}")
+${gw} is the Docker bridge. It is not on the internet." \
+      || die "Valkey/Redis not changed. Make these changes by hand and run again (or add --allow-host-changes):
+$(printf ' - %s\n' "${todo[@]}")"
+    if [[ -n "$newbind" ]]; then
+      "${cli[@]}" config set bind "$newbind" >/dev/null
+      changed "Valkey/Redis: bind '${bind}' -> '${newbind}'"
+      "${cli[@]}" config rewrite >/dev/null 2>&1 || note "Could not save 'bind' to the Valkey config file. Add -${gw} to 'bind' there, or it goes at the next restart."
+    fi
+    if [[ -z "$pw" && "$pmode" == yes ]]; then
+      "${cli[@]}" config set protected-mode no >/dev/null
+      "${cli[@]}" config rewrite >/dev/null 2>&1 || note "Could not save protected-mode to the Valkey config file."
+      changed "Valkey/Redis: protected-mode yes -> no"
+    fi
+    [[ -z "$(fw_name)" ]] || fw_allow_from "$subnet" "$gw" 6379
+  fi
+  rd_check_policy "${cli[@]}"
+  local unit
+  unit=$(redis_unit || true)
+  [[ -z "$unit" ]] || after_docker "${unit}.service"
+  ok "Valkey/Redis lets the containers in"
+}
+
+# after_docker UNIT: start UNIT after Docker at boot. Only the order; it does not need Docker.
+after_docker() {
+  local d="/etc/systemd/system/$1.d"
+  unit_exists "$1" || return 0
+  [[ -f "$d/zerodot-docker.conf" ]] && return 0
+  mkdir -p "$d"
+  printf '# Added by Zerodot install.sh: listens on the Docker bridge address, which Docker makes.\n[Unit]\nAfter=docker.service\n' > "$d/zerodot-docker.conf"
+  systemctl daemon-reload
+  changed "systemd: $1 starts after docker.service ($d/zerodot-docker.conf)"
+}
+
+# docker_reach KIND URL DEFAULT_PORT: can a container open a connection to the database?
+docker_reach() {
+  local kind="$1" url="$2" host port out
+  host=$(url_host "$url"); port=$(url_port "$url"); port="${port:-$3}"
+  local js='const [h,p,k]=process.argv.slice(1);const s=require("net").connect(+p,h);s.setTimeout(5000);
+s.on("connect",()=>{if(k==="valkey")s.write("PING\r\n");else{console.log("OK");process.exit(0)}});
+s.on("data",d=>{const t=String(d);console.log(t.startsWith("-DENIED")?"DENIED":"OK");process.exit(t.startsWith("-DENIED")?3:0)});
+s.on("timeout",()=>{console.log("TIMEOUT");process.exit(2)});s.on("error",e=>{console.log(e.code);process.exit(1)});'
+  [[ "$url" == rediss://* ]] && kind=tcp
+  out=$(docker compose run --rm --no-deps -T --entrypoint node api -e "$js" "$host" "$port" "$kind" 2>&1 | tail -1 || true)
+  case "$out" in
+    OK) ok "The containers reach $kind at ${host}:${port}" ;;
+    DENIED) die "Valkey/Redis refuses the containers (protected mode, no password). Give it a password and set VALKEY_URL, or set 'protected-mode no'." ;;
+    *) die "The containers cannot reach $kind at ${host}:${port} (${out:-no answer}). Check that it listens on the Docker bridge, and the firewall." ;;
+  esac
 }
 
 wait_http() {
@@ -764,7 +1733,8 @@ ensure_node() {
   fi
   local arch idx file sum dest
   case "$(uname -m)" in x86_64) arch=x64 ;; aarch64) arch=arm64 ;; *) die "Unsupported CPU type." ;; esac
-  apt-get install -y -qq xz-utils >/dev/null
+  # shellcheck disable=SC2046
+  pkg_install $(pkgs_xz)
   idx=$(curl -fsSL "https://nodejs.org/dist/latest-v${NODE_REQ}.x/SHASUMS256.txt")
   file=$(printf '%s\n' "$idx" | awk -v a="linux-${arch}.tar.xz" '$2 ~ a"$" {print $2}' | head -1)
   sum=$(printf '%s\n' "$idx" | awk -v f="$file" '$2 == f {print $1}')
@@ -809,26 +1779,68 @@ setup_postgres() {
   if [[ -n "$url" && "$url" == *"@127.0.0.1:"* ]]; then ok "Database: keeping DATABASE_URL from .env"; return; fi
 
   detect_postgres
-  if [[ "$PG_STATE" != running ]]; then
-    say "Installing Postgres"
-    apt-get install -y -qq postgresql >/dev/null
-    systemctl enable --now postgresql >/dev/null 2>&1 || true
-    sleep 3
+  if [[ "$PG_STATE" == none ]]; then
+    install_postgres
     detect_postgres
   fi
-  [[ "$PG_STATE" == running ]] || die "Postgres is not running. Start it and run again."
-  ((PG_VERNUM >= 130000)) || die "Postgres $((PG_VERNUM / 10000)) is too old (need 13+). Use Docker mode, or set DATABASE_URL."
+  pg_create_db
+  set_env DATABASE_URL "postgres://${DBNAME}:${PG_NEW_PASS}@127.0.0.1:${PG_PORT}/${DBNAME}"
+}
 
-  local pass
-  pass=$(openssl rand -hex 24)
+# Only when no Postgres is on the server. A data folder that exists is never set up again.
+install_postgres() {
+  say "Installing Postgres"
+  local auth=(--auth-local=peer --auth-host=scram-sha-256)
+  case "$OS_FAMILY" in
+    debian) pkg_install postgresql ;; # Debian makes and starts the cluster.
+    fedora | rhel)
+      pkg_install postgresql-server postgresql
+      if [[ ! -f /var/lib/pgsql/data/PG_VERSION ]]; then
+        PGSETUP_INITDB_OPTIONS="${auth[*]}" postgresql-setup --initdb >/dev/null
+        changed "Postgres: new data folder /var/lib/pgsql/data"
+      fi
+      ;;
+    arch)
+      pkg_install postgresql
+      if [[ ! -f /var/lib/postgres/data/PG_VERSION ]]; then
+        (cd / && runuser -u postgres -- initdb -D /var/lib/postgres/data -E UTF8 --locale=C.UTF-8 "${auth[@]}" >/dev/null)
+        changed "Postgres: new data folder /var/lib/postgres/data"
+      fi
+      ;;
+  esac
+  systemctl enable --now postgresql >/dev/null 2>&1 || true
+  changed "Postgres: service enabled and started"
+  local _
+  for _ in $(seq 1 20); do detect_postgres; [[ "$PG_STATE" == running && "$PG_VERNUM" -gt 0 ]] && return 0; sleep 1; done
+  die "Postgres did not start. See: journalctl -u postgresql -n 50"
+}
+
+# A new user and database named DBNAME on the Postgres of this server -> PG_NEW_PASS.
+PG_NEW_PASS=""
+pg_create_db() {
+  detect_postgres
+  [[ "$PG_STATE" == running ]] || die "Postgres is not running. Start it and run again."
+  ((PG_VERNUM >= 130000)) || die "Postgres $((PG_VERNUM / 10000)) is too old (need 13+). Use the Postgres container, or set DATABASE_URL."
   if [[ "$(pg_run -c "select 1 from pg_roles where rolname='${DBNAME}'")" == 1 ]]; then
     die "A Postgres user '${DBNAME}' already exists but .env has no DATABASE_URL for it. Pick another --name, or set DATABASE_URL."
   fi
-  pg_run -c "create role \"${DBNAME}\" login password '${pass}'"
+  PG_NEW_PASS=$(openssl rand -hex 24)
+  pg_run -c "create role \"${DBNAME}\" login password '${PG_NEW_PASS}'"
+  # The owner can make tables. Postgres 15+ does not let other users make tables in 'public'.
   [[ "$(pg_run -c "select 1 from pg_database where datname='${DBNAME}'")" == 1 ]] || pg_run -c "create database \"${DBNAME}\" owner \"${DBNAME}\""
-  set_env DATABASE_URL "postgres://${DBNAME}:${pass}@127.0.0.1:${PG_PORT}/${DBNAME}"
-  PGPASSWORD="$pass" psql -h 127.0.0.1 -p "$PG_PORT" -U "$DBNAME" -d "$DBNAME" -Atqc 'select 1' >/dev/null 2>&1 \
-    || die "Created the database but cannot log in over TCP. Check pg_hba.conf allows 'host ... scram-sha-256' for 127.0.0.1."
+  changed "Postgres: new user and database '${DBNAME}'"
+  if ! PGPASSWORD="$PG_NEW_PASS" psql -h 127.0.0.1 -p "$PG_PORT" -U "$DBNAME" -d "$DBNAME" -Atqc 'select 1' >/dev/null 2>&1; then
+    # Fedora and RHEL use 'ident' for 127.0.0.1. Add password lines for this user and database only.
+    local hba method=scram-sha-256
+    hba=$(pg_run -c 'show hba_file')
+    [[ "$(pg_run -c 'show password_encryption')" == md5 ]] && method=md5
+    pg_hba_add "$hba" "host ${DBNAME} ${DBNAME} 127.0.0.1/32 ${method}"
+    pg_hba_add "$hba" "host ${DBNAME} ${DBNAME} ::1/128 ${method}"
+    pg_run -c 'select pg_reload_conf()' >/dev/null
+    sleep 1
+    PGPASSWORD="$PG_NEW_PASS" psql -h 127.0.0.1 -p "$PG_PORT" -U "$DBNAME" -d "$DBNAME" -Atqc 'select 1' >/dev/null 2>&1 \
+      || die "Created the database but cannot log in over TCP. Check pg_hba.conf ($hba) for 127.0.0.1."
+  fi
   ok "Database '${DBNAME}' ready on Postgres $((PG_VERNUM / 10000))"
 }
 
@@ -847,18 +1859,20 @@ setup_valkey() {
   if [[ -n "$url" && "$url" == *"127.0.0.1"* ]]; then ok "Queue: keeping VALKEY_URL from .env"; return; fi
 
   detect_redis
-  if [[ "$RD_STATE" != running ]]; then
+  if [[ "$RD_STATE" == none ]]; then
+    # Only when no Valkey or Redis is on the server: then the config file is new and ours to set.
     say "Installing Valkey (or Redis)"
-    local pkg conf
-    for pkg in valkey-server valkey redis-server; do
-      if apt-cache show "$pkg" >/dev/null 2>&1; then
-        apt-get install -y -qq "$pkg" >/dev/null && break
-      fi
-    done
-    for conf in /etc/valkey/valkey.conf /etc/redis/redis.conf; do
+    local conf
+    case "$PKG" in
+      apt) pkg_first valkey-server valkey redis-server ;;
+      *) pkg_first valkey redis ;;
+    esac
+    [[ -n "$REPLY" ]] || die "Valkey/Redis did not install. Install one by hand or set VALKEY_URL."
+    for conf in /etc/valkey/valkey.conf /etc/redis/redis.conf /etc/redis.conf; do
       if [[ -f "$conf" ]]; then
         # The last line wins. The queue needs noeviction and a log on disk.
         printf '\n# Added by Zerodot install.sh\nmaxmemory-policy noeviction\nappendonly yes\nbind 127.0.0.1 -::1\n' >> "$conf"
+        changed "Valkey/Redis: settings added to $conf"
         break
       fi
     done
@@ -867,28 +1881,36 @@ setup_valkey() {
     [[ -n "$unit" ]] || die "Valkey/Redis did not install. Install one by hand or set VALKEY_URL."
     systemctl enable "$unit" >/dev/null 2>&1 || true
     systemctl restart "$unit"
+    changed "Valkey/Redis: service $unit enabled and started"
     sleep 2
     detect_redis
   fi
   [[ "$RD_STATE" == running ]] || die "Valkey/Redis is not running. Start it and run again."
   ((RD_AUTH == 0)) || die "Valkey/Redis on 6379 needs a password. Set VALKEY_URL=redis://:PASSWORD@127.0.0.1:6379/N and run again."
+  [[ -z "$RD_CLI" ]] || rd_check_policy "$RD_CLI" -h 127.0.0.1
 
-  # Own database number, so other apps on a shared server are not touched.
-  local n=0 c="${RD_CLI:-redis-cli}"
+  redis_free_db
+  set_env VALKEY_URL "redis://127.0.0.1:6379/${RD_DB}"
+}
+
+# Own database number, so other apps on a shared server are not touched -> RD_DB.
+RD_DB=1
+redis_free_db() {
+  local n c="${RD_CLI:-redis-cli}"
+  RD_DB=1
   if command -v "$c" >/dev/null; then
     for n in $(seq 1 15); do
-      [[ "$("$c" -h 127.0.0.1 -n "$n" dbsize 2>/dev/null | tr -d '\r')" == 0 ]] && break
+      if [[ "$("$c" -h 127.0.0.1 -n "$n" dbsize 2>/dev/null | tr -d '\r')" == 0 ]]; then RD_DB="$n"; break; fi
     done
-  else
-    n=1
   fi
-  set_env VALKEY_URL "redis://127.0.0.1:6379/${n}"
-  ok "Queue ready (Valkey/Redis database number ${n})"
+  ok "Queue ready (Valkey/Redis database number ${RD_DB})"
 }
 
 native_mode() {
   say "Checking tools for native mode"
-  apt-get install -y -qq python3 make g++ >/dev/null   # isolated-vm (the code sandbox) is a native module
+  # isolated-vm (the code sandbox) is a native module.
+  # shellcheck disable=SC2046
+  pkg_install $(pkgs_build)
   ensure_node
   ensure_pnpm
 
@@ -905,6 +1927,8 @@ native_mode() {
   }
   set_env SANDBOX_URL "http://127.0.0.1:${SANDBOX_PORT}"
   set_env_once ZERODOT_BLOB_DIR "/var/lib/${NAME}/blobs"
+  # One folder for installed node packages: web runs in apps/web, api and worker in the root.
+  set_env_once ZERODOT_NODES_DIR "/var/lib/${NAME}/nodes"
 
   say "Building (the first build takes about 10 minutes)"
   # Turborepo looks for pnpm on PATH, so the folder of the pinned pnpm goes there too.
@@ -912,13 +1936,38 @@ native_mode() {
   pnpm_dir=$(dirname "$PNPM")
   export PATH="$NODE_DIR/bin:$pnpm_dir:$PATH"
   export TURBO_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1
+  # GCC 13+ (Fedora 44 has GCC 16) does not include <cstdint> by itself. isolated-vm needs it.
+  export CXXFLAGS="${CXXFLAGS:-} -include cstdint"
   "$PNPM" install --frozen-lockfile || die "pnpm install failed. Look at the messages above."
   "$PNPM" run build || die "The build failed. Look at the messages above. Low memory is a common cause (check: free -m, dmesg | grep -i oom)."
 
-  id "$NAME" >/dev/null 2>&1 || useradd --system --home-dir "$DIR" --shell /usr/sbin/nologin "$NAME"
-  mkdir -p "$(get_env ZERODOT_BLOB_DIR)"
-  chown -R "$NAME:$NAME" "$DIR" "$(get_env ZERODOT_BLOB_DIR)"
+  if ! id "$NAME" >/dev/null 2>&1; then
+    useradd --system --user-group --home-dir "$DIR" --shell "$(nologin_shell)" "$NAME"
+    changed "Added system user $NAME"
+  fi
+  local blob nodes
+  nodes=$(get_env ZERODOT_NODES_DIR)
+  if [[ -n "$nodes" && ! -d "$nodes" ]]; then mkdir -p "$nodes"; chown "$NAME:$NAME" "$nodes"; fi
+  blob=$(get_env ZERODOT_BLOB_DIR)
+  chown -R "$NAME:$NAME" "$DIR"
+  # A blob folder that you set and that exists can hold other files: only its top gets the owner.
+  if [[ -d "$blob" && "$blob" != "/var/lib/${NAME}/blobs" ]]; then
+    chown "$NAME:$NAME" "$blob"
+  else
+    mkdir -p "$blob"
+    chown -R "$NAME:$NAME" "$blob"
+  fi
   chown "root:$NAME" .env && chmod 640 .env
+  # SELinux: systemd may not read a file with the label var_t (a new /var/www folder has it).
+  # Give this one file the label etc_t, with a rule that stays after a relabel.
+  if command -v selinuxenabled >/dev/null && selinuxenabled; then
+    command -v semanage >/dev/null || pkg_install policycoreutils-python-utils
+    if [[ "$(stat -c %C .env 2>/dev/null)" != *:etc_t:* ]]; then
+      semanage fcontext -a -t etc_t "${DIR}/\.env" 2>/dev/null || semanage fcontext -m -t etc_t "${DIR}/\.env"
+      restorecon "$DIR/.env"
+      changed "SELinux: label etc_t on $DIR/.env, so systemd can read it (undo: semanage fcontext -d '${DIR}/\.env')"
+    fi
+  fi
 
   write_units
   systemctl daemon-reload
@@ -930,10 +1979,10 @@ native_mode() {
     systemctl --no-pager status "${NAME}-web" "${NAME}-api" | tail -20 || true
     die "The app did not start. See: journalctl -u ${NAME}-api -u ${NAME}-web -n 50"
   }
+  changed "Services ${NAME}-web, -api, -worker, -sandbox installed and started"
   CADDY_KIND="split"
   UPSTREAM_PORT="$WEB_PORT"
-  printf 'MODE=native\nNAME=%s\nDOMAIN=%s\nWEB_PORT=%s\nAPI_PORT=%s\nWORKER_PORT=%s\nSANDBOX_PORT=%s\n' \
-    "$NAME" "$DOMAIN" "$WEB_PORT" "$API_PORT" "$WORKER_PORT" "$SANDBOX_PORT" > "$STATE_FILE"
+  write_state WEB_PORT API_PORT WORKER_PORT SANDBOX_PORT
   chown "$NAME:$NAME" "$STATE_FILE"
 }
 
@@ -1016,6 +2065,8 @@ After=${after} ${NAME}-api.service
 ${common}
 WorkingDirectory=${DIR}/apps/web
 EnvironmentFile=${DIR}/.env
+# The web app also sends the API paths to the API, so one port serves all (for a tunnel).
+Environment=ZERODOT_API_PORT=${API_PORT}
 ExecStart=${NODE_DIR}/bin/node ${vite} preview --host 127.0.0.1 --port ${WEB_PORT}
 
 [Install]
@@ -1028,72 +2079,316 @@ UPSTREAM_PORT=""
 if [[ "$MODE" == docker ]]; then docker_mode; else native_mode; fi
 
 # ---------------------------------------------------------------------------
-# Step 7: Caddy
+# Step 7: proxy
 # ---------------------------------------------------------------------------
-if [[ "$CADDY_KIND" == split ]]; then
-  # Same paths as the Caddyfile in the repository: the API takes these, the web app takes the rest.
-  api_paths=$(grep -m1 '@api path' Caddyfile | sed 's/^[[:space:]]*@api path //')
-  block="${DOMAIN} {
-	encode gzip
-	@api path ${api_paths}
-	handle @api {
-		reverse_proxy 127.0.0.1:${API_PORT} {
-			flush_interval -1
-		}
-	}
-	handle {
-		reverse_proxy 127.0.0.1:${WEB_PORT}
-	}
-}"
-else
-  block="${DOMAIN} {
-	encode gzip
-	reverse_proxy 127.0.0.1:${UPSTREAM_PORT} {
-		flush_interval -1
-	}
-}"
-fi
+# API paths, from the Caddyfile in the repository: the API takes these, the web app takes the rest.
+api_paths=$(grep -m1 '@api path' Caddyfile | sed 's/^[[:space:]]*@api path //')
 
-if ((SKIP_PROXY || PROXY_FOREIGN)); then
-  say "Proxy: not changed"
-  printf 'Add this to your reverse proxy (Caddy syntax shown):\n\n%s\n\n' "$block"
-else
-  if ! command -v caddy >/dev/null; then
-    say "Installing Caddy"
-    apt-get install -y -qq debian-keyring debian-archive-keyring apt-transport-https gnupg >/dev/null
-    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' > /etc/apt/sources.list.d/caddy-stable.list
-    apt-get update -qq
-    apt-get install -y -qq caddy >/dev/null
-  fi
-  if [[ -f "$CADDYFILE" ]] && grep -Eq "^${DOMAIN//./\\.}[[:space:]]*(,|\{)" "$CADDYFILE"; then
-    say "Caddy already has a block for ${DOMAIN}. Left as is."
+caddy_block() {
+  # Plain HTTP: the http:// prefix stops Caddy from getting a certificate.
+  local site="$DOMAIN"
+  [[ "$SCHEME" == http ]] && site="http://$DOMAIN"
+  if [[ "$CADDY_KIND" == split ]]; then
+    printf '%s {\n\tencode gzip\n\t@api path %s\n\thandle @api {\n\t\treverse_proxy 127.0.0.1:%s {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n\thandle {\n\t\treverse_proxy 127.0.0.1:%s\n\t}\n}' \
+      "$site" "$api_paths" "$API_PORT" "$WEB_PORT"
   else
-    say "Adding ${DOMAIN} to $CADDYFILE"
-    mkdir -p /etc/caddy
-    [[ -f "$CADDYFILE" ]] && cp "$CADDYFILE" "${CADDYFILE}.bak-zerodot"
-    printf '\n%s\n' "$block" >> "$CADDYFILE"
-    if caddy validate --config "$CADDYFILE" >/dev/null 2>&1 && systemctl reload caddy; then
-      echo "Caddy reloaded."
-    else
-      # Put the old file back so the other sites keep working.
-      if [[ -f "${CADDYFILE}.bak-zerodot" ]]; then cp "${CADDYFILE}.bak-zerodot" "$CADDYFILE"; fi
-      systemctl reload caddy 2>/dev/null || true
-      die "Caddy rejected the new block. Old Caddyfile restored. Add this block by hand:
+    printf '%s {\n\tencode gzip\n\treverse_proxy 127.0.0.1:%s {\n\t\tflush_interval -1\n\t}\n}' "$site" "$UPSTREAM_PORT"
+  fi
+}
+
+nginx_block() {
+  local p loc paths
+  read -ra paths <<<"$api_paths"   # no glob: the paths hold '*'
+  cat <<CONF
+# Written by Zerodot install.sh (${NAME}). certbot adds the HTTPS part.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${DOMAIN};
+
+    client_max_body_size 100m;
+    proxy_http_version 1.1;
+    proxy_set_header Host \$host;
+    proxy_set_header X-Real-IP \$remote_addr;
+    proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto \$scheme;
+    proxy_set_header X-Forwarded-Host \$host;
+    proxy_set_header Connection "";
+    # Live event streams must not wait for a full buffer.
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+    proxy_send_timeout 1h;
+CONF
+  if [[ "$CADDY_KIND" == split ]]; then
+    for p in "${paths[@]}"; do
+      # Caddy "/x/*" is a prefix, "/x" is one path.
+      if [[ "$p" == */\* ]]; then loc="^~ ${p%\*}"; else loc="= $p"; fi
+      printf '\n    location %s {\n        proxy_pass http://127.0.0.1:%s;\n    }\n' "$loc" "$API_PORT"
+    done
+    printf '\n    location / {\n        proxy_pass http://127.0.0.1:%s;\n    }\n}\n' "$WEB_PORT"
+  else
+    printf '\n    location / {\n        proxy_pass http://127.0.0.1:%s;\n    }\n}\n' "$UPSTREAM_PORT"
+  fi
+}
+
+setup_caddy() {
+  local block
+  block=$(caddy_block)
+  command -v caddy >/dev/null || install_caddy
+  selinux_allow_proxy
+  if [[ -f "$CADDYFILE" ]] && grep -Eq "(^|[[:space:],])(https?://)?${DOMAIN//./\\.}(:[0-9]+)?[[:space:]]*(,|\{)" "$CADDYFILE"; then
+    say "Caddy already has a block for ${DOMAIN}. Left as is."
+    svc_active caddy || svc_start caddy
+    return
+  fi
+  # A Caddyfile made by hand that Caddy cannot read: do not add to it.
+  if [[ -s "$CADDYFILE" ]] && ! caddy validate --config "$CADDYFILE" >/dev/null 2>&1; then
+    die "$CADDYFILE has an error already (caddy validate). The script does not change it. Fix it, or add this block by hand:
 $block"
+  fi
+  say "Adding ${DOMAIN} to $CADDYFILE"
+  mkdir -p /etc/caddy
+  backup "$CADDYFILE"
+  printf '\n%s\n' "$block" >> "$CADDYFILE"
+  if caddy validate --config "$CADDYFILE" >/dev/null 2>&1 && svc_start caddy; then
+    changed "Caddy: added a site for ${DOMAIN} to $CADDYFILE"
+    echo "Caddy reloaded."
+  else
+    # Put the old file back so the other sites keep working.
+    if [[ -n "$BACKUP" ]]; then cp -p "$BACKUP" "$CADDYFILE"; else : > "$CADDYFILE"; fi
+    systemctl reload caddy 2>/dev/null || true
+    die "Caddy rejected the new block. Old Caddyfile restored. Add this block by hand:
+$block"
+  fi
+}
+
+install_caddy() {
+  say "Installing Caddy"
+  case "$OS_FAMILY" in
+    debian)
+      pkg_install debian-keyring debian-archive-keyring apt-transport-https gnupg
+      if [[ ! -f /etc/apt/sources.list.d/caddy-stable.list ]]; then
+        curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+        curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' > /etc/apt/sources.list.d/caddy-stable.list
+        changed "Added package repository /etc/apt/sources.list.d/caddy-stable.list"
+        PKG_FRESH=0
+      fi
+      pkg_install caddy
+      ;;
+    fedora) pkg_install caddy ;;
+    rhel)
+      if ! pkg_available caddy; then
+        ask_change "Caddy repository" "Caddy is not in the RHEL repositories. The script can turn on the Caddy COPR repository (@caddy/caddy)." \
+          || die "Caddy not installed. Use --proxy nginx, or install Caddy yourself."
+        pkg_install 'dnf-command(copr)'
+        dnf copr enable -y @caddy/caddy >/dev/null
+        changed "Turned on COPR repository @caddy/caddy"
+      fi
+      pkg_install caddy
+      ;;
+    arch) pkg_install caddy ;;
+  esac
+  command -v caddy >/dev/null || die "Caddy did not install."
+}
+
+setup_nginx() {
+  local conf link="" other
+  command -v nginx >/dev/null || { say "Installing nginx"; pkg_install nginx; }
+  selinux_allow_proxy
+  if [[ -d /etc/nginx/sites-available && -d /etc/nginx/sites-enabled ]]; then
+    conf="/etc/nginx/sites-available/${NAME}.conf"; link="/etc/nginx/sites-enabled/${NAME}.conf"
+  else
+    conf="/etc/nginx/conf.d/${NAME}.conf"
+  fi
+  if [[ -f "$conf" ]]; then
+    # certbot may have changed it. Keep it.
+    say "nginx site $conf exists. Left as is."
+  else
+    other=$(grep -rlsE "server_name[^;]*[[:space:]]${DOMAIN//./\\.}[[:space:];]" /etc/nginx/ || true)
+    if [[ -n "$other" ]]; then
+      say "nginx already has ${DOMAIN} in $(echo "$other" | head -1). Left as is."
+      printf 'Make sure it sends traffic as in this site:\n\n%s\n\n' "$(nginx_block)"
+      return
+    fi
+    # An nginx config with an error already: do not add to it.
+    if ! nginx -t >/dev/null 2>&1; then
+      die "nginx has an error already (nginx -t). The script does not change it. Fix it, or add this site by hand:
+$(nginx_block)"
+    fi
+    say "Adding nginx site $conf"
+    mkdir -p "$(dirname "$conf")"
+    nginx_block > "$conf"
+    [[ -z "$link" ]] || ln -sf "$conf" "$link"
+    nginx_include "$conf" "$link" || { rm -f "$conf" ${link:+"$link"}; die "nginx site not added. See above."; }
+    if ! nginx -t >/dev/null 2>&1; then
+      rm -f "$conf" ${link:+"$link"}
+      die "nginx rejected the new site (nginx -t). Removed it. Add this by hand:
+$(nginx_block)"
+    fi
+    changed "nginx: added site $conf"
+    svc_start nginx
+  fi
+  # HTTPS. certbot changes the site and renews the certificate on a timer.
+  if grep -q 'ssl_certificate' "$conf" 2>/dev/null; then ok "nginx site has HTTPS"; return; fi
+  if [[ "$SCHEME" == http ]]; then ok "Plain HTTP (no domain): no certificate"; return; fi
+  if ((DO_CERTBOT)); then
+    # shellcheck disable=SC2046
+    if ! pkg_install $(pkgs_certbot); then
+      note "certbot is not in the package repositories (RHEL: it is in EPEL). The site works on HTTP. Install certbot, then run: certbot --nginx -d ${DOMAIN}"
+      return
+    fi
+    if certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos --redirect \
+      ${CERTBOT_EMAIL:+-m "$CERTBOT_EMAIL"} ${CERTBOT_EMAIL:---register-unsafely-without-email}; then
+      changed "certbot: certificate for ${DOMAIN}, HTTPS added to $conf"
+      ok "HTTPS on for ${DOMAIN}"
+      certbot_timer
+    else
+      note "certbot failed (DNS not ready?). The site works on HTTP. Try later: certbot --nginx -d ${DOMAIN}"
+    fi
+  else
+    note "No HTTPS yet. Sign-in needs HTTPS. Add a certificate to $conf."
+  fi
+}
+
+# nginx_include FILE [LINK]: does nginx load the site? Arch nginx.conf loads no folder of sites:
+# ask to add an include for conf.d. Returns 1 (with a message) when the site is not loaded.
+nginx_include() {
+  local main=/etc/nginx/nginx.conf dump
+  dump=$(nginx -T 2>/dev/null || true)
+  [[ "$dump" == *"# configuration file $1:"* ]] && return 0
+  [[ -n "${2:-}" && "$dump" == *"# configuration file $2:"* ]] && return 0
+  if [[ "$1" != /etc/nginx/conf.d/* ]]; then
+    echo "nginx does not load $1. Add an include for it to $main, and run again." >&2
+    return 1
+  fi
+  if ! ask_change "nginx.conf" "$main does not load /etc/nginx/conf.d/*.conf. The script can add this line in its http { } block:
+    include /etc/nginx/conf.d/*.conf;"; then
+    echo "nginx.conf not changed. Add 'include /etc/nginx/conf.d/*.conf;' to its http block, and run again (or add --allow-host-changes)." >&2
+    return 1
+  fi
+  backup "$main"
+  sed -i -E '0,/^[[:space:]]*http[[:space:]]*\{/s//&\n    include \/etc\/nginx\/conf.d\/*.conf;  # Added by Zerodot install.sh/' "$main"
+  if ! nginx -t >/dev/null 2>&1; then
+    cp -p "$BACKUP" "$main"
+    echo "nginx rejected the include. $main restored." >&2
+    return 1
+  fi
+  changed "nginx: added 'include /etc/nginx/conf.d/*.conf;' to $main"
+}
+
+# Renewal: Debian and Fedora packages have a certbot timer. Arch does not: add one.
+certbot_timer() {
+  local t
+  for t in certbot.timer certbot-renew.timer snap.certbot.renew.timer; do
+    if unit_exists "$t"; then systemctl enable --now "$t" >/dev/null 2>&1 || true; return 0; fi
+  done
+  unit_exists zerodot-certbot-renew.timer && return 0
+  printf '[Unit]\nDescription=Renew Let'"'"'s Encrypt certificates (Zerodot install.sh)\n\n[Service]\nType=oneshot\nExecStart=%s renew --quiet --deploy-hook "systemctl reload nginx"\n' "$(command -v certbot)" \
+    > /etc/systemd/system/zerodot-certbot-renew.service
+  printf '[Unit]\nDescription=Renew certificates twice a day\n\n[Timer]\nOnCalendar=*-*-* 00,12:00:00\nRandomizedDelaySec=1h\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n' \
+    > /etc/systemd/system/zerodot-certbot-renew.timer
+  systemctl daemon-reload
+  systemctl enable --now zerodot-certbot-renew.timer >/dev/null 2>&1
+  changed "Added zerodot-certbot-renew.timer (certbot renew twice a day)"
+}
+
+install_cloudflared() {
+  say "Installing cloudflared"
+  case "$OS_FAMILY" in
+    debian)
+      if [[ ! -f /etc/apt/sources.list.d/cloudflared.list ]]; then
+        install -d -m 0755 /usr/share/keyrings
+        curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg
+        echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' > /etc/apt/sources.list.d/cloudflared.list
+        changed "Added package repository /etc/apt/sources.list.d/cloudflared.list"
+        PKG_FRESH=0
+      fi
+      pkg_install cloudflared
+      ;;
+    fedora | rhel)
+      add_repo_file https://pkg.cloudflare.com/cloudflared.repo /etc/yum.repos.d/cloudflared.repo
+      pkg_install cloudflared
+      ;;
+    arch) pkg_install cloudflared ;;
+  esac
+  command -v cloudflared >/dev/null || die "cloudflared did not install."
+}
+
+setup_cloudflared() {
+  local target
+  if [[ "$MODE" == docker ]] && ((TUNNEL_IN_DOCKER)); then
+    target="http://proxy:3000"
+    ok "Tunnel runs in the 'cloudflared' container"
+  else
+    target="http://127.0.0.1:${UPSTREAM_PORT}"
+    if unit_exists cloudflared.service; then
+      ok "cloudflared already runs on this server. Add ${DOMAIN} to its tunnel (below)."
+    else
+      [[ -n "$TUNNEL_TOKEN" ]] || TUNNEL_TOKEN=$(get_env ZERODOT_TUNNEL_TOKEN)
+      ask_tunnel_token
+      command -v cloudflared >/dev/null || install_cloudflared
+      cloudflared service install "$TUNNEL_TOKEN" >/dev/null 2>&1 || die "cloudflared service install failed. Check the token."
+      changed "cloudflared: service installed with the tunnel token"
+      ok "cloudflared service installed"
     fi
   fi
-fi
+  cat <<EOM
+
+  Last step, in the Cloudflare dashboard:
+    Zero Trust > Networks > Tunnels > your tunnel > Public hostname > Add
+      Hostname:  ${DOMAIN}
+      Service:   ${target}
+  Cloudflare makes the DNS record. Requests longer than 100 s and uploads over 100 MB stop at Cloudflare.
+EOM
+}
+
+# The port listens on 127.0.0.1 only, so a proxy in a container cannot reach it.
+none_docker_hint() {
+  if [[ "$MODE" == docker ]]; then
+    local net
+    net="$(docker compose config 2>/dev/null | sed -n 's/^name: //p' | head -1)_default"
+    printf 'A proxy in Docker (Traefik, Nginx Proxy Manager): join this network and use http://proxy:3000\n  docker network connect %s <proxy container>' "$net"
+  else
+    printf 'A proxy in Docker cannot reach 127.0.0.1 on the host. Use a proxy on the host, or --proxy cloudflared.'
+  fi
+}
+
+# Native mode: the web app also serves the API paths, so proxies with one upstream use the web port.
+if [[ "$MODE" == native && "$PROXY" != caddy && "$PROXY" != nginx ]]; then UPSTREAM_PORT="$WEB_PORT"; fi
+
+case "$PROXY" in
+  caddy) setup_caddy ;;
+  nginx) setup_nginx ;;
+  cloudflared) setup_cloudflared ;;
+  none)
+    say "Proxy: not changed"
+    cat <<EOM
+Send all traffic for ${DOMAIN} to http://127.0.0.1:${UPSTREAM_PORT}
+  - Keep the Host header, set X-Forwarded-For and X-Forwarded-Proto.
+  - Turn off response buffering (live event streams) and allow long reads (1 hour).
+  - Serve HTTPS: sign-in cookies need it.
+$(none_docker_hint)
+
+Caddy example:
+
+$(caddy_block)
+
+EOM
+    ;;
+esac
 
 # ---------------------------------------------------------------------------
-# Step 8: DNS check. Cloudflare hides the IP, so this is only a warning.
+# Step 8: DNS check, for the proxies that get a certificate here.
+# Cloudflare hides the IP, so this is only a warning.
 # ---------------------------------------------------------------------------
-server_ip=$(curl -s4 https://ifconfig.me || true)
-dns_ip=$(getent ahostsv4 "$DOMAIN" | awk 'NR==1 {print $1}' || true)
-if [[ -z "$dns_ip" ]]; then
-  note "${DOMAIN} has no DNS record yet. Add: A ${DOMAIN} ${server_ip:-<this server IP>}"
-elif [[ -n "$server_ip" && "$dns_ip" != "$server_ip" ]]; then
-  note "${DOMAIN} points to ${dns_ip}, this server is ${server_ip}. Fine if you use the Cloudflare proxy. Otherwise fix the A record."
+if [[ "$PROXY" == caddy || "$PROXY" == nginx ]] && [[ "$SCHEME" == https ]]; then
+  server_ip=$(curl -s4 --max-time 5 https://ifconfig.me || true)
+  dns_ip=$(getent ahostsv4 "$DOMAIN" | awk 'NR==1 {print $1}' || true)
+  if [[ -z "$dns_ip" ]]; then
+    note "${DOMAIN} has no IPv4 DNS record yet. Add: A ${DOMAIN} ${server_ip:-<this server IP>}"
+  elif [[ -n "$server_ip" && "$dns_ip" != "$server_ip" ]]; then
+    note "${DOMAIN} points to ${dns_ip}, this server is ${server_ip}. Fine if you use the Cloudflare proxy (SSL mode Full). Otherwise fix the A record."
+  fi
 fi
 
 say "Done"
@@ -1102,9 +2397,16 @@ if [[ "$MODE" == native ]]; then
 else
   manage="cd ${DIR} && docker compose logs -f"
 fi
+if [[ "$MODE" == docker && "$PG_MODE" != docker ]]; then
+  backup="pg_dump \"\$DATABASE_URL\" (the database is outside Docker)"
+elif [[ "$MODE" == docker ]]; then
+  backup="cd ${DIR} && docker compose exec -T postgres pg_dump -U zerodot zerodot | gzip > zerodot-\$(date +%F).sql.gz"
+else
+  backup="runuser -u postgres -- pg_dump ${DBNAME} | gzip > ${NAME}-\$(date +%F).sql.gz"
+fi
 cat <<EOM
 
-  Open:    https://${DOMAIN}
+  Open:    ${SCHEME}://${DOMAIN}
   Sign up first. The first user is the admin.
   Then turn off public signup in System > Access.
 
@@ -1113,5 +2415,10 @@ cat <<EOM
 
   Update later:  sudo bash ${DIR}/scripts/install.sh ${DOMAIN}
   Manage:        ${manage}
+  Back up:       ${backup}
+EOM
+[[ "$PROXY" != cloudflared ]] || echo "  The address works after you add the public hostname in Cloudflare (see above)."
+[[ "$PROXY" != none ]] || echo "  The address works after you add the rule to your proxy (see above)."
+cat <<EOM
 
 EOM

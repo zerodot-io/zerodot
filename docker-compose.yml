@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# Every service restarts after a crash or a reboot, unless you stop it.
 services:
   # Public entry point. /api, /hooks, /resume, /mcp and /oauth2 go to api. The rest goes to web.
   proxy:
     image: caddy:2
+    restart: unless-stopped
     ports: ["3000:3000"]
     volumes: [./Caddyfile:/etc/caddy/Caddyfile:ro]
     depends_on: [web, api]
@@ -10,6 +12,7 @@ services:
   # UI only. The sign-in session is read from the database, so web needs the same secrets as api.
   web:
     image: ghcr.io/zerodot-io/zerodot:${ZERODOT_VERSION:-latest}
+    restart: unless-stopped
     build: { context: . }
     command: [web]
     environment:
@@ -53,6 +56,7 @@ services:
   # Public API, webhooks, auth and live event streams. It keeps working when web is down.
   api:
     image: ghcr.io/zerodot-io/zerodot:${ZERODOT_VERSION:-latest}
+    restart: unless-stopped
     build: { context: . }
     command: [api]
     environment:
@@ -96,6 +100,7 @@ services:
 
   worker:
     image: ghcr.io/zerodot-io/zerodot:${ZERODOT_VERSION:-latest}
+    restart: unless-stopped
     build: { context: . }
     command: [worker]
     # More replicas = more runs at once. Each one takes ZERODOT_WORKER_CONCURRENCY runs from the
@@ -151,6 +156,7 @@ services:
 
   sandbox:
     image: ghcr.io/zerodot-io/zerodot:${ZERODOT_VERSION:-latest}
+    restart: unless-stopped
     build: { context: . }
     command: [sandbox]
     # Only the internal network, and it has no way out. No published port.
@@ -188,6 +194,7 @@ services:
 
   postgres:
     image: postgres:17
+    restart: unless-stopped
     # Each worker opens about ZERODOT_WORKER_CONCURRENCY + ZERODOT_SYSTEM_CONCURRENCY + 5
     # connections, web and api 10 each. Raise this when you add workers.
     command: ["postgres", "-c", "max_connections=${ZERODOT_DB_MAX_CONNECTIONS:-200}"]
@@ -204,6 +211,7 @@ services:
 
   valkey:
     image: valkey/valkey:8
+    restart: unless-stopped
     # With ZERODOT_VALKEY_PASSWORD, Valkey asks for the password. scripts/install.sh writes one.
     environment:
       ZERODOT_VALKEY_PASSWORD: ${ZERODOT_VALKEY_PASSWORD:-}

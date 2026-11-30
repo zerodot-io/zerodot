@@ -2,7 +2,7 @@
 
 You need:
 
-- A new Ubuntu or Debian VPS with 2 GB RAM or more.
+- A Linux server with 2 GB RAM or more and systemd: Ubuntu 22.04+, Debian 12+, Fedora 40+, RHEL, Rocky or Alma 9+, or Arch.
 - A domain name.
 
 ## Quick install
@@ -27,9 +27,10 @@ Save a copy of `ZERODOT_SECRET_KEY` from `.env` in the install folder. If you lo
 
 Before it changes anything, the script looks at the server and prints a list with ✔ (good), ! (warning) and ✘ (problem):
 
-- Operating system (Ubuntu 22.04+ or Debian 12+), CPU type, systemd.
+- Operating system, package manager (apt, dnf or pacman), CPU type, systemd and SELinux.
+- Access to github.com and ghcr.io. Neither has IPv6. An IPv6-only server needs NAT64.
 - RAM, swap and free disk space. It adds swap when RAM is low.
-- Who uses ports 80 and 443. If a program other than Caddy has them, the script does not install Caddy and prints the proxy rule for you to add.
+- Who uses ports 80 and 443. If Caddy or nginx has them, the script adds a site to it. If another program has them (for example a proxy in Docker), the script recommends `--proxy none` or `--proxy cloudflared`.
 - Docker and Docker Compose (2.24 or newer).
 - **Postgres on the server.** Version 13 or newer can be shared. The script makes a separate database and user for Zerodot and does not touch the others.
 - **Valkey or Redis on the server.** It checks the version and the `maxmemory-policy` (the job queue needs `noeviction`).
@@ -69,6 +70,94 @@ DATABASE_URL=postgres://user:pass@host:5432/zerodot VALKEY_URL=redis://host:6379
 
 Native mode runs the API, worker and sandbox on `127.0.0.1` only (`ZERODOT_BIND_HOST`). The sandbox runs user code, so it must never be reachable from the internet.
 
+## What the script does not change
+
+The script must not break other apps on the server. These rules apply:
+
+- It installs only missing packages. It does not upgrade installed packages, and it never upgrades the system. On Arch it never runs `pacman -Sy`. If the package lists are old, it stops and tells you to run `pacman -Syu`.
+- It does not remove packages. On RHEL, if Docker CE conflicts with Podman, the script stops.
+- It does not start a stopped Postgres, Valkey or Docker. They can be stopped on purpose.
+- It does not turn a firewall on or off. It only adds rules: to ufw or firewalld.
+- It does not touch a swap file that exists.
+- Before it edits a file, it makes a copy with the time in the name, for example `pg_hba.conf.bak-zerodot-20260101120000`.
+- It does not add to a Caddyfile or an nginx config that has an error already.
+- It does not change a site that exists for your domain.
+- An update without `.env` stops. A new `.env` has new keys, and the saved credentials cannot be opened with them.
+- One run at a time (`/run/zerodot-install.lock`).
+
+Every change goes to `/var/log/zerodot-install.log`. If the script stops, it prints the changes that it made. Run it again to continue.
+
+Some changes touch services that other apps can share: Postgres and Valkey settings, SELinux, `nginx.conf`, a new package repository on RHEL. For these the script asks first. With `--yes` it does not ask, and it stops before such a change. To allow them with `--yes`, add `--allow-host-changes`.
+
+## Proxy: Caddy, nginx or Cloudflare Tunnel
+
+The script asks which proxy serves HTTPS. Or give `--proxy`:
+
+| `--proxy`     | What the script does                                                                                                                                                 |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `caddy`       | Default. Installs Caddy if missing and adds a site. Caddy gets the certificate.                                                                                      |
+| `nginx`       | Installs nginx if missing and adds `/etc/nginx/sites-available/NAME.conf`. Then it asks to get a certificate with certbot. Set `CERTBOT_EMAIL` to get expiry emails. |
+| `cloudflared` | Cloudflare Tunnel. Opens no ports. Asks for the tunnel token (or set `ZERODOT_TUNNEL_TOKEN`).                                                                        |
+| `none`        | Changes no proxy. Prints the upstream address and an example. Same as `--no-proxy`.                                                                                  |
+
+Without `--proxy`, the default is the proxy that already has ports 80 and 443. If both ports are free, the default is Caddy. The script stops if you ask for Caddy or nginx and another program has the ports.
+
+If nginx already has a site for the domain, the script does not change it. It prints the settings that the site needs: `proxy_buffering off` (for live event streams), a long `proxy_read_timeout`, and the `Host` and `X-Forwarded-*` headers.
+
+### Cloudflare Tunnel
+
+1. In the Cloudflare dashboard, open **Zero Trust > Networks > Tunnels** and create a tunnel of the type **cloudflared**. Copy the token from the install command (the text after `--token`).
+2. Run the script:
+
+   ```sh
+   ZERODOT_TUNNEL_TOKEN=<token> bash install.sh zerodot.example.com --proxy cloudflared
+   ```
+
+3. In the tunnel, add a **Public hostname** for your domain. The script prints the service address:
+   - Docker mode: `http://proxy:3000`. The tunnel runs in a `cloudflared` container of this install.
+   - Native mode: `http://127.0.0.1:<web port>`. The script installs the `cloudflared` service.
+   - cloudflared already runs on the server: the script does not install a second one. Add the hostname to that tunnel, with the service `http://127.0.0.1:<port>`.
+
+Cloudflare stops requests after 100 seconds and uploads over 100 MB.
+
+In native mode the web app also sends the API paths to the API app (`ZERODOT_API_PORT` on the web service). Thus a tunnel or a proxy with one upstream needs only the web port.
+
+## Docker mode with Postgres or Valkey on the server
+
+Docker mode starts its own Postgres and Valkey containers. To use the ones that already run on the server:
+
+```sh
+bash install.sh zerodot.example.com --docker --postgres host --valkey host
+```
+
+The script asks this question when it finds Postgres 13+ or Valkey/Redis on the server. For Postgres it makes a new database and user. For Valkey it uses a free database number. The containers reach the server as `host.docker.internal`.
+
+Postgres and Valkey usually listen on `localhost` only, and the containers come from the Docker network. Before it changes anything, the script shows the list of changes and asks:
+
+- Postgres: add the Docker bridge address (usually `172.17.0.1`) to `listen_addresses` with `ALTER SYSTEM`, and add one `host` line for the Docker network of this install to `pg_hba.conf` (a copy goes to `pg_hba.conf.bak-zerodot-<time>`). A change to `listen_addresses` restarts Postgres.
+- Valkey/Redis: add the bridge address to `bind` (no restart). It saves it with `CONFIG REWRITE`. Redis 6 cannot change `bind` while it runs. The script then tells you to change it by hand.
+- Valkey/Redis eviction: the queue needs `maxmemory-policy noeviction`. If the server evicts keys, other apps can use it as a cache. The script asks before it changes the policy. If you say no, use the Valkey container.
+- ufw or firewalld: allow the Docker network to the database port.
+- systemd: start Postgres and Valkey after Docker at boot, because the bridge address exists only then.
+
+The bridge address is not on the internet. If you say no, the script prints the changes and stops. With `--yes`, it stops unless you add `--allow-host-changes`.
+
+Before the start, the script tests the connection from a container.
+
+A database on another server: set `DATABASE_URL` and `VALKEY_URL`. Docker mode uses them as they are, and does not start the containers:
+
+```sh
+DATABASE_URL='postgres://user:pass@db.example.com:5432/zerodot?sslmode=require' \
+VALKEY_URL='redis://:pass@cache.example.com:6379/0' \
+  bash install.sh zerodot.example.com --docker
+```
+
+- Encode special characters in the password (`@` is `%40`, `:` is `%3A`, `/` is `%2F`, `#` is `%23`).
+- Hosted Postgres (RDS, Neon, Supabase) usually needs `?sslmode=require`. Do not use a pooler in transaction mode (Supabase port 6543).
+- The queue needs `maxmemory-policy noeviction`. Serverless Redis (Upstash) is a poor fit.
+
+The script writes these choices to `docker-compose.override.yml` and `.zerodot-install`. An update keeps them. It does not move data between a container and the server. To move the database, see [Move the database](#move-the-database).
+
 ## Update, or another instance
 
 Run the script again. If it finds a Zerodot install, it asks:
@@ -98,7 +187,15 @@ Then run `docker compose pull && docker compose up -d`.
 
 ## All options
 
-Run `bash install.sh --help`. The main ones: `--docker`, `--native`, `--update`, `--new`, `--name`, `--dir`, `--no-proxy`, `--check`, `--yes`, `--no-tui`.
+Run `bash install.sh --help`. The main ones: `--docker`, `--native`, `--proxy`, `--postgres`, `--valkey`, `--update`, `--new`, `--name`, `--dir`, `--check`, `--yes`, `--allow-host-changes`, `--no-tui`.
+
+## Fedora, RHEL and Arch
+
+- Fedora and RHEL: the script uses dnf and firewalld. With SELinux enforcing, nginx (and a confined Caddy) need the boolean `httpd_can_network_connect`. The script asks before it sets it. In Docker mode the mounted Caddyfile gets the `z` label.
+- Fedora and RHEL use `ident` for 127.0.0.1 in `pg_hba.conf`. The script adds password lines for the Zerodot user and database only, before the other rules.
+- RHEL, Rocky, Alma: Caddy is not in the repositories. The script asks to turn on the Caddy COPR repository. certbot is in EPEL. The script does not turn on EPEL.
+- Arch: `nginx.conf` does not load `/etc/nginx/conf.d`. The script asks to add the include line. Arch has no certbot timer. The script adds `zerodot-certbot-renew.timer`.
+- A new Postgres data folder (Fedora, RHEL, Arch) uses `peer` for local and `scram-sha-256` for TCP logins.
 
 ## Manual steps
 
@@ -265,6 +362,26 @@ docker compose exec -T postgres pg_dump -U zerodot zerodot | gzip > zerodot-$(da
 ```
 
 Also keep `.env`. To restore on a new server, use the same `ZERODOT_SECRET_KEY` and `BETTER_AUTH_SECRET`.
+
+With Postgres outside Docker, run `pg_dump "$DATABASE_URL"` instead.
+
+## Move the database
+
+From the Postgres container to Postgres on the server:
+
+```sh
+cd /var/www/zerodot
+docker compose exec -T postgres pg_dump --no-owner --no-acl -U zerodot zerodot > zerodot.sql
+docker compose stop web api worker
+sudo -u postgres createuser -P zerodot_app && sudo -u postgres createdb -O zerodot_app zerodot_app
+psql -h 127.0.0.1 -U zerodot_app zerodot_app < zerodot.sql
+```
+
+Then, in `.zerodot-install`, change `PG_MODE=docker` to `PG_MODE=host`. Run the script with the new database:
+
+```sh
+DATABASE_URL='postgres://zerodot_app:<password>@127.0.0.1:5432/zerodot_app' bash scripts/install.sh --update
+```
 
 ## Notes
 
