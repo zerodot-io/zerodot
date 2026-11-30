@@ -88,7 +88,16 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
   },
-  preview: { allowedHosts: previewHosts },
+  // With ZERODOT_API_PORT set (native install), `vite preview` also sends the API paths to the
+  // API app. Then one port serves the whole app, for a proxy that cannot split paths (a tunnel).
+  preview: {
+    allowedHosts: previewHosts,
+    ...(process.env.ZERODOT_API_PORT
+      ? {
+          proxy: Object.fromEntries(apiPaths.map((path) => [path, { target: apiTarget }])),
+        }
+      : {}),
+  },
   server: {
     port: 3000,
     host: true,
