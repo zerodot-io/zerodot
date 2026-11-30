@@ -691,6 +691,7 @@ const respond: Mapper = ({ params, issues }) => {
 const mappers: Record<string, Mapper> = {
   // Triggers
   manualTrigger: () => ({ type: "trigger.manual", config: {} }),
+  start: () => ({ type: "trigger.manual", config: {} }),
   scheduleTrigger: (context) => {
     const checks: string[] = [];
     const expression = cronOfRule(context.params, checks);
@@ -788,6 +789,7 @@ const SUPPLY_PORTS: Record<string, string> = {
 };
 
 const STICKY_NOTE = "stickyNote";
+const START_NODE = "start";
 
 /** The part of a node type after the last dot, for example "httpRequest". */
 const shortType = (type: string) => type.slice(type.lastIndexOf(".") + 1);
@@ -1053,6 +1055,24 @@ function settingsOf(node: ExternalNode): Partial<GraphNode> {
   return settings;
 }
 
+type ExternalConnections = z.infer<typeof externalWorkflowSchema>["connections"];
+
+/** True when a node has at least one incoming or outgoing connection. */
+function hasConnections(connections: ExternalConnections, name: string): boolean {
+  const outgoing = connections[name];
+  if (
+    outgoing &&
+    Object.values(outgoing).some((lists) => lists.some((targets) => (targets?.length ?? 0) > 0))
+  ) {
+    return true;
+  }
+  return Object.values(connections).some((outputs) =>
+    Object.values(outputs).some((lists) =>
+      lists.some((targets) => targets?.some((target) => target.node === name) ?? false),
+    ),
+  );
+}
+
 /**
  * The zerodot graph of a workflow of the other tool, or null when the value is not one.
  * Positions start at 0, 0.
@@ -1064,7 +1084,13 @@ export function convertExternalWorkflow(
   const parsed = externalWorkflowSchema.safeParse(value);
   if (!parsed.success || !parsed.data.nodes.some((node) => node.type.includes("."))) return null;
   const workflow = parsed.data;
-  const source = workflow.nodes.filter((node) => shortType(node.type) !== STICKY_NOTE);
+  const source = workflow.nodes.filter((node) => {
+    const short = shortType(node.type);
+    if (short === STICKY_NOTE) return false;
+    // Legacy workflows carry an unused Start node alongside a real trigger; keep it only if wired.
+    if (short === START_NODE && !hasConnections(workflow.connections, node.name)) return false;
+    return true;
+  });
   if (source.length === 0) return null;
 
   const minX = Math.min(...source.map((node) => node.position?.[0] ?? 0));

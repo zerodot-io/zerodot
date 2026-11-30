@@ -867,7 +867,9 @@ export function NodeDialog({
                       aria-selected={tab === name}
                       onClick={() => setTab(name)}
                       className={cn(
-                        "-mb-px border-b-2 py-2 capitalize transition-colors duration-150",
+                        "-mb-px border-b-2 py-2 capitalize transition-colors duration-150 ease-out motion-reduce:transition-none",
+                        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                        "hover:text-foreground",
                         tab === name
                           ? "border-primary font-medium text-primary"
                           : "border-transparent text-muted-foreground",
@@ -920,7 +922,7 @@ export function NodeDialog({
                               placeholder={
                                 entry
                                   ? toolDescription({ config: graphNode.config }, entry)
-                                  : "{m.editor_tool_description_help()}"
+                                  : m.editor_tool_description_help()
                               }
                               value={graphNode.toolDescription ?? ""}
                               onChange={(event) =>

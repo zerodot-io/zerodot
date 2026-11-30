@@ -250,6 +250,60 @@ describe("convertExternalWorkflow", () => {
     assert.ok(result);
     assert.match(result.graph.nodes[0]?.notes ?? "", /names that zerodot does not know/);
   });
+
+  it("ignores an unconnected legacy start node and maps a wired one to trigger.manual", () => {
+    const ignored = convertExternalWorkflow({
+      name: "Cal.com to Telegram",
+      nodes: [
+        { name: "Start", type: `${P}start`, position: [240, 300], parameters: {} },
+        {
+          name: "Webhook",
+          type: `${P}webhook`,
+          position: [440, 300],
+          parameters: { httpMethod: "POST", path: "hook-1" },
+        },
+        { name: "Done", type: `${P}noOp`, position: [660, 300], parameters: {} },
+      ],
+      connections: {
+        Webhook: { main: [[{ node: "Done", type: "main", index: 0 }]] },
+      },
+    });
+    assert.ok(ignored);
+    assert.deepEqual(
+      ignored.graph.nodes.map((node) => node.name),
+      ["Webhook", "Done"],
+    );
+    assert.deepEqual(ignored.graph.nodes[0]?.position, { x: 0, y: 0 });
+    assert.equal(ignored.placeholders, 0);
+    assert.deepEqual(ignored.checks, []);
+
+    const wired = convertExternalWorkflow({
+      nodes: [
+        { name: "Start", type: `${P}start`, position: [0, 0], parameters: {} },
+        { name: "Done", type: `${P}noOp`, position: [200, 0], parameters: {} },
+      ],
+      connections: {
+        Start: { main: [[{ node: "Done", type: "main", index: 0 }]] },
+      },
+    });
+    assert.ok(wired);
+    assert.deepEqual(
+      wired.graph.nodes.map((node) => node.type),
+      ["trigger.manual", "flow.noop"],
+    );
+    assert.deepEqual(
+      wired.graph.edges.map((edge) => `${edge.fromPort}>${edge.toPort}`),
+      ["out>in"],
+    );
+
+    assert.equal(
+      convertExternalWorkflow({
+        nodes: [{ name: "Start", type: `${P}start`, position: [0, 0], parameters: {} }],
+        connections: {},
+      }),
+      null,
+    );
+  });
 });
 
 describe("template links", () => {
