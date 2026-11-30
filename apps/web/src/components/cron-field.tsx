@@ -2,6 +2,7 @@
 
 import { Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@zerodot/ui";
 import { CronExpressionParser } from "cron-parser";
+import { m, msg } from "../lib/i18n";
 
 type Kind =
   | "minute"
@@ -14,19 +15,27 @@ type Kind =
   | "monthly"
   | "custom";
 
-const KINDS: { value: Kind; label: string }[] = [
-  { value: "minute", label: "Every minute" },
-  { value: "5min", label: "Every 5 minutes" },
-  { value: "15min", label: "Every 15 minutes" },
-  { value: "hourly", label: "Every hour" },
-  { value: "daily", label: "Every day" },
-  { value: "weekdays", label: "Every weekday" },
-  { value: "weekly", label: "Every week" },
-  { value: "monthly", label: "Every month" },
-  { value: "custom", label: "Custom cron" },
+const KINDS: { value: Kind; labelKey: string }[] = [
+  { value: "minute", labelKey: "cron_every_minute" },
+  { value: "5min", labelKey: "cron_every_5min" },
+  { value: "15min", labelKey: "cron_every_15min" },
+  { value: "hourly", labelKey: "cron_every_hour" },
+  { value: "daily", labelKey: "cron_every_day" },
+  { value: "weekdays", labelKey: "cron_every_weekday" },
+  { value: "weekly", labelKey: "cron_every_week" },
+  { value: "monthly", labelKey: "cron_every_month" },
+  { value: "custom", labelKey: "cron_custom" },
 ];
 
-const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const DAY_KEYS = [
+  "day_sunday",
+  "day_monday",
+  "day_tuesday",
+  "day_wednesday",
+  "day_thursday",
+  "day_friday",
+  "day_saturday",
+];
 
 type Parts = { kind: Kind; minute: number; hour: number; day: number };
 
@@ -123,7 +132,7 @@ export function CronField({
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <Select
-          items={KINDS}
+          items={KINDS.map((k) => ({ value: k.value, label: msg(k.labelKey) }))}
           value={kind}
           onValueChange={(next) => {
             const k = next as Kind;
@@ -139,14 +148,14 @@ export function CronField({
           <SelectContent>
             {KINDS.map((k) => (
               <SelectItem key={k.value} value={k.value}>
-                {k.label}
+                {msg(k.labelKey)}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
         {kind === "weekly" && (
           <Select
-            items={DAYS.map((d, i) => ({ value: String(i), label: d }))}
+            items={DAY_KEYS.map((k, i) => ({ value: String(i), label: msg(k) }))}
             value={String(parts.day)}
             onValueChange={(d) => update({ day: Number(d) })}
           >
@@ -154,9 +163,9 @@ export function CronField({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {DAYS.map((d, i) => (
-                <SelectItem key={d} value={String(i)}>
-                  {d}
+              {DAY_KEYS.map((k, i) => (
+                <SelectItem key={k} value={String(i)}>
+                  {msg(k)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -166,7 +175,7 @@ export function CronField({
           <Select
             items={Array.from({ length: 28 }, (_, i) => ({
               value: String(i + 1),
-              label: `Day ${i + 1}`,
+              label: m.cron_day({ n: i + 1 }),
             }))}
             value={String(parts.day)}
             onValueChange={(d) => update({ day: Number(d) })}
@@ -199,7 +208,7 @@ export function CronField({
             at minute
             <Input
               type="number"
-              aria-label="Minute"
+              aria-label={m.cron_minute()}
               min={0}
               max={59}
               className="w-16"
@@ -217,7 +226,7 @@ export function CronField({
         placeholder="0 9 * * 1-5"
         className="font-mono"
         spellCheck={false}
-        aria-label="Cron expression"
+        aria-label={m.cron_expression()}
       />
       {error ? (
         <p className="text-xs text-destructive">{error}</p>

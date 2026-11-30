@@ -983,7 +983,7 @@ export function Editor({
     const placeholder = type === LOOP_TYPE ? newNode(NOOP_TYPE, [...nodes, node]) : null;
     if (placeholder) {
       placeholder.data.graphNode.name = uniqueName(
-        "Replace Me",
+        m.editor_replace_me(),
         [...nodes, node].map((n) => n.data.graphNode.name),
       );
       placeholder.position = { x: node.position.x + 220, y: node.position.y + 140 };
@@ -1788,9 +1788,9 @@ export function Editor({
         supplyModeConfig(entry, addSupply.port.kind) !== undefined ||
         RECOMMENDED_TOOLS.has(entry.type)
       ) {
-        return "Recommended";
+        return m.editor_group_recommended();
       }
-      return "Action in an app";
+      return m.editor_group_action_in_app();
     };
     const add = (category: string, row: AddRow) =>
       groups.set(category, [...(groups.get(category) ?? []), row]);

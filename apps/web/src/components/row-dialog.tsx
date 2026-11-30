@@ -12,6 +12,7 @@ import {
   Textarea,
 } from "@zerodot/ui";
 import { type FormEvent, useState } from "react";
+import { m } from "../lib/i18n";
 import type { Json } from "../lib/json";
 import { parseCell } from "../lib/table-values";
 import { insertRowsFn, type TableSummary } from "../server/table-fns";
@@ -57,7 +58,7 @@ export function RowDialog({
       onSaved();
       onClose();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not add the row");
+      setError(caught instanceof Error ? caught.message : m.row_could_not_add());
     } finally {
       setPending(false);
     }
@@ -67,7 +68,7 @@ export function RowDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Add a row</DialogTitle>
+          <DialogTitle>{m.row_add_row()}</DialogTitle>
         </DialogHeader>
         <form onSubmit={onSubmit} className="flex max-h-[70svh] flex-col gap-3 overflow-y-auto">
           {table.columns.map((column) => {

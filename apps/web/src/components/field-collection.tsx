@@ -25,6 +25,7 @@ import {
   Switch,
 } from "@zerodot/ui";
 import { useState } from "react";
+import { m, msg } from "../lib/i18n";
 import { ExpressionInput } from "./expression-input";
 import { ItemIconView } from "./node-icon";
 
@@ -401,7 +402,7 @@ export function FieldCollectionEditor({
         <DropdownMenu>
           <DropdownMenuTrigger render={<Button variant="outline" className="w-fit" />}>
             <HugeiconsIcon icon={PlusSignIcon} className="size-4" />
-            Add {spec.label}
+            {m.field_add({ label: spec.label })}
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
             {addable.map((g) => (
@@ -426,82 +427,82 @@ const SINGLE = new Set(["exists", "notExists", "empty", "notEmpty", "true", "fal
 
 const OPERATIONS: Record<string, [string, string][]> = {
   string: [
-    ["exists", "exists"],
-    ["notExists", "does not exist"],
-    ["empty", "is empty"],
-    ["notEmpty", "is not empty"],
-    ["equals", "is equal to"],
-    ["notEquals", "is not equal to"],
-    ["contains", "contains"],
-    ["notContains", "does not contain"],
-    ["startsWith", "starts with"],
-    ["notStartsWith", "does not start with"],
-    ["endsWith", "ends with"],
-    ["notEndsWith", "does not end with"],
-    ["regex", "matches regex"],
-    ["notRegex", "does not match regex"],
+    ["exists", "op_exists"],
+    ["notExists", "op_not_exists"],
+    ["empty", "op_is_empty"],
+    ["notEmpty", "op_is_not_empty"],
+    ["equals", "op_is_equal_to"],
+    ["notEquals", "op_is_not_equal_to"],
+    ["contains", "op_contains"],
+    ["notContains", "op_does_not_contain"],
+    ["startsWith", "op_starts_with"],
+    ["notStartsWith", "op_does_not_start_with"],
+    ["endsWith", "op_ends_with"],
+    ["notEndsWith", "op_does_not_end_with"],
+    ["regex", "op_matches_regex"],
+    ["notRegex", "op_does_not_match_regex"],
   ],
   number: [
-    ["exists", "exists"],
-    ["notExists", "does not exist"],
-    ["equals", "is equal to"],
-    ["notEquals", "is not equal to"],
-    ["gt", "is greater than"],
-    ["lt", "is less than"],
-    ["gte", "is greater than or equal to"],
-    ["lte", "is less than or equal to"],
+    ["exists", "op_exists"],
+    ["notExists", "op_not_exists"],
+    ["equals", "op_is_equal_to"],
+    ["notEquals", "op_is_not_equal_to"],
+    ["gt", "op_is_greater_than"],
+    ["lt", "op_is_less_than"],
+    ["gte", "op_is_greater_than_or_equal_to"],
+    ["lte", "op_is_less_than_or_equal_to"],
   ],
   dateTime: [
-    ["exists", "exists"],
-    ["notExists", "does not exist"],
-    ["equals", "is equal to"],
-    ["notEquals", "is not equal to"],
-    ["after", "is after"],
-    ["before", "is before"],
-    ["afterOrEquals", "is after or equal to"],
-    ["beforeOrEquals", "is before or equal to"],
+    ["exists", "op_exists"],
+    ["notExists", "op_not_exists"],
+    ["equals", "op_is_equal_to"],
+    ["notEquals", "op_is_not_equal_to"],
+    ["after", "op_is_after"],
+    ["before", "op_is_before"],
+    ["afterOrEquals", "op_is_after_or_equal_to"],
+    ["beforeOrEquals", "op_is_before_or_equal_to"],
   ],
   boolean: [
-    ["exists", "exists"],
-    ["notExists", "does not exist"],
-    ["true", "is true"],
-    ["false", "is false"],
-    ["equals", "is equal to"],
-    ["notEquals", "is not equal to"],
+    ["exists", "op_exists"],
+    ["notExists", "op_not_exists"],
+    ["true", "op_is_true"],
+    ["false", "op_is_false"],
+    ["equals", "op_is_equal_to"],
+    ["notEquals", "op_is_not_equal_to"],
   ],
   array: [
-    ["exists", "exists"],
-    ["notExists", "does not exist"],
-    ["contains", "contains"],
-    ["notContains", "does not contain"],
-    ["lengthEquals", "length equal to"],
-    ["lengthNotEquals", "length not equal to"],
-    ["lengthGt", "length greater than"],
-    ["lengthLt", "length less than"],
-    ["lengthGte", "length greater than or equal to"],
-    ["lengthLte", "length less than or equal to"],
-    ["empty", "is empty"],
-    ["notEmpty", "is not empty"],
+    ["exists", "op_exists"],
+    ["notExists", "op_not_exists"],
+    ["contains", "op_contains"],
+    ["notContains", "op_does_not_contain"],
+    ["lengthEquals", "op_length_equal_to"],
+    ["lengthNotEquals", "op_length_not_equal_to"],
+    ["lengthGt", "op_length_greater_than"],
+    ["lengthLt", "op_length_less_than"],
+    ["lengthGte", "op_length_greater_than_or_equal_to"],
+    ["lengthLte", "op_length_less_than_or_equal_to"],
+    ["empty", "op_is_empty"],
+    ["notEmpty", "op_is_not_empty"],
   ],
   object: [
-    ["exists", "exists"],
-    ["notExists", "does not exist"],
-    ["empty", "is empty"],
-    ["notEmpty", "is not empty"],
+    ["exists", "op_exists"],
+    ["notExists", "op_not_exists"],
+    ["empty", "op_is_empty"],
+    ["notEmpty", "op_is_not_empty"],
   ],
 };
 
 const TYPE_LABEL: Record<string, string> = {
-  string: "String",
-  number: "Number",
-  dateTime: "Date & Time",
-  boolean: "Boolean",
-  array: "Array",
-  object: "Object",
+  string: "type_string",
+  number: "type_number",
+  dateTime: "type_datetime",
+  boolean: "type_boolean",
+  array: "type_array",
+  object: "type_object",
 };
 
 const operatorLabel = (op: Operator) =>
-  `${TYPE_LABEL[op.type] ?? op.type}: ${OPERATIONS[op.type]?.find(([k]) => k === op.operation)?.[1] ?? op.operation}`;
+  `${msg(TYPE_LABEL[op.type] ?? op.type)}: ${msg(OPERATIONS[op.type]?.find(([k]) => k === op.operation)?.[1] ?? op.operation)}`;
 
 const blankCondition = (): Condition => ({
   id: crypto.randomUUID(),
@@ -561,10 +562,10 @@ export function ConditionsEditor({
               <SelectContent>
                 {Object.entries(OPERATIONS).map(([type, ops]) => (
                   <SelectGroup key={type}>
-                    <SelectLabel>{TYPE_LABEL[type]}</SelectLabel>
+                    <SelectLabel>{msg(TYPE_LABEL[type] ?? type)}</SelectLabel>
                     {ops.map(([operation, label]) => (
                       <SelectItem key={operation} value={`${type}:${operation}`}>
-                        {label}
+                        {label ? msg(label) : null}
                       </SelectItem>
                     ))}
                   </SelectGroup>
@@ -582,7 +583,7 @@ export function ConditionsEditor({
           </div>
           <button
             type="button"
-            aria-label="Remove condition"
+            aria-label={m.field_remove_condition()}
             onClick={() => commit({ conditions: conditions.filter((_, i) => i !== index) })}
             className="mt-2 text-muted-foreground transition-colors hover:text-foreground"
           >
@@ -617,8 +618,8 @@ export function ConditionsEditor({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="and">AND</SelectItem>
-              <SelectItem value="or">OR</SelectItem>
+              <SelectItem value="and">{m.field_and()}</SelectItem>
+              <SelectItem value="or">{m.field_or()}</SelectItem>
             </SelectContent>
           </Select>
         )}

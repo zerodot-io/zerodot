@@ -27,3 +27,9 @@ export async function changeLocale(locale: Locale): Promise<void> {
   }
   await setLocale(locale);
 }
+
+/** Call a message by key. Falls back to the key. */
+export function msg(key: string): string {
+  const fn = (m as unknown as Record<string, () => string>)[key];
+  return typeof fn === "function" ? fn() : key;
+}

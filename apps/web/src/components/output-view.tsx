@@ -31,6 +31,7 @@ import {
   TabsTrigger,
 } from "@zerodot/ui";
 import { type ReactNode, useState } from "react";
+import { m } from "../lib/i18n";
 import { extend, startDrag } from "./drag-path";
 import { JsonView } from "./json-view";
 import { Marked, SearchContext } from "./search-highlight";
@@ -303,7 +304,7 @@ export function OutputView({
             <Button
               variant="outline"
               size="xs"
-              aria-label="Search"
+              aria-label={m.ui_search()}
               aria-pressed={searching}
               onClick={() => {
                 setSearching(!searching);
@@ -323,7 +324,7 @@ export function OutputView({
                 ))}
               </TabsList>
             </Tabs>
-            <Button variant="outline" size="xs" aria-label="Copy" onClick={copy}>
+            <Button variant="outline" size="xs" aria-label={m.output_copy()} onClick={copy}>
               {copied ? (
                 <HugeiconsIcon icon={Tick02Icon} className="size-3.5" />
               ) : (
@@ -341,8 +342,8 @@ export function OutputView({
             <InputGroupInput
               autoFocus
               value={query}
-              placeholder="Search"
-              aria-label="Search items"
+              placeholder={m.ui_search()}
+              aria-label={m.output_search_items()}
               onChange={(event) => {
                 setQuery(event.target.value);
                 setPage(0);
@@ -374,7 +375,7 @@ export function OutputView({
             <Button
               variant="outline"
               size="xs"
-              aria-label="Previous page"
+              aria-label={m.output_previous_page()}
               disabled={current === 0}
               onClick={() => setPage(current - 1)}
             >
@@ -386,7 +387,7 @@ export function OutputView({
             <Button
               variant="outline"
               size="xs"
-              aria-label="Next page"
+              aria-label={m.output_next_page()}
               disabled={current >= pages - 1}
               onClick={() => setPage(current + 1)}
             >
@@ -402,7 +403,7 @@ export function OutputView({
                   setPage(0);
                 }}
               >
-                <SelectTrigger aria-label="Page size" className="w-20">
+                <SelectTrigger aria-label={m.output_page_size()} className="w-20">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

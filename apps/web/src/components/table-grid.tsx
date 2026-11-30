@@ -17,6 +17,7 @@ import {
   TableRow,
 } from "@zerodot/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { m, msg } from "../lib/i18n";
 import type { Json } from "../lib/json";
 import { cellText, parseCell } from "../lib/table-values";
 import {
@@ -43,15 +44,23 @@ const OPS_BY_TYPE: Record<ColumnJson["type"], string[]> = {
 };
 
 const OP_LABEL: Record<string, string> = {
-  eq: "is",
-  neq: "is not",
-  contains: "contains",
+  eq: "table_is",
+  neq: "table_is_not",
+  contains: "op_contains",
   gt: ">",
   gte: "≥",
   lt: "<",
   lte: "≤",
-  empty: "is empty",
-  notEmpty: "is not empty",
+  empty: "op_is_empty",
+  notEmpty: "op_is_not_empty",
+};
+
+const opLabel = (op: string): string => {
+  const key = OP_LABEL[op] ?? op;
+  if (key.startsWith("op_") || key.startsWith("table_")) {
+    return msg(key);
+  }
+  return key;
 };
 
 /** The filter the server takes, or the message about the first bad condition. */
@@ -228,7 +237,7 @@ export function TableGrid({
         setNext(result.nextCursor);
         setSelected(new Set());
       } catch (caught) {
-        setError(caught instanceof Error ? caught.message : "Could not load the rows");
+        setError(caught instanceof Error ? caught.message : m.table_could_not_load_rows());
       } finally {
         setLoading(false);
       }
@@ -250,7 +259,7 @@ export function TableGrid({
       setRows((all) => all.map((r) => (r.id === rowId ? updated : r)));
       return null;
     } catch (caught) {
-      return caught instanceof Error ? caught.message : "Could not save";
+      return caught instanceof Error ? caught.message : m.common_could_not_save();
     }
   }
 
@@ -262,7 +271,7 @@ export function TableGrid({
       onCountChanged();
       await load(cursors[page] ?? null);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not delete");
+      setError(caught instanceof Error ? caught.message : m.common_could_not_delete());
     }
   }
 
@@ -316,7 +325,7 @@ export function TableGrid({
                   );
                 }}
               >
-                <SelectTrigger aria-label="Column" className="w-40">
+                <SelectTrigger aria-label={m.field_column()} className="w-40">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -333,20 +342,20 @@ export function TableGrid({
                   op && setDraft((all) => all.map((x, i) => (i === index ? { ...x, op } : x)))
                 }
               >
-                <SelectTrigger aria-label="Operator" className="w-36">
+                <SelectTrigger aria-label={m.field_operator()} className="w-36">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   {ops.map((op) => (
                     <SelectItem key={op} value={op}>
-                      {OP_LABEL[op]}
+                      {opLabel(op)}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
               {needsValue && (
                 <Input
-                  aria-label="Value"
+                  aria-label={m.field_value()}
                   className="w-56"
                   value={c.value}
                   onChange={(event) =>
@@ -374,14 +383,14 @@ export function TableGrid({
           <Button variant="ghost" onClick={addCondition}>
             Add filter
           </Button>
-          {draft.length > 0 && <Button onClick={applyFilters}>Apply</Button>}
+          {draft.length > 0 && <Button onClick={applyFilters}>{m.table_apply()}</Button>}
           <div className="flex-1" />
           {selected.size > 0 && canEdit && (
             <Button variant="ghost" onClick={removeSelected}>
               Delete {selected.size} {selected.size === 1 ? "row" : "rows"}
             </Button>
           )}
-          {canEdit && <Button onClick={() => setAdding(true)}>Add row</Button>}
+          {canEdit && <Button onClick={() => setAdding(true)}>{m.table_add_row()}</Button>}
         </div>
       </div>
 
@@ -408,7 +417,7 @@ export function TableGrid({
                 </button>
               </TableHead>
             ))}
-            <TableHead>Created</TableHead>
+            <TableHead>{m.table_created()}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -418,7 +427,7 @@ export function TableGrid({
                 <TableCell>
                   <input
                     type="checkbox"
-                    aria-label="Select row"
+                    aria-label={m.table_select_row()}
                     checked={selected.has(row.id)}
                     onChange={(event) =>
                       setSelected((all) => {
@@ -445,7 +454,7 @@ export function TableGrid({
       </Table>
       {!loading && rows.length === 0 && (
         <p className="text-muted-foreground">
-          {applied ? "No rows match the filter." : "No rows yet."}
+          {applied ? "{m.table_no_rows_match()}" : "{m.table_no_rows_yet()}"}
         </p>
       )}
 

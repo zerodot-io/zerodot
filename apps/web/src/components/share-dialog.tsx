@@ -27,6 +27,7 @@ import {
 } from "@zerodot/ui";
 import { type FormEvent, useEffect, useState } from "react";
 import { formatAge } from "../lib/admin-format";
+import { m } from "../lib/i18n";
 import {
   createWorkflowShareFn,
   deleteWorkflowShareFn,
@@ -38,8 +39,8 @@ type Share = Awaited<ReturnType<typeof createWorkflowShareFn>>;
 type Access = "anyone" | "password";
 
 const ACCESS = [
-  { value: "anyone", label: "Anyone with the link" },
-  { value: "password", label: "Password protected" },
+  { value: "anyone", label: "share_anyone_with_link" },
+  { value: "password", label: "share_password_protected" },
 ] as const;
 
 const MIN_PASSWORD = 8;
@@ -47,14 +48,14 @@ const MIN_PASSWORD = 8;
 const ago = (iso: string) => formatAge(Date.now() - new Date(iso).getTime());
 
 const errorText = (error: unknown) =>
-  error instanceof Error ? error.message : "Something went wrong";
+  error instanceof Error ? error.message : m.common_error_generic();
 
 function describe(share: Share): string {
-  if (share.usedAt) return `Used ${ago(share.usedAt)} ago`;
+  if (share.usedAt) return m.share_used_ago({ time: ago(share.usedAt) });
   return [
-    share.protected ? "Password" : "Anyone with the link",
-    share.singleUse ? "One import" : null,
-    `Copy from ${ago(share.updatedAt)} ago`,
+    share.protected ? m.share_password() : m.share_anyone_with_link(),
+    share.singleUse ? m.share_one_import() : null,
+    m.share_copy_from_ago({ time: ago(share.updatedAt) }),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -109,7 +110,7 @@ export function ShareDialog({
 
   async function copy(url: string) {
     await navigator.clipboard.writeText(url);
-    toast.success("Link copied");
+    toast.success(m.share_link_copied());
   }
 
   const passwordShort = access === "password" && password.length < MIN_PASSWORD;
@@ -185,12 +186,12 @@ export function ShareDialog({
                       disabled={busy !== null}
                       onClick={() => void copy(share.url)}
                     >
-                      Copy
+                      {m.common_copy()}
                     </Button>
                   )}
                   <DropdownMenu>
                     <DropdownMenuTrigger
-                      aria-label={`More actions for ${share.label || "this link"}`}
+                      aria-label={`More actions for ${share.label || m.share_this_link()}`}
                       disabled={busy !== null}
                       className="grid size-7 place-items-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
                     >
@@ -200,12 +201,12 @@ export function ShareDialog({
                       {!share.usedAt && (
                         <DropdownMenuItem onClick={() => onRefresh(share)}>
                           <HugeiconsIcon icon={RefreshIcon} />
-                          Update copy
+                          {m.share_update_copy()}
                         </DropdownMenuItem>
                       )}
                       <DropdownMenuItem variant="destructive" onClick={() => onDelete(share)}>
                         <HugeiconsIcon icon={Delete02Icon} />
-                        Delete link
+                        {m.share_delete_link()}
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
@@ -216,19 +217,19 @@ export function ShareDialog({
         )}
 
         <form onSubmit={onCreate} className="flex flex-col gap-3">
-          <span className="font-medium">New link</span>
+          <span className="font-medium">{m.share_new_link()}</span>
           <Field>
-            <FieldLabel htmlFor="share-label">Label</FieldLabel>
+            <FieldLabel htmlFor="share-label">{m.share_label()}</FieldLabel>
             <Input
               id="share-label"
               value={label}
               maxLength={120}
-              placeholder="Optional, for example the name of the buyer"
+              placeholder={m.share_label_optional()}
               onChange={(event) => setLabel(event.target.value)}
             />
           </Field>
           <Field>
-            <FieldLabel htmlFor="share-access">Access</FieldLabel>
+            <FieldLabel htmlFor="share-access">{m.share_access()}</FieldLabel>
             <Select
               value={access}
               items={ACCESS.map((a) => ({ value: a.value, label: a.label }))}
@@ -252,7 +253,7 @@ export function ShareDialog({
           </Field>
           {access === "password" && (
             <Field>
-              <FieldLabel htmlFor="share-password">Password</FieldLabel>
+              <FieldLabel htmlFor="share-password">{m.share_password()}</FieldLabel>
               <Input
                 id="share-password"
                 type="password"
@@ -260,20 +261,18 @@ export function ShareDialog({
                 value={password}
                 minLength={MIN_PASSWORD}
                 required
-                placeholder={`At least ${MIN_PASSWORD} characters`}
+                placeholder={m.share_at_least_chars({ n: MIN_PASSWORD })}
                 onChange={(event) => setPassword(event.target.value)}
               />
             </Field>
           )}
           <div className="flex items-center justify-between gap-3">
             <span className="flex flex-col">
-              <span>One import only</span>
-              <span className="text-muted-foreground">
-                The link stops working after one import.
-              </span>
+              <span>{m.share_one_import_only()}</span>
+              <span className="text-muted-foreground">{m.share_link_stops()}</span>
             </span>
             <Switch
-              aria-label="One import only"
+              aria-label={m.share_one_import_only()}
               checked={singleUse}
               onCheckedChange={setSingleUse}
             />
@@ -285,7 +284,7 @@ export function ShareDialog({
           )}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" disabled={busy !== null} onClick={onClose}>
-              Done
+              {m.common_done()}
             </Button>
             <Button type="submit" disabled={busy !== null || passwordShort}>
               {busy === "create" && <Spinner />}

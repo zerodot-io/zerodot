@@ -14,6 +14,7 @@ import {
   SelectValue,
 } from "@zerodot/ui";
 import { useState } from "react";
+import { m } from "../lib/i18n";
 import { alterTableFn, type ColumnJson, type TableSummary } from "../server/table-fns";
 import { COLUMN_TYPES, type ColumnDraft, ColumnFields, emptyColumn } from "./column-fields";
 
@@ -43,7 +44,7 @@ export function ColumnsDialog({
       onChanged(await alterTableFn({ data: { projectSlug, tableId: table.id, ops: [op] } }));
       return true;
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not change the columns");
+      setError(caught instanceof Error ? caught.message : m.column_could_not_change());
       return false;
     } finally {
       setPending(false);
@@ -76,7 +77,7 @@ export function ColumnsDialog({
                 >
                   <Input
                     autoFocus
-                    aria-label="New key"
+                    aria-label={m.column_new_key()}
                     className="font-mono"
                     value={renaming.to}
                     onChange={(event) => setRenaming({ key: column.key, to: event.target.value })}
@@ -116,8 +117,8 @@ export function ColumnsDialog({
                       ))}
                     </SelectContent>
                   </Select>
-                  {column.required && <Badge variant="secondary">required</Badge>}
-                  {column.unique && <Badge variant="secondary">unique</Badge>}
+                  {column.required && <Badge variant="secondary">{m.column_required()}</Badge>}
+                  {column.unique && <Badge variant="secondary">{m.column_unique()}</Badge>}
                   <Button
                     variant="ghost"
                     onClick={() => setRenaming({ key: column.key, to: column.key })}
@@ -139,7 +140,7 @@ export function ColumnsDialog({
             if (draft.key && (await apply({ op: "add", column: draft }))) setDraft(emptyColumn());
           }}
         >
-          <span className="font-medium">Add a column</span>
+          <span className="font-medium">{m.table_add_column()}</span>
           <ColumnFields value={draft} onChange={setDraft} />
           <div>
             <Button type="submit" disabled={pending || draft.key === ""}>

@@ -7,6 +7,7 @@ import { useState } from "react";
 import { ColumnsDialog } from "../components/columns-dialog";
 import { CsvImportDialog } from "../components/csv-import-dialog";
 import { TableGrid } from "../components/table-grid";
+import { m } from "../lib/i18n";
 import {
   deleteTableFn,
   getTableFn,
@@ -65,7 +66,7 @@ function TablePage() {
       setRenaming(null);
       setMessage(null);
     } catch (caught) {
-      setMessage(caught instanceof Error ? caught.message : "Could not rename");
+      setMessage(caught instanceof Error ? caught.message : m.common_could_not_rename());
     }
   }
 
@@ -76,7 +77,7 @@ function TablePage() {
       await router.invalidate();
       await navigate({ to: "/p/$projectSlug/tables", params: { projectSlug } });
     } catch (caught) {
-      setMessage(caught instanceof Error ? caught.message : "Could not delete");
+      setMessage(caught instanceof Error ? caught.message : m.common_could_not_delete());
     }
   }
 
@@ -103,11 +104,11 @@ function TablePage() {
             >
               <Input
                 autoFocus
-                aria-label="Table name"
+                aria-label={m.table_name()}
                 value={renaming}
                 onChange={(event) => setRenaming(event.target.value)}
               />
-              <Button type="submit">Save</Button>
+              <Button type="submit">{m.common_save()}</Button>
               <Button type="button" variant="ghost" onClick={() => setRenaming(null)}>
                 Cancel
               </Button>
@@ -146,7 +147,7 @@ function TablePage() {
         </p>
       )}
       {table.columns.length === 0 ? (
-        <p className="text-muted-foreground">This table has no columns. Add one with Columns.</p>
+        <p className="text-muted-foreground">{m.table_no_columns()}</p>
       ) : (
         <TableGrid
           key={`${table.id}:${gridKey}:${table.columns.map((c) => `${c.key}/${c.type}`).join(",")}`}

@@ -64,7 +64,7 @@ export function Warning({
 }
 
 function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : "Something went wrong";
+  return error instanceof Error ? error.message : m.common_error_generic();
 }
 
 /**
@@ -91,7 +91,7 @@ function InstallConfirm({
     <ConfirmDialog
       title={`Install ${item.label}?`}
       description={`This adds the nodes of ${item.name}${item.version ? ` ${item.version}` : ""} to every project. The package code runs on the server with the same rights as zerodot. Install only packages that you trust.`}
-      action={busy ? "Installing" : "Install"}
+      action={busy ? m.nodes_installing() : m.nodes_install()}
       busy={busy}
       onCancel={onCancel}
       onConfirm={onConfirm}
@@ -115,11 +115,7 @@ function RiskWarning({
       <p className="font-medium text-destructive">{title}</p>
       <p className="text-pretty">{lead}</p>
       <ul className="flex list-disc flex-col gap-1 pl-5 text-pretty">
-        <li>
-          {verified
-            ? "The zerodot team read the source of this version. That makes bad code less likely, but not impossible."
-            : "zerodot does not check this code. A new version can add bad code at any time."}
-        </li>
+        <li>{verified ? m.nodes_team_checked() : m.nodes_not_checked()}</li>
         <li>
           The code runs on your server, in its own process. It cannot read the secret keys, the
           database, or the files of zerodot.
@@ -132,7 +128,7 @@ function RiskWarning({
           It can use the internet. zerodot stops it from reaching addresses inside the network of
           your server.
         </li>
-        <li>It runs as soon as it is installed, also when no workflow uses its nodes.</li>
+        <li>{m.nodes_runs_on_install()}</li>
       </ul>
       <p className="text-pretty font-medium">
         Continue only when you know and trust the author. If you are not sure, stop.
@@ -206,12 +202,8 @@ export function CommunityInstallConfirm({
           </DialogDescription>
         </DialogHeader>
         <RiskWarning
-          title={
-            item.verified
-              ? "Verified, but not written by zerodot"
-              : "zerodot did not check this package"
-          }
-          lead="Somebody outside zerodot wrote this package. If it has bad code, it can steal the credentials and the data that your workflows give to its nodes."
+          title={item.verified ? m.nodes_verified_not_zerodot() : m.nodes_zerodot_did_not_check()}
+          lead={m.nodes_community_package_warning()}
           verified={item.verified}
         />
         <AcceptRisk checked={accepted} disabled={busy} onChange={setAccepted}>
@@ -236,7 +228,7 @@ export function CommunityInstallConfirm({
           </Button>
           <Button type="button" variant="destructive" disabled={busy || !ready} onClick={onConfirm}>
             {busy && <Spinner />}
-            {busy ? "Installing" : "Install anyway"}
+            {busy ? m.nodes_installing() : m.nodes_install_anyway()}
           </Button>
         </div>
       </DialogContent>
@@ -262,7 +254,7 @@ function AddRegistryDialog({
     <Dialog open onOpenChange={(open) => !open && !busy && onCancel()}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>Add a community registry</DialogTitle>
+          <DialogTitle>{m.nodes_add_registry()}</DialogTitle>
           <DialogDescription>
             A registry is a <span className="font-mono">registry.json</span> file that lists node
             packages on npm. Its packages show on this page. Nothing is installed until you install
@@ -277,7 +269,7 @@ function AddRegistryDialog({
           }}
         >
           <div className="flex flex-col gap-1.5">
-            <label htmlFor={urlId}>Registry address</label>
+            <label htmlFor={urlId}>{m.nodes_registry_address()}</label>
             <Input
               id={urlId}
               type="url"
@@ -290,7 +282,7 @@ function AddRegistryDialog({
             />
           </div>
           <RiskWarning
-            title="Anybody can make a registry"
+            title="{m.nodes_anybody_can_make_registry()}"
             lead="zerodot does not check registries or the packages in them. A registry can list packages with bad code, or packages with names that look like ones you know. Each package that you install from it can do all of this:"
           />
           <AcceptRisk checked={accepted} disabled={busy} onChange={setAccepted}>
@@ -302,7 +294,7 @@ function AddRegistryDialog({
             </Button>
             <Button type="submit" variant="destructive" disabled={busy || !ready}>
               {busy && <Spinner />}
-              {busy ? "Adding" : "Add registry"}
+              {busy ? "Adding" : "{m.nodes_add_registry_button()}"}
             </Button>
           </div>
         </form>
@@ -327,8 +319,8 @@ function RemoveConfirm({
     <ConfirmDialog
       title={`Remove ${item.label}?`}
       description={`This removes the nodes of ${item.name} from every project. Workflows that use these nodes stop working until you install the package again.`}
-      action={busy ? "Removing" : "Remove"}
-      cancel="Keep"
+      action={busy ? m.nodes_removing() : m.nodes_remove()}
+      cancel={m.nodes_keep()}
       destructive
       busy={busy}
       onCancel={onCancel}
@@ -389,7 +381,8 @@ function VersionDialog({
   }, [item.name, item.version]);
 
   const newer = target !== null && isNewer(target, item.version);
-  const action = target === null ? "Change" : newer ? "Update" : "Downgrade";
+  const action =
+    target === null ? m.nodes_change() : newer ? m.nodes_update() : m.nodes_downgrade();
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onCancel()}>
       <DialogContent className="max-w-md">
@@ -420,7 +413,7 @@ function VersionDialog({
               value={target ?? ""}
               onValueChange={(next) => setTarget(next)}
             >
-              <SelectTrigger className="w-40" aria-label="Version">
+              <SelectTrigger className="w-40" aria-label={m.nodes_version()}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -437,8 +430,8 @@ function VersionDialog({
         {community && (
           <>
             <RiskWarning
-              title="This version was not checked"
-              lead="This is a community package. zerodot did not check this version, or any other one."
+              title={m.nodes_version_not_checked()}
+              lead={m.nodes_version_not_checked_text()}
             />
             <AcceptRisk checked={accepted} disabled={busy} onChange={setAccepted}>
               I trust the author of this version, and I accept the risk for this instance.
@@ -455,7 +448,7 @@ function VersionDialog({
             disabled={busy || target === null || (community && !accepted)}
             onClick={() => target && onConfirm(target)}
           >
-            {busy ? "Changing" : action}
+            {busy ? m.nodes_changing() : action}
           </Button>
         </div>
       </DialogContent>
@@ -467,10 +460,10 @@ type Overview = Awaited<ReturnType<typeof getNodePackagesFn>>;
 type PackageView = Overview["packages"][number];
 
 const STATUS: Record<PackageView["status"], { text: string; dot: string }> = {
-  loaded: { text: "Installed", dot: "bg-emerald-500" },
-  error: { text: "Failed to load", dot: "bg-destructive" },
-  "not-loaded": { text: "Not loaded yet", dot: "bg-amber-500" },
-  available: { text: "Not installed", dot: "bg-muted-foreground/40" },
+  loaded: { text: "nodes_installed", dot: "bg-emerald-500" },
+  error: { text: "nodes_failed_to_load", dot: "bg-destructive" },
+  "not-loaded": { text: "nodes_not_loaded_yet", dot: "bg-amber-500" },
+  available: { text: "nodes_not_installed", dot: "bg-muted-foreground/40" },
 };
 
 const matchesPackage = (item: PackageView, query: string): boolean =>
@@ -521,9 +514,9 @@ function PackageRow({
           {item.registry && (
             <Badge variant="outline" title={item.registry.url}>
               {item.verified ? (
-                <span>Verified</span>
+                <span>{m.nodes_verified()}</span>
               ) : (
-                <span className="text-destructive">Community</span>
+                <span className="text-destructive">{m.nodes_community()}</span>
               )}{" "}
               · {item.registry.name}
             </Badge>
@@ -539,7 +532,7 @@ function PackageRow({
               onClick={() => setOpen((value) => !value)}
               className="rounded-md px-1 transition-colors duration-150 ease-out hover:text-foreground"
             >
-              {open ? "Hide details" : "Details"}
+              {open ? m.nodes_hide_details() : m.nodes_details()}
             </button>
           )}
         </div>
@@ -572,7 +565,7 @@ function PackageRow({
                 title={item.source === "env" ? "Change it in ZERODOT_NODE_PACKAGES" : undefined}
                 onClick={onVersion}
               >
-                {hasUpdate ? "Update" : "Version"}
+                {hasUpdate ? m.nodes_update() : m.nodes_version()}
               </Button>
               <Button
                 variant="outline"
@@ -585,7 +578,7 @@ function PackageRow({
             </>
           ) : (
             <Button disabled={busy || !item.compatible} onClick={onInstall}>
-              {busy ? "Installing" : "Install"}
+              {busy ? m.nodes_installing() : m.nodes_install()}
             </Button>
           )}
         </div>
@@ -629,11 +622,11 @@ function RegistryList({
   onRemove: (registry: RegistryView) => void;
 }) {
   return (
-    <section aria-label="Community registries" className="overflow-hidden rounded-xl border">
+    <section aria-label="{m.nodes_registries()}" className="overflow-hidden rounded-xl border">
       <div className="flex items-start justify-between gap-4 bg-muted/50 px-4 py-3 max-md:flex-col max-md:gap-3">
         <div className="flex min-w-0 flex-col gap-1">
           <h2 className="flex items-baseline gap-2 font-medium">
-            Community registries
+            {m.nodes_registries()}
             <span className="tabular-nums text-muted-foreground">{registries.length}</span>
           </h2>
           <p className="max-w-prose text-pretty text-muted-foreground">
@@ -643,14 +636,13 @@ function RegistryList({
         </div>
         {enabled && (
           <Button variant="outline" onClick={onAdd}>
-            Add registry
+            {m.nodes_add_registry_button()}
           </Button>
         )}
       </div>
       {!enabled && (
         <p className="border-t px-4 py-3 text-pretty">
-          Community packages are off on this instance. To turn them on, the operator sets{" "}
-          <code className="font-mono">ZERODOT_COMMUNITY_NODES=true</code>.
+          {m.nodes_community_off()} <code className="font-mono">ZERODOT_COMMUNITY_NODES=true</code>.
         </p>
       )}
       {registries.length > 0 && (
@@ -683,9 +675,9 @@ function RegistryList({
 type Filter = "all" | "installed" | "available";
 
 const FILTERS: { value: Filter; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "installed", label: "Installed" },
-  { value: "available", label: "Not installed" },
+  { value: "all", label: m.nodes_all() },
+  { value: "installed", label: m.nodes_installed() },
+  { value: "available", label: m.nodes_not_installed() },
 ];
 
 /** The Nodes page of the System section: what is installed, and what one can install. */
@@ -734,7 +726,7 @@ export function NodePackagesSection({ install }: { install?: string }) {
     setRefreshing(true);
     try {
       setOverview(await refreshNodePackagesFn());
-      toast.success("Packages refreshed");
+      toast.success(m.nodes_packages_refreshed());
     } catch (error) {
       toast.error(errorText(error));
     } finally {
@@ -776,7 +768,7 @@ export function NodePackagesSection({ install }: { install?: string }) {
 
   if (!overview) {
     return (
-      <div role="status" aria-label="Loading packages" className="flex flex-col gap-2">
+      <div role="status" aria-label={m.nodes_loading()} className="flex flex-col gap-2">
         {[0, 1, 2, 3, 4, 5].map((i) => (
           <Skeleton key={i} className="h-16 w-full rounded-xl" />
         ))}
@@ -838,7 +830,7 @@ export function NodePackagesSection({ install }: { install?: string }) {
       {linkNotice && <p className="max-w-prose text-pretty font-medium">{linkNotice}</p>}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="tablist" aria-label="Filter packages" className="-mx-2.5 flex gap-1">
+        <div role="tablist" aria-label={m.nodes_filter()} className="-mx-2.5 flex gap-1">
           {FILTERS.map((option) => {
             const on = option.value === filter;
             return (
@@ -861,16 +853,16 @@ export function NodePackagesSection({ install }: { install?: string }) {
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search by name, node, or use"
-            aria-label="Search packages"
+            placeholder={m.nodes_search_placeholder()}
+            aria-label={m.nodes_search()}
             className="w-full sm:w-72"
           />
           <Button
             type="button"
             variant="outline"
             size="icon"
-            aria-label="Refresh packages"
-            title="Refresh packages"
+            aria-label={m.nodes_refresh()}
+            title={m.nodes_refresh()}
             disabled={refreshing}
             onClick={() => void refresh()}
           >
@@ -880,17 +872,17 @@ export function NodePackagesSection({ install }: { install?: string }) {
       </div>
 
       {showInstalled && (
-        <PackageGroup title="Installed" count={installed.length}>
+        <PackageGroup title={m.nodes_installed()} count={installed.length}>
           {installed.map(row)}
         </PackageGroup>
       )}
       {showAvailable && (
-        <PackageGroup title="Available" count={available.length}>
+        <PackageGroup title={m.nodes_available()} count={available.length}>
           {available.map(row)}
         </PackageGroup>
       )}
       {showCommunity && (
-        <PackageGroup title="Community" count={community.length}>
+        <PackageGroup title={m.nodes_community()} count={community.length}>
           {community.map(row)}
         </PackageGroup>
       )}
@@ -899,10 +891,10 @@ export function NodePackagesSection({ install }: { install?: string }) {
           <EmptyHeader>
             <EmptyDescription>
               {overview.packages.length === 0
-                ? "No packages yet."
+                ? m.nodes_no_packages()
                 : text
                   ? `No package matches "${query.trim()}".`
-                  : "Nothing in this list."}
+                  : m.nodes_nothing_in_list()}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -928,7 +920,7 @@ export function NodePackagesSection({ install }: { install?: string }) {
           onConfirm={(url) =>
             void changeRegistry(
               () => addNodeRegistryFn({ data: { url, acceptRisk: true } }),
-              "Registry added",
+              m.nodes_registry_added(),
             )
           }
         />
@@ -936,9 +928,9 @@ export function NodePackagesSection({ install }: { install?: string }) {
       {removingRegistry && (
         <ConfirmDialog
           title={`Remove ${removingRegistry.name}?`}
-          description="Its packages no longer show here. Packages that you installed from it stay installed. Remove them one by one."
+          description={m.nodes_registry_removed_text()}
           action={busy === "registry" ? "Removing" : "Remove"}
-          cancel="Keep"
+          cancel={m.nodes_keep()}
           destructive
           busy={busy === "registry"}
           onCancel={() => setRemovingRegistry(null)}
@@ -1053,7 +1045,7 @@ export function AvailableNodePackages({
 }: {
   query: string;
   onInstalled: () => void;
-  /** Say "No nodes found" when this list has no match too. The caller has no node match. */
+  /** Say m.nodes_no_nodes_found() when this list has no match too. The caller has no node match. */
   showEmpty?: boolean;
 }) {
   const [available, setAvailable] = useState<Available | null>(null);
@@ -1088,7 +1080,9 @@ export function AvailableNodePackages({
   if (!available) return null;
   const found = available.packages.filter((item) => matches(item, text));
   if (found.length === 0) {
-    return showEmpty ? <p className="px-2 text-muted-foreground">No nodes found</p> : null;
+    return showEmpty ? (
+      <p className="px-2 text-muted-foreground">{m.nodes_no_nodes_found()}</p>
+    ) : null;
   }
   return (
     <div className="flex flex-col">
@@ -1108,7 +1102,7 @@ export function AvailableNodePackages({
               {busy === item.name ? "Installing" : "Install"}
             </Button>
           ) : (
-            item.compatible && <span className="text-muted-foreground">Ask an admin</span>
+            item.compatible && <span className="text-muted-foreground">{m.nodes_ask_admin()}</span>
           )}
         </div>
       ))}

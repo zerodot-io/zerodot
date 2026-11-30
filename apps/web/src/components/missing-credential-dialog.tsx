@@ -10,6 +10,7 @@ import {
   Spinner,
 } from "@zerodot/ui";
 import { useState } from "react";
+import { m } from "../lib/i18n";
 import { type credentialPackagesFn, installNodePackageFn } from "../server/fns";
 import { NodeIcon } from "./node-icon";
 import { CommunityInstallConfirm, refreshServerCatalog } from "./node-packages";
@@ -62,7 +63,7 @@ export function MissingCredentialDialog({
       await refreshServerCatalog();
       onInstalled();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not install the package");
+      setError(caught instanceof Error ? caught.message : m.import_could_not_install_package());
     } finally {
       setBusy(false);
       setConfirm(null);
@@ -73,15 +74,15 @@ export function MissingCredentialDialog({
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Install a package to use this credential</DialogTitle>
+          <DialogTitle>{m.credential_install_package_title()}</DialogTitle>
           <DialogDescription>
             {!item
               ? `No package in the node catalog or a registry gives the type "${type}".`
               : canInstall
-                ? "Install the package to edit and use this credential. The package code runs on the server with the same rights as zerodot."
+                ? "{m.credential_install_package_text()}"
                 : item.compatible
-                  ? "Ask an instance admin to install the package. Until then, nodes cannot use this credential."
-                  : "The package needs a newer zerodot."}
+                  ? "{m.credential_ask_admin_install()}"
+                  : "{m.credential_package_newer()}"}
           </DialogDescription>
         </DialogHeader>
         {item && (

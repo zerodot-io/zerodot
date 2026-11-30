@@ -11,17 +11,18 @@ import {
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import { Link, useLocation } from "@tanstack/react-router";
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from "@zerodot/ui";
+import { m, msg } from "../lib/i18n";
 import { AdminUpdateNotice } from "./update-notice";
 
 /** Tabs of the /system page, kept in the `tab` search param. Nodes is its own route. */
 export const SYSTEM_TABS = ["overview", "queues", "jobs", "instance", "auth"] as const;
 export type SystemTab = (typeof SYSTEM_TABS)[number];
-const TABS: Record<SystemTab, { label: string; icon: IconSvgElement }> = {
-  overview: { label: "Overview", icon: Activity01Icon },
-  queues: { label: "Queues", icon: Layers01Icon },
-  jobs: { label: "Jobs", icon: CheckListIcon },
-  instance: { label: "Instance", icon: ServerStack01Icon },
-  auth: { label: "Auth", icon: LockPasswordIcon },
+const TABS: Record<SystemTab, { labelKey: string; icon: IconSvgElement }> = {
+  overview: { labelKey: "sys_overview", icon: Activity01Icon },
+  queues: { labelKey: "sys_queues", icon: Layers01Icon },
+  jobs: { labelKey: "sys_jobs", icon: CheckListIcon },
+  instance: { labelKey: "sys_instance", icon: ServerStack01Icon },
+  auth: { labelKey: "sys_auth", icon: LockPasswordIcon },
 };
 
 /** Header of the System pages: the title, the tabs, and a link back to the app. */
@@ -40,7 +41,7 @@ export function SystemHeader({
     <header className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-3">
-          <h1 className="text-lg font-semibold">System</h1>
+          <h1 className="text-lg font-semibold">{m.sys_title()}</h1>
           {children}
         </div>
         {homeSlug && (
@@ -50,7 +51,7 @@ export function SystemHeader({
             search={{ all: true }}
             className="text-muted-foreground transition-colors duration-150 ease-out hover:text-foreground"
           >
-            Back to app
+            {m.sys_back_to_app()}
           </Link>
         )}
       </div>
@@ -60,12 +61,12 @@ export function SystemHeader({
         <TabsList
           variant="line"
           size="default"
-          aria-label="System"
+          aria-label={m.sys_title()}
           className="scrollbar-hide w-full justify-start overflow-x-auto"
         >
           <TabsIndicator />
           {SYSTEM_TABS.map((t) => {
-            const { label, icon: Icon } = TABS[t];
+            const { labelKey, icon: Icon } = TABS[t];
             return (
               <TabsTrigger
                 key={t}
@@ -75,7 +76,9 @@ export function SystemHeader({
                 render={<Link to="/system" search={t === "overview" ? {} : { tab: t }} />}
               >
                 <HugeiconsIcon icon={Icon} aria-hidden="true" />
-                <span className={t === current ? undefined : "max-md:sr-only"}>{label}</span>
+                <span className={t === current ? undefined : "max-md:sr-only"}>
+                  {msg(labelKey)}
+                </span>
               </TabsTrigger>
             );
           })}
@@ -86,7 +89,9 @@ export function SystemHeader({
             render={<Link to="/system/nodes" />}
           >
             <HugeiconsIcon icon={PackageIcon} aria-hidden="true" />
-            <span className={current === "nodes" ? undefined : "max-md:sr-only"}>Nodes</span>
+            <span className={current === "nodes" ? undefined : "max-md:sr-only"}>
+              {m.nav_nodes()}
+            </span>
           </TabsTrigger>
         </TabsList>
       </Tabs>

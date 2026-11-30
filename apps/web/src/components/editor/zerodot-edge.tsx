@@ -15,6 +15,7 @@ import {
 } from "@xyflow/react";
 import { SUPPLY_OUT_PORT } from "@zerodot/engine";
 import { useContext, useRef, useState } from "react";
+import { m } from "../../lib/i18n";
 import { EdgeCountContext, EditorActionsContext, NodeStatusContext } from "./zerodot-node";
 
 /** A light line by default. It turns dark when the pointer is on it, or when it is selected. */
@@ -226,7 +227,7 @@ export function ZerodotEdge({
           {insertOnEdge && !readOnly && !supply && (
             <button
               type="button"
-              aria-label="Add node"
+              aria-label={m.editor_add_node()}
               onClick={() => insertOnEdge(id)}
               className="grid size-5 place-items-center rounded-full border bg-card text-muted-foreground shadow-xs transition-colors hover:text-foreground"
             >
@@ -235,7 +236,7 @@ export function ZerodotEdge({
           )}
           <button
             type="button"
-            aria-label="Remove connection"
+            aria-label={m.editor_remove_connection()}
             onClick={() => void deleteElements({ edges: [{ id }] })}
             className="grid size-5 place-items-center rounded-full border bg-card text-muted-foreground shadow-xs transition-colors hover:text-destructive"
           >

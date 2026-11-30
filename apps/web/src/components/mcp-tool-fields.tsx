@@ -10,6 +10,7 @@ import {
   SelectValue,
 } from "@zerodot/ui";
 import { useEffect, useRef, useState } from "react";
+import { m } from "../lib/i18n";
 import type { Json } from "../lib/json";
 import { listMcpToolsFn } from "../server/settings-fns";
 import { ExpressionInput } from "./expression-input";
@@ -55,7 +56,7 @@ export function McpToolFields({ projectSlug, credentialId, config, onChange }: P
       if (id === latest.current) setTools(next);
     } catch (caught) {
       if (id === latest.current) {
-        setError(caught instanceof Error ? caught.message : "Could not load the tools");
+        setError(caught instanceof Error ? caught.message : m.mcp_could_not_load_tools());
       }
     } finally {
       if (id === latest.current) setLoading(false);
@@ -73,7 +74,7 @@ export function McpToolFields({ projectSlug, credentialId, config, onChange }: P
   return (
     <div className="flex flex-col gap-3">
       <Field>
-        <FieldLabel htmlFor="mcp-tool">tool</FieldLabel>
+        <FieldLabel htmlFor="mcp-tool">{m.mcp_tool()}</FieldLabel>
         <div className="flex gap-2">
           {tools ? (
             <Select
@@ -84,7 +85,7 @@ export function McpToolFields({ projectSlug, credentialId, config, onChange }: P
               }
             >
               <SelectTrigger id="mcp-tool">
-                <SelectValue placeholder="Pick a tool" />
+                <SelectValue placeholder={m.mcp_pick_tool()} />
               </SelectTrigger>
               <SelectContent>
                 {tools.map((t) => (
@@ -102,7 +103,7 @@ export function McpToolFields({ projectSlug, credentialId, config, onChange }: P
             />
           )}
           <Button variant="outline" disabled={!canLoad || loading} onClick={load}>
-            {loading ? "Loading" : "Load tools"}
+            {loading ? "Loading" : "{m.mcp_load_tools()}"}
           </Button>
         </div>
         {selected?.description && (
@@ -122,7 +123,7 @@ export function McpToolFields({ projectSlug, credentialId, config, onChange }: P
         />
       ) : (
         <Field>
-          <FieldLabel>arguments</FieldLabel>
+          <FieldLabel>{m.mcp_arguments()}</FieldLabel>
           <FieldsEditor
             value={args}
             onChange={(next) => onChange({ ...config, arguments: next })}

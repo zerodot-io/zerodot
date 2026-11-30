@@ -20,6 +20,7 @@ import {
   toast,
 } from "@zerodot/ui";
 import { useEffect, useState } from "react";
+import { m } from "../lib/i18n";
 import { moveWorkflowsFn, previewMoveFn } from "../server/fns";
 
 type Preview = Awaited<ReturnType<typeof previewMoveFn>>;
@@ -27,9 +28,9 @@ type Preview = Awaited<ReturnType<typeof previewMoveFn>>;
 export type MoveTarget = { slug: string; name: string };
 
 const errorText = (error: unknown) =>
-  error instanceof Error ? error.message : "Something went wrong";
+  error instanceof Error ? error.message : m.common_error_generic();
 
-const count = (n: number) => (n === 1 ? "1 workflow" : `${n} workflows`);
+const count = (n: number) => (n === 1 ? m.move_one_workflow() : m.move_n_workflows({ n }));
 
 /**
  * Moves workflows to another project. The dialog lists the credentials and variables that the
@@ -102,7 +103,7 @@ export function MoveDialog({
             ? `${result.wasActive} ${result.wasActive === 1 ? "was" : "were"} turned off. Check credentials, then turn ${result.wasActive === 1 ? "it" : "them"} on.`
             : undefined,
         action: {
-          label: "Open project",
+          label: "{m.move_open_project()}",
           onClick: () =>
             void router.navigate({
               to: "/p/$projectSlug/workflows",
@@ -133,14 +134,14 @@ export function MoveDialog({
         </DialogHeader>
 
         <Field>
-          <FieldLabel htmlFor="move-target">Move to</FieldLabel>
+          <FieldLabel htmlFor="move-target">{m.move_move_to()}</FieldLabel>
           <Select
             value={targetSlug}
             items={targets.map((t) => ({ value: t.slug, label: t.name }))}
             onValueChange={(value) => setTargetSlug(value)}
           >
             <SelectTrigger id="move-target">
-              <SelectValue placeholder="Select a project" />
+              <SelectValue placeholder={m.move_select_project()} />
             </SelectTrigger>
             <SelectContent>
               {targets.map((t) => (
@@ -166,7 +167,7 @@ export function MoveDialog({
         )}
         {missing.length > 0 && target && (
           <div role="alert" className="flex flex-col gap-2 rounded-lg border p-3">
-            <span className="font-medium text-foreground">Check these before you move</span>
+            <span className="font-medium text-foreground">{m.move_check_before()}</span>
             <p>
               The move does not copy credentials, variables, or tables. Make them in {target.name}.
               A missing credential is cleared from the draft. Choose it again in the editor.

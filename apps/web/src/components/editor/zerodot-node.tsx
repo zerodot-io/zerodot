@@ -49,6 +49,7 @@ import {
   uniqueName,
   type ZerodotFlowNode,
 } from "../../lib/flow";
+import { m } from "../../lib/i18n";
 import { NodeIcon } from "../node-icon";
 
 /** Run status for each node. Kept outside the node data so a run does not rewrite the graph. */
@@ -213,7 +214,7 @@ export function ZerodotNode({ id, data, selected }: NodeProps<ZerodotFlowNode>) 
       {!readOnly && !isTrigger && (
         // The padding keeps the hover while the pointer moves from the node to the buttons.
         <div className="nodrag nopan absolute bottom-full left-1/2 flex -translate-x-1/2 gap-1 pb-2 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
-          <ToolbarButton label="Execute step" onClick={() => executeNode?.(id)}>
+          <ToolbarButton label={m.editor_execute_step()} onClick={() => executeNode?.(id)}>
             <HugeiconsIcon icon={PlayIcon} className="size-3" />
           </ToolbarButton>
           <ToolbarButton
@@ -225,7 +226,7 @@ export function ZerodotNode({ id, data, selected }: NodeProps<ZerodotFlowNode>) 
           {confirmDelete ? (
             <button
               type="button"
-              aria-label="Confirm delete"
+              aria-label={m.editor_confirm_delete()}
               onClick={() => deleteElements({ nodes: [{ id }] })}
               onBlur={() => setConfirmDelete(false)}
               // biome-ignore lint/a11y/noAutofocus: the click that opened the confirm moves focus here.
@@ -241,8 +242,8 @@ export function ZerodotNode({ id, data, selected }: NodeProps<ZerodotFlowNode>) 
           )}
           <DropdownMenu>
             <DropdownMenuTrigger
-              aria-label="More"
-              title="More"
+              aria-label={m.editor_more()}
+              title={m.editor_more()}
               className="grid size-5 place-items-center rounded text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
             >
               <HugeiconsIcon icon={MoreHorizontalIcon} className="size-3" />
@@ -327,7 +328,7 @@ export function ZerodotNode({ id, data, selected }: NodeProps<ZerodotFlowNode>) 
         {graphNode.pinned && (
           <HugeiconsIcon
             icon={PinIcon}
-            aria-label="Pinned data"
+            aria-label={m.editor_pinned_data()}
             className="absolute -top-2 -right-2 size-4 rounded-full bg-card p-0.5 text-emerald-600"
           />
         )}

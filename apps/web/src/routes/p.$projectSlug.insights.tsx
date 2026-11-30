@@ -27,6 +27,7 @@ import { useMemo, useState } from "react";
 import { type Bar, BarChart, Sparkline } from "../components/bar-chart";
 import { NodeIcon } from "../components/node-icon";
 import { addServerCatalog, catalogByType } from "../lib/flow";
+import { m } from "../lib/i18n";
 import {
   formatChange,
   formatValue,
@@ -64,7 +65,7 @@ const withDefaults = (s: SearchInput): Search => ({
 });
 
 export const Route = createFileRoute("/p/$projectSlug/insights")({
-  head: () => ({ meta: [{ title: "Insights · zerodot" }] }),
+  head: () => ({ meta: [{ title: m.title_page({ page: m.insights_title() }) }] }),
   validateSearch: (raw: Record<string, unknown>): SearchInput => ({
     range:
       typeof raw.range === "string" && raw.range in RANGES ? (raw.range as RangeKey) : undefined,
@@ -186,7 +187,7 @@ function FilterBar({
   const chosen = new Set(search.wf);
   const label =
     chosen.size === 0
-      ? "All workflows"
+      ? m.insights_all_workflows()
       : chosen.size === 1
         ? (workflows.find((w) => chosen.has(w.id))?.name ?? "1 workflow")
         : `${chosen.size} workflows`;
@@ -215,7 +216,7 @@ function FilterBar({
             closeOnClick={false}
             onCheckedChange={() => onChange({ wf: [] })}
           >
-            All workflows
+            {m.insights_all_workflows()}
           </DropdownMenuCheckboxItem>
           {workflows.map((w) => (
             <DropdownMenuCheckboxItem
@@ -230,13 +231,13 @@ function FilterBar({
             </DropdownMenuCheckboxItem>
           ))}
           {workflows.length === 0 && (
-            <p className="px-2 py-1.5 text-muted-foreground">No workflows.</p>
+            <p className="px-2 py-1.5 text-muted-foreground">{m.insights_no_workflows()}</p>
           )}
         </DropdownMenuContent>
       </DropdownMenu>
       <Select
         items={[
-          { value: "all", label: "All triggers" },
+          { value: "all", label: m.insights_all_triggers() },
           ...TRIGGERS.map((t) => ({ value: t, label: t })),
         ]}
         value={search.trigger ?? "all"}
@@ -244,11 +245,11 @@ function FilterBar({
           onChange({ trigger: !value || value === "all" ? undefined : value })
         }
       >
-        <SelectTrigger aria-label="Trigger type" className="w-32">
+        <SelectTrigger aria-label={m.insights_trigger_type()} className="w-32">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value="all">All triggers</SelectItem>
+          <SelectItem value="all">{m.insights_all_triggers()}</SelectItem>
           {TRIGGERS.map((t) => (
             <SelectItem key={t} value={t}>
               {t}
@@ -262,7 +263,7 @@ function FilterBar({
           checked={search.test}
           onCheckedChange={(test) => onChange({ test })}
         />
-        <Label htmlFor="include-test">Test runs</Label>
+        <Label htmlFor="include-test">{m.insights_test_runs()}</Label>
       </div>
     </div>
   );
@@ -405,7 +406,7 @@ function TimeSaved({
       await setMinutesSavedFn({ data: { projectSlug, workflowId, minutes: parsed } });
       await router.invalidate();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not save");
+      setMessage(error instanceof Error ? error.message : m.common_could_not_save());
     }
   }
   return (
@@ -496,13 +497,13 @@ function WorkflowTable({
             {head("workflowName", "Workflow")}
             {head("runs", "Runs")}
             {head("failed", "Failed")}
-            {head("failureRate", "Failure rate")}
+            {head("failureRate", "{m.insights_failure_rate()}")}
             {head("avgMs", "Average")}
             {head("p95Ms", "p95")}
-            {head("timeSavedMinutes", "Time saved")}
-            {head("lastRunAt", "Last run")}
-            {head("lastFailureAt", "Last failure")}
-            <TableHead>Trend</TableHead>
+            {head("timeSavedMinutes", "{m.insights_time_saved()}")}
+            {head("lastRunAt", "{m.insights_last_run()}")}
+            {head("lastFailureAt", "{m.insights_last_failure()}")}
+            <TableHead>{m.insights_trend()}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -579,15 +580,15 @@ function NodeTable({ rows }: { rows: NodeRow[] }) {
   if (rows.length === 0) return null;
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="font-semibold">Nodes</h2>
+      <h2 className="font-semibold">{m.nav_nodes()}</h2>
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>Node</TableHead>
-            <TableHead>Runs</TableHead>
-            <TableHead>Failed</TableHead>
-            <TableHead>Average</TableHead>
-            <TableHead>p95</TableHead>
+            <TableHead>{m.sys_node()}</TableHead>
+            <TableHead>{m.runs_title()}</TableHead>
+            <TableHead>{m.insights_failed()}</TableHead>
+            <TableHead>{m.insights_average()}</TableHead>
+            <TableHead>{m.workflows_stat_p95()}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -627,12 +628,12 @@ function Problems({
 }) {
   return (
     <section className="flex flex-col gap-4">
-      <h2 className="font-semibold">Problems</h2>
+      <h2 className="font-semibold">{m.insights_problems()}</h2>
       <div className="grid gap-6 lg:grid-cols-2 *:min-w-0">
         <div className="flex flex-col gap-2">
-          <h3 className="font-medium text-muted-foreground">Top failing nodes</h3>
+          <h3 className="font-medium text-muted-foreground">{m.insights_top_failing_nodes()}</h3>
           {failing.length === 0 ? (
-            <p className="text-muted-foreground">No node failed.</p>
+            <p className="text-muted-foreground">{m.insights_no_node_failed()}</p>
           ) : (
             <Table>
               <TableBody>
@@ -652,9 +653,9 @@ function Problems({
               </TableBody>
             </Table>
           )}
-          <h3 className="mt-4 font-medium text-muted-foreground">Slowest nodes</h3>
+          <h3 className="mt-4 font-medium text-muted-foreground">{m.insights_slowest_nodes()}</h3>
           {slowest.length === 0 ? (
-            <p className="text-muted-foreground">No node ran.</p>
+            <p className="text-muted-foreground">{m.insights_no_node_ran()}</p>
           ) : (
             <Table>
               <TableBody>
@@ -677,9 +678,9 @@ function Problems({
           )}
         </div>
         <div className="flex flex-col gap-2">
-          <h3 className="font-medium text-muted-foreground">Top errors</h3>
+          <h3 className="font-medium text-muted-foreground">{m.insights_top_errors()}</h3>
           {errors.length === 0 ? (
-            <p className="text-muted-foreground">No failed runs.</p>
+            <p className="text-muted-foreground">{m.insights_no_failed_runs()}</p>
           ) : (
             <Table>
               <TableBody>
@@ -711,9 +712,7 @@ function Problems({
           )}
         </div>
       </div>
-      <p className="text-muted-foreground text-xs">
-        p95 is an estimate from a histogram. It starts with ~.
-      </p>
+      <p className="text-muted-foreground text-xs">{m.insights_p95_estimate()}</p>
     </section>
   );
 }

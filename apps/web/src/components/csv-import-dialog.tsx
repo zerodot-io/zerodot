@@ -13,6 +13,7 @@ import {
   SelectValue,
 } from "@zerodot/ui";
 import { useState } from "react";
+import { m } from "../lib/i18n";
 import type { Json } from "../lib/json";
 import { insertRowsFn, type TableSummary } from "../server/table-fns";
 
@@ -49,7 +50,7 @@ export function CsvImportDialog({
     }
     const parsed = parseCsv(await file.text());
     if (parsed.length < 2) {
-      setError("The file needs a header line and at least one row");
+      setError(m.csv_needs_header());
       return;
     }
     const head = parsed[0] ?? [];
@@ -68,7 +69,7 @@ export function CsvImportDialog({
     setError(null);
     const mapped = table.columns.filter((c) => mapping[c.key] && mapping[c.key] !== SKIP);
     if (mapped.length === 0) {
-      setError("Map at least one column");
+      setError(m.csv_map_column());
       return;
     }
     const rows: Record<string, Json>[] = [];
@@ -106,7 +107,7 @@ export function CsvImportDialog({
       onClose();
     } catch (caught) {
       onImported();
-      const message = caught instanceof Error ? caught.message : "Could not import";
+      const message = caught instanceof Error ? caught.message : m.csv_could_not_import();
       setError(
         `${done} of ${rows.length} rows were added. Lines ${done + 2} to ${Math.min(done + BATCH, rows.length) + 1} failed: ${message}`,
       );
@@ -125,7 +126,7 @@ export function CsvImportDialog({
             <input
               type="file"
               accept=".csv,text/csv"
-              aria-label="CSV file"
+              aria-label={m.csv_file()}
               onChange={(event) => void onFile(event.target.files?.[0])}
             />
             <p className="text-muted-foreground">
@@ -151,7 +152,7 @@ export function CsvImportDialog({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value={SKIP}>Skip</SelectItem>
+                    <SelectItem value={SKIP}>{m.common_dismiss()}</SelectItem>
                     {headers.map((h, i) => (
                       // biome-ignore lint/suspicious/noArrayIndexKey: headers can repeat
                       <SelectItem key={i} value={h}>

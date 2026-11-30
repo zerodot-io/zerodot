@@ -2,10 +2,10 @@
 
 export type HelperSuggestion = { label: string; insert: string; hint: string };
 
-const TO_TEXT = { label: "toString()", insert: "toString()", hint: "turn into text" };
-const TO_NUMBER = { label: "toNumber()", insert: "toNumber()", hint: "turn into a number" };
-const TO_BOOLEAN = { label: "toBoolean()", insert: "toBoolean()", hint: "turn into true or false" };
-const INCLUDES = { label: "includes(", insert: "includes(", hint: "has this value" };
+const TO_TEXT = { label: "toString()", insert: "toString()", hint: "expr_hint_to_text" };
+const TO_NUMBER = { label: "toNumber()", insert: "toNumber()", hint: "expr_hint_to_number" };
+const TO_BOOLEAN = { label: "toBoolean()", insert: "toBoolean()", hint: "expr_hint_to_boolean" };
+const INCLUDES = { label: "includes(", insert: "includes(", hint: "expr_hint_has_value" };
 
 /**
  * The expression helpers that fit a value, for the list after a dot. A value that is not known

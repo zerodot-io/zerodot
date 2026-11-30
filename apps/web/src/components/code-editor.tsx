@@ -4,14 +4,15 @@ import { javascript, javascriptLanguage } from "@codemirror/lang-javascript";
 import { EditorView } from "@codemirror/view";
 import CodeMirror from "@uiw/react-codemirror";
 import { useContext, useMemo } from "react";
+import { msg } from "../lib/i18n";
 import { ReadOnlyContext, VariablesContext } from "./expression-input";
 
-const GLOBALS = [
-  { label: "$input", detail: "data from the previous node" },
-  { label: "$trigger", detail: "data of the trigger" },
+const GLOBALS: { label: string; detailKey?: string; detail?: string }[] = [
+  { label: "$input", detailKey: "expr_detail_input" },
+  { label: "$trigger", detailKey: "expr_detail_trigger" },
   { label: "$node", detail: '$node["Name"].data' },
-  { label: "$vars", detail: "project variables (read only)" },
-  { label: "$run", detail: "info about this run" },
+  { label: "$vars", detailKey: "expr_detail_vars" },
+  { label: "$run", detailKey: "expr_detail_run" },
 ];
 
 const theme = EditorView.theme({
@@ -57,7 +58,11 @@ export function CodeEditor({
       if (!word || (word.from === word.to && !context.explicit)) return null;
       return {
         from: word.from,
-        options: GLOBALS.map((g) => ({ ...g, type: "variable" })),
+        options: GLOBALS.map((g) => ({
+          label: g.label,
+          detail: g.detail ?? msg(g.detailKey ?? ""),
+          type: "variable",
+        })),
       };
     };
   }, [variables]);
