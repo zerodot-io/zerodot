@@ -105,6 +105,22 @@ const waitShape = {
 };
 const tableShape = { table: z.string().min(1).describe("Table id or name") };
 
+/** How to write expressions and Code node code. The chat and MCP clients both get it. */
+export const AUTHORING_GUIDE = [
+  "Data model: each node gives ONE output value (an object, list, or text), not a list of items. The next node reads it whole.",
+  'Expressions: a config text with `{{ }}` is an expression. A text that is only `{{ x }}` keeps the type of x. Mixed text becomes a string, for example "Hi {{ $input.name }}".',
+  'Names in expressions: $input (output of the node before), $node["Node name"].data (output of an earlier node, by its name), $trigger (trigger data), $vars.NAME (project variables), $env, $run.id, $credentials["name"].field. In a node that runs once for each item (Filter and list nodes) use $item and $index.',
+  "n8n names also work: $json (same as $input, or $item in a per-item node), $('Node name').item.json, $node[\"Node name\"].json, $input.first().json, $execution.id. Prefer the zerodot names. Do not mix both forms in one workflow.",
+  'Expressions allow: paths (a.b, a[0], a["key"]), + - * / %, comparisons, && || ??, a ? b : c, .includes(x), .toString(), .toNumber(), .toBoolean(). No other function calls: no Math, Date, JSON, .map, .length() or template literals. For those, add a Code node (code.js) before the node.',
+  "Code node (code.js): `code` is the body of an async JavaScript function. It must `return` the output value. It reads $input, $node[\"Name\"].data, $trigger, $vars, $run (and the n8n names $json, $('Name').item.json). Never put `{{ }}` in code: code is not an expression. There is no network, require, or timers in code; use an HTTP Request node for network calls.",
+  "Credentials hold only secrets (tokens, passwords, keys). Ids such as a chat, channel, sheet, or user id go in the node config, never in a credential. Never tell the user to put them in a credential.",
+  "Fill every config field that the chosen operation needs. A field with `showWhen` that matches the operation is used by that operation: read its description and set it, or ask the user for the value.",
+  "Before you write an expression, check the real shape of the data: run test_workflow and read the node output with get_run. Use the field names and list indexes that you see there. Use the same index for fields that belong together.",
+].join("\n");
+
+const EXPRESSION_HINT =
+  'Expressions use `{{ $input.field }}` and `{{ $node["Node name"].data.field }}`. No function calls in expressions: use a Code node.';
+
 export const tools: Tool[] = [
   tool({
     name: "list_workflows",
@@ -126,7 +142,8 @@ export const tools: Tool[] = [
       "Create a workflow. Send a `graph` to set the draft. The graph is checked against " +
       "the node types (use list_node_types and get_node_type to build a valid one). " +
       "`warnings` in the answer list nodes that need a credential and have none: give each " +
-      "`url` to the user, who adds the credential there. Then call wait_for_setup. You cannot create credentials.",
+      "`url` to the user, who adds the credential there. Then call wait_for_setup. You cannot create credentials. " +
+      EXPRESSION_HINT,
     shape: s.workflowCreate.shape,
     call: (ctx, args) => invoke(ctx, "POST", "/workflows", { body: args }),
   }),
@@ -136,7 +153,8 @@ export const tools: Tool[] = [
       "Replace the draft graph of a workflow. The graph is checked against the node types. " +
       "The answer has `warnings` for nodes that need a credential and have none: the draft is " +
       "saved anyway. Give each warning `url` to the user, who adds the credential there. " +
-      "Then call wait_for_setup. Never ask the user for a secret in the chat.",
+      "Then call wait_for_setup. Never ask the user for a secret in the chat. " +
+      EXPRESSION_HINT,
     shape: { ...idShape, graph: s.workflowCreate.shape.graph.unwrap() },
     call: (ctx, args) =>
       invoke(ctx, "PATCH", "/workflows/:id", {
@@ -488,7 +506,10 @@ function log(ctx: ApiContext, name: string, startedAt: number, ok: boolean, code
 
 /** One MCP server for one request. The server keeps no session. */
 export function createMcpServer(ctx: ApiContext): McpServer {
-  const server = new McpServer({ name: "zerodot", version: "1" });
+  const server = new McpServer(
+    { name: "zerodot", version: "1" },
+    { instructions: AUTHORING_GUIDE },
+  );
   for (const def of tools) {
     if (def.admin && ctx.principal.role !== "admin") continue;
     server.registerTool(

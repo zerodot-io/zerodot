@@ -31,7 +31,7 @@ import {
 } from "./ai-providers";
 import { getApiServices } from "./api/app-services.server";
 import { createContext } from "./api/context.server";
-import { tools as mcpTools } from "./api/mcp.server";
+import { AUTHORING_GUIDE, tools as mcpTools } from "./api/mcp.server";
 import { getServices } from "./services.server";
 import { isAdmin } from "./session.server";
 
@@ -153,6 +153,8 @@ function buildSystemPrompt(workflowId?: string): string {
     "When the test passes (or after adding nodes), call arrange_workflow so the graph layout is clean.",
     "Never publish or activate a workflow unless the user explicitly asks you to.",
     "Keep replies concise, direct, and factual.",
+    "Do not name the tools in your replies. Describe what you do in plain words.",
+    AUTHORING_GUIDE,
   ];
   if (workflowId) {
     lines.push(
