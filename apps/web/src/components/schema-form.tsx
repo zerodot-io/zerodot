@@ -6,7 +6,9 @@ import {
   type ConfigPath,
   type FieldSpec,
   type ItemIcon,
+  isRequired,
   isVisible,
+  type RequiredRules,
   type ShowRules,
 } from "@zerodot/engine";
 import {
@@ -91,7 +93,9 @@ type JsonSchema = {
   dependsOn?: string[] | string;
   searchable?: boolean;
   urlPattern?: string;
-} & ShowRules;
+  /** The keys that the schema needs. Zod sets it for fields with no default. */
+  required?: string[];
+} & RequiredRules;
 // `showWhen` and `hideWhen` are set with .meta({ showWhen: { operation: ["get"] } }).
 // The field shows when a value matches (see `isVisible` in @zerodot/engine).
 
@@ -296,8 +300,11 @@ export function SchemaForm({
     if (withDefaults[key] === undefined && prop.default !== undefined)
       withDefaults[key] = prop.default;
   }
-  const visible = (prop: JsonSchema) =>
-    isVisible(prop, (other) => value[other] ?? properties[other]?.default);
+  const read = (other: string) => value[other] ?? properties[other]?.default;
+  const visible = (prop: JsonSchema) => isVisible(prop, read);
+  // The same rule as the save check: Zod needs the field, or its required meta holds.
+  const needed = (key: string, prop: JsonSchema) =>
+    (schema as JsonSchema).required?.includes(key) === true || isRequired(prop, read);
   const config = root ?? withDefaults;
   // A nested form passes the same pickers on.
   const nested = (props: Pick<Props, "schema" | "value" | "onChange" | "path" | "allOptions">) => (
@@ -683,7 +690,20 @@ export function SchemaForm({
     return (
       <Field key={key}>
         <div className="flex items-center justify-between">
-          <FieldLabel htmlFor={id}>{prop.title ?? fieldLabel(key)}</FieldLabel>
+          <FieldLabel htmlFor={id}>
+            {/* One span, so the label gap does not split the name and the mark. */}
+            <span>
+              {prop.title ?? fieldLabel(key)}
+              {needed(key, prop) && (
+                <>
+                  <span aria-hidden="true" className="ml-0.5 text-destructive">
+                    *
+                  </span>
+                  <span className="sr-only"> {m.field_required()}</span>
+                </>
+              )}
+            </span>
+          </FieldLabel>
           {onRemove && (
             <button
               type="button"

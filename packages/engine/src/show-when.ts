@@ -72,6 +72,24 @@ export function isVisible(rules: ShowRules, read: (key: string) => unknown): boo
   return !asList(rules.hideWhen).some((condition) => holds(condition, read));
 }
 
+/** When a config field is required. Set with `.meta()` next to `showWhen` and `hideWhen`. */
+export type RequiredRules = ShowRules & {
+  /** The field is required when it shows. */
+  requiredWhenShown?: boolean;
+  /** The field is required when it shows and one of these conditions holds. */
+  requiredWhen?: FieldCondition | FieldCondition[];
+};
+
+/**
+ * True when the field shows and is required for the current config. The save check and the
+ * editor use this, so they agree.
+ */
+export function isRequired(rules: RequiredRules, read: (key: string) => unknown): boolean {
+  if (!rules.requiredWhenShown && rules.requiredWhen === undefined) return false;
+  if (!isVisible(rules, read)) return false;
+  return rules.requiredWhenShown === true || isVisible({ showWhen: rules.requiredWhen }, read);
+}
+
 /**
  * The credential types of a node that apply for the current config. `types` is
  * `credentialTypes` and `rules` is `credentialRules` of the node.
