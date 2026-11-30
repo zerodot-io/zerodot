@@ -19,7 +19,7 @@ You need:
    In Docker mode the script pulls the prebuilt image from GHCR (`ghcr.io/zerodot-io/zerodot`). The web, api, worker and sandbox services all use this one image. It does not build on the server. If the pull fails, it builds the image on the server instead. That takes about 10 minutes and needs 4 GB of RAM or more.
 
 3. Open `https://zerodot.example.com` and sign up. The first user is the instance admin.
-   Then open **System > Access** and turn **Public signup** off.
+   Then open **System > Instance** and turn **Public signup** off.
 
 Save a copy of `ZERODOT_SECRET_KEY` from `.env` in the install folder. If you lose it, nobody can open the saved credentials.
 
@@ -332,7 +332,7 @@ caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
 ## 8. First sign-in
 
 1. Open `https://zerodot.example.com` and sign up. The first user is the instance admin.
-2. Open **System > Access** and turn **Public signup** off. Invited people can still join.
+2. Open **System > Instance** and turn **Public signup** off. Invited people can still join.
 
 You can also set `ZERODOT_SIGNUP_DISABLED=true` in `.env`. Then signup stays off and the switch is locked.
 
