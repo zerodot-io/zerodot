@@ -436,5 +436,14 @@
   "buildai_history": "Chats anteriores",
   "buildai_history_empty": "Aún no hay chats anteriores.",
   "buildai_delete_chat": "Eliminar chat",
-  "buildai_untitled_chat": "Nuevo chat"
+  "buildai_untitled_chat": "Nuevo chat",
+  "buildai_mcp_url_label": "URL del servidor MCP",
+  "buildai_mcp_connect_hint": "Mismo endpoint para todas las claves del proyecto.",
+  "buildai_mcp_reuse_key": "Cualquier clave API del proyecto funciona, incluidas las existentes.",
+  "buildai_use_existing_key": "Usar una clave existente",
+  "buildai_existing_key_placeholder": "Pega una clave API existente",
+  "buildai_use_key": "Usar esta clave",
+  "buildai_use_another_key": "Usar otra clave",
+  "buildai_connect_title": "Conectar por MCP",
+  "buildai_connect_desc": "Da acceso a Claude Code, Cursor o cualquier cliente MCP a este proyecto. Puede crear, probar y corregir flujos."
 }

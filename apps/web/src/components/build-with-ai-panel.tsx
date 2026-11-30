@@ -30,6 +30,7 @@ import {
   EmptyHeader,
   EmptyMedia,
   EmptyTitle,
+  Input,
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
@@ -67,9 +68,10 @@ import {
 } from "react";
 import { formatAge } from "../lib/admin-format";
 import { deriveThreadTitle, readActiveThreadId, saveActiveThreadId } from "../lib/ai-chat-history";
+import { catalogByType } from "../lib/flow";
 import { m } from "../lib/i18n";
 import { createApiKeyFn, getMcpUrlFn } from "../server/api-key-fns";
-import { listWorkflowsFn } from "../server/fns";
+import { getWorkflowFn, listWorkflowsFn } from "../server/fns";
 import {
   deleteAiChatThreadFn,
   getAiChatThreadFn,
@@ -78,6 +80,7 @@ import {
   saveAiChatThreadFn,
 } from "../server/settings-fns";
 import { MarkdownContent } from "./markdown-content";
+import { NodeIcon } from "./node-icon";
 import type { BuildWithAiTab } from "./project-sidebar-context";
 
 const EXPIRY_DAYS = 90;
@@ -289,6 +292,7 @@ function McpPromptPane({
   onCreated?: () => void;
 }) {
   const [key, setKey] = useState<string | null>(null);
+  const [existingKey, setExistingKey] = useState("");
   const [url, setUrl] = useState<string | null>(null);
   const defaultPrompt = workflowId
     ? m.buildai_prompt_edit({ id: workflowId })
@@ -340,50 +344,75 @@ function McpPromptPane({
   const json = key ? clientConfig(mcpUrl, key) : "";
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3.5 text-sm">
-      <div className="flex flex-col gap-2">
-        <span className="font-medium text-foreground">{m.buildai_prompt_label()}</span>
-        <Textarea
-          value={prompt}
-          rows={6}
-          className="text-xs leading-relaxed"
-          onChange={(event) => {
-            setPromptEdited(true);
-            setPrompt(event.target.value);
-          }}
-        />
-        <div className="flex justify-end">
-          <CopyButton text={prompt} />
+    <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-3.5 text-sm">
+      {/* Connection card */}
+      <section className="flex flex-col gap-3 rounded-xl border bg-card p-3.5 shadow-sm">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-foreground">{m.buildai_connect_title()}</h3>
+          <span className="text-[11px] text-muted-foreground">{m.buildai_mcp_connect_hint()}</span>
         </div>
-      </div>
 
-      <div className="flex flex-col gap-3 border-t pt-3">
-        <p className="text-xs leading-relaxed text-muted-foreground">{m.buildai_intro()}</p>
+        <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/40 p-2.5">
+          <span className="text-xs font-medium text-foreground">{m.buildai_mcp_url_label()}</span>
+          <Snippet text={mcpUrl || "…"} />
+        </div>
+
+        <p className="text-xs text-muted-foreground">{m.buildai_mcp_reuse_key()}</p>
+
         {key === null ? (
-          canCreateKey ? (
-            <>
-              <p className="text-xs text-muted-foreground">{m.buildai_key_note()}</p>
-              {error && (
-                <p role="alert" className="text-xs text-destructive">
-                  {error}
-                </p>
-              )}
-              <Button
-                type="button"
-                size="sm"
-                className={`self-start ${PRESSABLE}`}
-                disabled={pending || url === null}
-                onClick={onCreate}
-              >
-                {pending && <Spinner />}
-                {m.buildai_create_key()}
-              </Button>
-            </>
-          ) : (
-            <p role="status" className="text-xs text-muted-foreground">
-              {m.buildai_admin_only()}
-            </p>
-          )
+          <>
+            {canCreateKey ? (
+              <>
+                <p className="text-xs text-muted-foreground">{m.buildai_key_note()}</p>
+                {error && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {error}
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    className={PRESSABLE}
+                    disabled={pending || url === null}
+                    onClick={onCreate}
+                  >
+                    {pending && <Spinner />}
+                    {m.buildai_create_key()}
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <p role="status" className="text-xs text-muted-foreground">
+                {m.buildai_admin_only()}
+              </p>
+            )}
+
+            <div className="flex flex-col gap-2 border-t pt-3">
+              <span className="text-xs font-medium text-foreground">
+                {m.buildai_use_existing_key()}
+              </span>
+              <div className="flex items-center gap-2">
+                <Input
+                  type="password"
+                  value={existingKey}
+                  onChange={(event) => setExistingKey(event.target.value)}
+                  placeholder={m.buildai_existing_key_placeholder()}
+                  className="min-w-0 flex-1 text-xs"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className={PRESSABLE}
+                  disabled={existingKey.trim().length === 0}
+                  onClick={() => setKey(existingKey.trim())}
+                >
+                  {m.buildai_use_key()}
+                </Button>
+              </div>
+            </div>
+          </>
         ) : (
           <div className="flex min-w-0 flex-col gap-3">
             <p className="text-xs font-medium text-foreground">{m.buildai_key_once()}</p>
@@ -414,9 +443,38 @@ function McpPromptPane({
                 <Snippet text={json} />
               </TabsContent>
             </Tabs>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              className={`self-start ${PRESSABLE}`}
+              onClick={() => {
+                setKey(null);
+                setExistingKey("");
+              }}
+            >
+              {m.buildai_use_another_key()}
+            </Button>
           </div>
         )}
-      </div>
+      </section>
+
+      {/* Starter prompt */}
+      <section className="flex flex-col gap-2 rounded-xl border bg-card p-3.5 shadow-sm">
+        <span className="text-xs font-medium text-foreground">{m.buildai_prompt_label()}</span>
+        <Textarea
+          value={prompt}
+          rows={4}
+          className="text-xs leading-relaxed"
+          onChange={(event) => {
+            setPromptEdited(true);
+            setPrompt(event.target.value);
+          }}
+        />
+        <div className="flex justify-end">
+          <CopyButton text={prompt} />
+        </div>
+      </section>
     </div>
   );
 }
@@ -443,9 +501,15 @@ function AiChatPane({
   const [models, setModels] = useState<AvailableAiModel[] | null>(null);
   const [selectedModel, setSelectedModel] = useState<string>("");
   const [input, setInput] = useState("");
+  const [queued, setQueued] = useState<string[]>([]);
+  const [busyAction, setBusyAction] = useState<"queue" | "steer">("queue");
   const [workflows, setWorkflows] = useState<Array<{ id: string; name: string; active: boolean }>>(
     [],
   );
+  const [workflowNodes, setWorkflowNodes] = useState<Array<{ name: string; type: string }>>([]);
+  const [nodePickerOpen, setNodePickerOpen] = useState(false);
+  const [nodePickerQuery, setNodePickerQuery] = useState("");
+  const [nodePickerIndex, setNodePickerIndex] = useState(0);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerQuery, setPickerQuery] = useState("");
   const [pickerIndex, setPickerIndex] = useState(0);
@@ -482,6 +546,19 @@ function AiChatPane({
   }, [projectSlug]);
 
   useEffect(() => {
+    if (!workflowId) {
+      setWorkflowNodes([]);
+      return;
+    }
+    getWorkflowFn({ data: { projectSlug, workflowId } })
+      .then((wf) => {
+        const graph = wf.draftGraph as { nodes?: Array<{ name: string; type: string }> };
+        setWorkflowNodes((graph.nodes ?? []).map((n) => ({ name: n.name, type: n.type })));
+      })
+      .catch(() => setWorkflowNodes([]));
+  }, [projectSlug, workflowId]);
+
+  useEffect(() => {
     if (focusTick > 0) inputRef.current?.focus();
   }, [focusTick]);
 
@@ -508,27 +585,62 @@ function AiChatPane({
 
   const isBusy = status === "submitted" || status === "streaming";
 
+  // Drain the queued messages once the assistant finishes its current turn.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: submit identity changes every render
+  useEffect(() => {
+    if (isBusy || queued.length === 0) return;
+    const next = queued[0];
+    if (!next) return;
+    setQueued((prev) => prev.slice(1));
+    submit(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isBusy, queued]);
+
   const filteredWorkflows = useMemo(() => {
     const q = pickerQuery.trim().toLowerCase();
     const list = q ? workflows.filter((w) => w.name.toLowerCase().includes(q)) : workflows;
     return list.slice(0, 8);
   }, [workflows, pickerQuery]);
 
+  const filteredNodes = useMemo(() => {
+    const q = nodePickerQuery.trim().toLowerCase();
+    const list = q
+      ? workflowNodes.filter(
+          (n) => n.name.toLowerCase().includes(q) || n.type.toLowerCase().includes(q),
+        )
+      : workflowNodes;
+    return list.slice(0, 8);
+  }, [workflowNodes, nodePickerQuery]);
+
   function onInputChange(value: string) {
     setInput(value);
-    const match = value.match(/@([^\\s]*)$/);
-    if (match) {
-      setPickerQuery(match[1] ?? "");
+    const atMatch = value.match(/@([^\\s]*)$/);
+    const dollarMatch = value.match(/\$([^\\s]*)$/);
+    if (atMatch) {
+      setPickerQuery(atMatch[1] ?? "");
       setPickerOpen(true);
       setPickerIndex(0);
+      setNodePickerOpen(false);
+    } else if (dollarMatch) {
+      setNodePickerQuery(dollarMatch[1] ?? "");
+      setNodePickerOpen(true);
+      setNodePickerIndex(0);
+      setPickerOpen(false);
     } else {
       setPickerOpen(false);
+      setNodePickerOpen(false);
     }
   }
 
   function insertWorkflow(wf: { id: string; name: string }) {
     setInput((prev) => prev.replace(/@[^\\s]*$/, `@${wf.name} `));
     setPickerOpen(false);
+    inputRef.current?.focus();
+  }
+
+  function insertNode(node: { name: string }) {
+    setInput((prev) => prev.replace(/\$[^\\s]*$/, `$${node.name} `));
+    setNodePickerOpen(false);
     inputRef.current?.focus();
   }
 
@@ -548,6 +660,26 @@ function AiChatPane({
       // ignore
     }
   }, [projectSlug, threadId, stop]);
+
+  function queueMessage(text: string) {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    setQueued((prev) => [...prev, trimmed]);
+    setInput("");
+  }
+
+  async function steerMessage(text: string) {
+    const trimmed = text.trim();
+    if (!trimmed || !selectedModel) return;
+    stickToBottom.current = true;
+    clearError();
+    setInput("");
+    await handleStop();
+    void sendMessage(
+      { text: trimmed },
+      { body: { projectSlug, model: selectedModel, workflowId } },
+    );
+  }
 
   // Persist finished messages (and newly sent user messages) without writing on every streamed token.
   useEffect(() => {
@@ -621,9 +753,37 @@ function AiChatPane({
         return;
       }
     }
+    if (nodePickerOpen && filteredNodes.length > 0) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setNodePickerIndex((i) => Math.min(i + 1, filteredNodes.length - 1));
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setNodePickerIndex((i) => Math.max(i - 1, 0));
+        return;
+      }
+      if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+        event.preventDefault();
+        const selected = filteredNodes[nodePickerIndex];
+        if (selected) insertNode(selected);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setNodePickerOpen(false);
+        return;
+      }
+    }
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      submit(input);
+      if (isBusy) {
+        if (busyAction === "steer") void steerMessage(input);
+        else queueMessage(input);
+      } else {
+        submit(input);
+      }
     }
   }
 
@@ -768,10 +928,50 @@ function AiChatPane({
         )}
       </div>
 
+      {queued.length > 0 && (
+        <div className="flex flex-col gap-1.5 border-t bg-muted/30 px-3 py-2">
+          <span className="text-xs font-medium text-muted-foreground">
+            Queued ({queued.length})
+          </span>
+          {queued.map((q, idx) => (
+            <div
+              key={q}
+              className="flex items-center gap-2 rounded-md bg-background px-2 py-1 text-xs"
+            >
+              <span className="min-w-0 flex-1 truncate">{q}</span>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() => {
+                  setQueued((prev) => prev.filter((_, i) => i !== idx));
+                  void steerMessage(q);
+                }}
+              >
+                Steer
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() => setQueued((prev) => prev.filter((_, i) => i !== idx))}
+              >
+                Remove
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          submit(input);
+          if (isBusy) {
+            if (busyAction === "steer") void steerMessage(input);
+            else queueMessage(input);
+          } else {
+            submit(input);
+          }
         }}
         className="relative border-t p-3"
       >
@@ -792,12 +992,34 @@ function AiChatPane({
             ))}
           </div>
         )}
+        {nodePickerOpen && filteredNodes.length > 0 && (
+          <div className="absolute bottom-full left-3 right-3 z-30 mb-1 max-h-48 overflow-y-auto rounded-lg border bg-popover p-1 shadow-md">
+            {filteredNodes.map((node, idx) => (
+              <button
+                key={node.name}
+                type="button"
+                onClick={() => insertNode(node)}
+                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs ${
+                  idx === nodePickerIndex ? "bg-muted" : "hover:bg-muted/60"
+                }`}
+              >
+                <NodeIcon
+                  name={catalogByType.get(node.type)?.icon ?? "CircleIcon"}
+                  src={catalogByType.get(node.type)?.iconUrl ?? undefined}
+                  variant="inline"
+                />
+                <span className="truncate font-medium">{node.name}</span>
+                <span className="text-[10px] text-muted-foreground">{node.type}</span>
+              </button>
+            ))}
+          </div>
+        )}
         <InputGroup variant="subtle" className="rounded-xl">
           <InputGroupTextarea
             ref={inputRef}
             value={input}
             rows={2}
-            placeholder={m.buildai_placeholder()}
+            placeholder={`${m.buildai_placeholder()} — type @ for workflows, $ for nodes`}
             className="max-h-36 min-h-11! resize-none text-sm"
             onKeyDown={onKeyDown}
             onChange={(event) => onInputChange(event.target.value)}
@@ -849,16 +1071,28 @@ function AiChatPane({
               </SelectContent>
             </Select>
             {isBusy ? (
-              <InputGroupButton
-                type="button"
-                size="icon-xs"
-                variant="outline"
-                aria-label={m.buildai_stop()}
-                className={PRESSABLE}
-                onClick={handleStop}
-              >
-                <HugeiconsIcon icon={StopIcon} className="size-3.5" />
-              </InputGroupButton>
+              <div className="flex items-center gap-1">
+                <InputGroupButton
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  aria-label={busyAction === "queue" ? "Queue message" : "Steer current turn"}
+                  className="text-xs"
+                  onClick={() => setBusyAction((prev) => (prev === "queue" ? "steer" : "queue"))}
+                >
+                  {busyAction === "queue" ? "Queue" : "Steer"}
+                </InputGroupButton>
+                <InputGroupButton
+                  type="button"
+                  size="icon-xs"
+                  variant="outline"
+                  aria-label={m.buildai_stop()}
+                  className={PRESSABLE}
+                  onClick={handleStop}
+                >
+                  <HugeiconsIcon icon={StopIcon} className="size-3.5" />
+                </InputGroupButton>
+              </div>
             ) : (
               <InputGroupButton
                 type="submit"

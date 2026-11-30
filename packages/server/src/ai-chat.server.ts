@@ -39,7 +39,7 @@ const MAX_TOOL_STEPS = 25;
 const ACTIVE_TTL_SECONDS = 600;
 const STREAM_TTL_AFTER_END_SECONDS = 300;
 const STREAM_MAXLEN = 4000;
-const STREAM_READ_BLOCK_MS = 15_000;
+const STREAM_READ_BLOCK_MS = 1_000;
 const TITLE_MAX_LEN = 60;
 
 const encoder = new TextEncoder();
@@ -226,7 +226,15 @@ function streamValkeyChat(
         }
         controller.close();
       } catch (error) {
-        if (!request.signal.aborted) controller.error(error);
+        if (request.signal.aborted) {
+          try {
+            controller.close();
+          } catch {
+            // already closed
+          }
+        } else {
+          controller.error(error);
+        }
       } finally {
         redis.disconnect();
       }

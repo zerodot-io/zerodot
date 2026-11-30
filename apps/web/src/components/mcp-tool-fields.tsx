@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { Alert02Icon, RefreshIcon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@hugeicons/react";
 import {
   Button,
   Field,
@@ -8,6 +10,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Spinner,
 } from "@zerodot/ui";
 import { useEffect, useRef, useState } from "react";
 import type { Json } from "../lib/json";
@@ -25,11 +28,6 @@ type Props = {
   onChange: (config: Record<string, unknown>) => void;
 };
 
-/**
- * Tool picker and argument form of the MCP Call Tool node. The tools come from the server
- * (the URL and the credential). The argument form comes from the JSON Schema of the tool.
- * The server may be down, so a tool name can also be typed.
- */
 export function McpToolFields({ projectSlug, credentialId, config, onChange }: Props) {
   const [tools, setTools] = useState<Tool[] | null>(null);
   const [loading, setLoading] = useState(false);
@@ -62,7 +60,6 @@ export function McpToolFields({ projectSlug, credentialId, config, onChange }: P
     }
   }
 
-  // Load on open, and again (after a short wait) when the URL or the credential changes.
   // biome-ignore lint/correctness/useExhaustiveDependencies: load reads these same values
   useEffect(() => {
     if (!canLoad) return;
@@ -71,10 +68,10 @@ export function McpToolFields({ projectSlug, credentialId, config, onChange }: P
   }, [canLoad, url, credentialId, projectSlug]);
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
       <Field>
-        <FieldLabel htmlFor="mcp-tool">tool</FieldLabel>
-        <div className="flex gap-2">
+        <FieldLabel htmlFor="mcp-tool">{"tool"}</FieldLabel>
+        <div className="flex items-center gap-2">
           {tools ? (
             <Select
               value={tool}
@@ -83,8 +80,8 @@ export function McpToolFields({ projectSlug, credentialId, config, onChange }: P
                 value && onChange({ ...config, tool: value, arguments: {} })
               }
             >
-              <SelectTrigger id="mcp-tool">
-                <SelectValue placeholder="Pick a tool" />
+              <SelectTrigger id="mcp-tool" className="min-w-0 flex-1">
+                <SelectValue placeholder={"Pick a tool"} />
               </SelectTrigger>
               <SelectContent>
                 {tools.map((t) => (
@@ -99,36 +96,56 @@ export function McpToolFields({ projectSlug, credentialId, config, onChange }: P
               id="mcp-tool"
               value={tool}
               onChange={(next) => onChange({ ...config, tool: next })}
+              className="min-w-0 flex-1"
             />
           )}
-          <Button variant="outline" disabled={!canLoad || loading} onClick={load}>
-            {loading ? "Loading" : "Load tools"}
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            aria-label={"Load tools"}
+            disabled={!canLoad || loading}
+            onClick={() => void load()}
+          >
+            {loading ? (
+              <Spinner className="size-4" />
+            ) : (
+              <HugeiconsIcon icon={RefreshIcon} className="size-4" />
+            )}
           </Button>
         </div>
         {selected?.description && (
-          <span className="text-muted-foreground">{selected.description}</span>
+          <p className="text-pretty text-sm text-muted-foreground">{selected.description}</p>
         )}
         {error && (
-          <p role="alert" className="text-destructive">
-            {error}
+          <p
+            role="alert"
+            aria-live="assertive"
+            className="flex items-start gap-2 text-sm text-destructive"
+          >
+            <HugeiconsIcon icon={Alert02Icon} className="mt-0.5 size-4 shrink-0" />
+            <span>{error}</span>
           </p>
         )}
       </Field>
-      {selected ? (
-        <SchemaForm
-          schema={selected.inputSchema}
-          value={args}
-          onChange={(next) => onChange({ ...config, arguments: next })}
-        />
-      ) : (
+
+      <div className="flex flex-col gap-3 border-t pt-4">
         <Field>
-          <FieldLabel>arguments</FieldLabel>
-          <FieldsEditor
-            value={args}
-            onChange={(next) => onChange({ ...config, arguments: next })}
-          />
+          <FieldLabel>{"arguments"}</FieldLabel>
+          {selected ? (
+            <SchemaForm
+              schema={selected.inputSchema}
+              value={args}
+              onChange={(next) => onChange({ ...config, arguments: next })}
+            />
+          ) : (
+            <FieldsEditor
+              value={args}
+              onChange={(next) => onChange({ ...config, arguments: next })}
+            />
+          )}
         </Field>
-      )}
+      </div>
     </div>
   );
 }

@@ -436,5 +436,14 @@
   "buildai_history": "Previous chats",
   "buildai_history_empty": "No previous chats yet.",
   "buildai_delete_chat": "Delete chat",
-  "buildai_untitled_chat": "New chat"
+  "buildai_untitled_chat": "New chat",
+  "buildai_mcp_url_label": "MCP server URL",
+  "buildai_mcp_connect_hint": "Same endpoint for every key in this project.",
+  "buildai_mcp_reuse_key": "Any project API key works, including existing ones.",
+  "buildai_use_existing_key": "Use an existing key",
+  "buildai_existing_key_placeholder": "Paste an existing API key",
+  "buildai_use_key": "Use this key",
+  "buildai_use_another_key": "Use another key",
+  "buildai_connect_title": "Connect via MCP",
+  "buildai_connect_desc": "Give Claude Code, Cursor, or any MCP client access to this project. It can build, test, and fix workflows."
 }

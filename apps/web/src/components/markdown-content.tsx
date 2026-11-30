@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { Copy01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
+import { ArrowRight01Icon, Copy01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { Button } from "@zerodot/ui";
+import { Badge, Button } from "@zerodot/ui";
 import { isValidElement, type ReactNode, useMemo, useState } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -71,16 +71,33 @@ const markdownComponents: Components = {
     </blockquote>
   ),
   hr: () => <hr className="my-2 border-border" />,
-  a: ({ href, children }) => (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="font-medium text-primary underline underline-offset-4 hover:opacity-80"
-    >
-      {children}
-    </a>
-  ),
+  a: ({ href, children }) => {
+    const isInstallLink = typeof href === "string" && /\/system\/nodes\?install=/.test(href);
+    const isCredentialLink = typeof href === "string" && /\/credentials\?new=/.test(href);
+    if (isInstallLink || isCredentialLink) {
+      return (
+        <Badge
+          size="sm"
+          variant="secondary"
+          className="my-1 cursor-pointer gap-1 rounded-full transition-colors hover:bg-muted active:scale-[0.97]"
+          render={<a href={href} target="_blank" rel="noopener noreferrer" />}
+        >
+          {isInstallLink ? m.common_install() : m.credentials_new()}
+          <HugeiconsIcon icon={ArrowRight01Icon} className="size-2.5" />
+        </Badge>
+      );
+    }
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="font-medium text-primary underline underline-offset-4 hover:opacity-80"
+      >
+        {children}
+      </a>
+    );
+  },
   pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
   code: ({ className, children }) => {
     const isBlock = Boolean(className?.includes("language-"));

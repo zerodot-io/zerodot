@@ -507,17 +507,6 @@ function ProjectLayout() {
               </Tooltip>
             </Fragment>
           ))}
-          <Tooltip label={m.buildai_button()} side="right">
-            <button
-              type="button"
-              aria-label={m.buildai_button()}
-              aria-pressed={aiOpen}
-              onClick={() => (aiOpen ? closeBuildWithAi() : openBuildWithAi())}
-              className={`${railItem} ${aiOpen ? "bg-muted text-primary" : railInactive.className}`}
-            >
-              <HugeiconsIcon icon={MagicWand01Icon} className="size-4" />
-            </button>
-          </Tooltip>
           <span aria-hidden="true" className="my-0.5 h-px w-6 bg-border" />
           <DropdownMenu
             open={menuOpen}
