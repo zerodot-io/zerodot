@@ -101,7 +101,7 @@ export default defineConfig({
   plugins: [
     browserCrypto,
     browserServerOnly,
-    // Compiles messages/*.json into src/paraglide (type-safe message functions).
+    // Compiles i18n/*.json into src/paraglide (type-safe message functions).
     // The locale comes from the saved locale of the user (custom-user, see src/server.ts), then the
     // cookie, then Accept-Language, then English. No URL prefix.
     paraglideVitePlugin({

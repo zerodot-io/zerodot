@@ -24,6 +24,7 @@ import {
   withSupplyStatuses,
 } from "../lib/flow";
 import { formatDuration, formatTime } from "../lib/format";
+import { m } from "../lib/i18n";
 import { useRefreshOnEvents } from "../lib/use-event-source";
 import { getExtraCatalogFn, getRunFn, listWorkflowsFn, retryRunFn } from "../server/fns";
 import { listCredentialsFn } from "../server/settings-fns";
@@ -69,7 +70,7 @@ function RunDetail() {
         params: { projectSlug, runId: result.runId },
       });
     } catch (error) {
-      setRetryError(error instanceof Error ? error.message : "Could not retry the run");
+      setRetryError(error instanceof Error ? error.message : m.run_could_not_retry());
     } finally {
       setRetrying(false);
     }

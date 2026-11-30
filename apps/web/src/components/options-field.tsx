@@ -12,6 +12,7 @@ import {
 } from "@zerodot/engine";
 import { Button, cn, Input, Popover, PopoverContent, PopoverTrigger, Spinner } from "@zerodot/ui";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { m } from "../lib/i18n";
 import { ExpressionInput } from "./expression-input";
 
 /** Loads one page of options on the server, with the credential of the node. */
@@ -133,7 +134,7 @@ export function OptionsField(props: Props) {
         setLoadedKey(listKey);
       } catch (caught) {
         if (call !== latest.current) return;
-        setError(caught instanceof Error ? caught.message : "Could not load the options");
+        setError(caught instanceof Error ? caught.message : m.options_could_not_load());
         setLoadedKey(listKey);
       } finally {
         if (call === latest.current) setLoading(false);
@@ -195,8 +196,8 @@ export function OptionsField(props: Props) {
       <div className="flex items-center gap-1">
         <Input
           autoFocus
-          aria-label="Search"
-          placeholder={multiple ? "Search, or type a value" : "Search"}
+          aria-label={m.ui_search()}
+          placeholder={multiple ? m.options_search_or_type() : m.ui_search()}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           onKeyDown={(event) => {
@@ -210,7 +211,7 @@ export function OptionsField(props: Props) {
         <Button
           variant="ghost"
           size="icon"
-          aria-label="Load again"
+          aria-label={m.options_load_again()}
           disabled={loading || blocked.length > 0}
           onClick={() => void load({ fresh: true })}
         >
@@ -229,7 +230,7 @@ export function OptionsField(props: Props) {
             <Spinner /> Loading
           </span>
         ) : shown.length === 0 && loadedKey === listKey ? (
-          <p className="p-2 text-muted-foreground">No options</p>
+          <p className="p-2 text-muted-foreground">{m.options_no_options()}</p>
         ) : (
           shown.map((option) => (
             <button
@@ -270,7 +271,7 @@ export function OptionsField(props: Props) {
             disabled={loading}
             onClick={() => void load({ cursor: nextCursor })}
           >
-            {loading ? "Loading" : "Load more"}
+            {loading ? "Loading" : "{m.options_load_more()}"}
           </Button>
         )}
       </div>
@@ -279,7 +280,7 @@ export function OptionsField(props: Props) {
 
   const trigger = (
     <PopoverTrigger
-      render={<Button variant="outline" size="icon" aria-label="Pick from the list" />}
+      render={<Button variant="outline" size="icon" aria-label={m.options_pick_from_list()} />}
     >
       <HugeiconsIcon icon={ArrowDown01Icon} />
     </PopoverTrigger>

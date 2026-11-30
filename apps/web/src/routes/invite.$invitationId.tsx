@@ -4,20 +4,21 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { authClient } from "@zerodot/auth/client";
 import { Button, Card, Logo } from "@zerodot/ui";
 import { type ReactNode, useState } from "react";
+import { m } from "../lib/i18n";
 import { acceptInviteFn, declineInviteFn, getInviteFn } from "../server/members-fns";
 
 export const Route = createFileRoute("/invite/$invitationId")({
-  head: () => ({ meta: [{ title: "Invitation · zerodot" }] }),
+  head: () => ({ meta: [{ title: m.title_page({ page: m.invite_title() }) }] }),
   loader: ({ params }) => getInviteFn({ data: { invitationId: params.invitationId } }),
   component: Invite,
 });
 
 const CLOSED: Record<string, string> = {
-  "not-found": "This invitation does not exist.",
-  expired: "This invitation has expired. Ask an owner or an admin for a new link.",
-  cancelled: "This invitation was cancelled. Ask an owner or an admin for a new link.",
-  declined: "This invitation was declined.",
-  used: "This invitation was already used.",
+  "not-found": m.invite_does_not_exist(),
+  expired: m.invite_expired(),
+  cancelled: m.invite_cancelled(),
+  declined: m.invite_declined(),
+  used: m.invite_already_used(),
 };
 
 function Shell({ children }: { children: ReactNode }) {
@@ -46,7 +47,7 @@ function Invite() {
       const { slug } = await acceptInviteFn({ data: { invitationId } });
       await navigate({ to: "/p/$projectSlug/workflows", params: { projectSlug: slug } });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong");
+      setError(e instanceof Error ? e.message : m.common_error_generic());
     } finally {
       setPending(false);
     }
@@ -59,7 +60,7 @@ function Invite() {
       await declineInviteFn({ data: { invitationId } });
       await navigate({ to: "/" });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong");
+      setError(e instanceof Error ? e.message : m.common_error_generic());
     } finally {
       setPending(false);
     }
@@ -73,7 +74,7 @@ function Invite() {
   if (invite.state === "not-found") {
     return (
       <Shell>
-        <h1 className="font-semibold">Invitation</h1>
+        <h1 className="font-semibold">{m.invite_title()}</h1>
         <p className="text-muted-foreground">{CLOSED["not-found"]}</p>
         <Link to="/" className="font-medium">
           Go to zerodot
@@ -102,10 +103,12 @@ function Invite() {
       {invite.state === "signed-out" && (
         <>
           <p className="text-muted-foreground">
-            You are invited to the project {project}. Sign in or sign up with {invite.email} to
-            join.
+            You are invited to the project {project}. {m.invite_sign_in()} or sign up with{" "}
+            {invite.email} to join.
           </p>
-          <Button render={<Link to="/sign-in" search={{ redirect }} />}>Sign in</Button>
+          <Button render={<Link to="/sign-in" search={{ redirect }} />}>
+            {m.invite_sign_in()}
+          </Button>
           <Button variant="outline" render={<Link to="/sign-up" search={{ redirect }} />}>
             Sign up
           </Button>
@@ -117,7 +120,7 @@ function Invite() {
             This invitation is for a different email address. You are signed in as{" "}
             {invite.viewerEmail}.
           </p>
-          <Button onClick={() => void switchAccount()}>Sign in with another account</Button>
+          <Button onClick={() => void switchAccount()}>{m.invite_sign_in_other()}</Button>
           <Link to="/" className="font-medium">
             Go to zerodot
           </Link>

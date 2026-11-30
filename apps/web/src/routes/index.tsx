@@ -2,6 +2,7 @@
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { authClient } from "@zerodot/auth/client";
 import { Button, Card, Logo } from "@zerodot/ui";
+import { m } from "../lib/i18n";
 import { getHomeFn } from "../server/fns";
 
 export const Route = createFileRoute("/")({
@@ -25,7 +26,7 @@ function NoProject() {
     <main className="grid min-h-svh place-items-center p-4">
       <Card className="flex w-full max-w-sm flex-col gap-4 p-6">
         <Logo className="text-lg" />
-        <h1 className="font-semibold">No project</h1>
+        <h1 className="font-semibold">{m.project_no_project()}</h1>
         <p className="text-muted-foreground">
           You are not in a project. Open an invite link from an owner or an admin to join one.
         </p>

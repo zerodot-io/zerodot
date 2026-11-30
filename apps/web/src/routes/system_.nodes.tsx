@@ -8,7 +8,7 @@ import { getHomeFn, getIsInstanceAdmin } from "../server/fns";
 type Search = { install?: string };
 
 export const Route = createFileRoute("/system_/nodes")({
-  head: () => ({ meta: [{ title: "Node packages · zerodot" }] }),
+  head: () => ({ meta: [{ title: m.title_page({ page: m.nodes_title() }) }] }),
   // `install` is a package name. An admin gets the install dialog for it, never an auto install.
   validateSearch: (raw: Record<string, unknown>): Search => ({
     install:

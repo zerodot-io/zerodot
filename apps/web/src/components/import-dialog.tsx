@@ -14,6 +14,7 @@ import {
   Spinner,
 } from "@zerodot/ui";
 import { type ChangeEvent, type FormEvent, useRef, useState } from "react";
+import { m } from "../lib/i18n";
 import { importWorkflowFn, installNodePackageFn, previewImportFn } from "../server/fns";
 import { NodeIcon } from "./node-icon";
 import { CommunityInstallConfirm, refreshServerCatalog, Warning } from "./node-packages";
@@ -51,10 +52,10 @@ async function readLink(url: string, password: string | null): Promise<LinkRead>
       credentials: "omit",
     });
   } catch {
-    throw new Error("Could not read the link. Download the file and import it instead");
+    throw new Error(m.import_could_not_read_link());
   }
   const body: unknown = await response.json().catch(() => {
-    throw new Error("The link does not give a workflow file");
+    throw new Error(m.import_link_no_workflow());
   });
   const info = (body ?? {}) as { error?: unknown; passwordRequired?: unknown };
   if (response.status === 401 && info.passwordRequired === true) {
@@ -111,7 +112,7 @@ export function ImportDialog({
       }
       await start(read.file);
     } catch (caught) {
-      setError(errorText(caught, "Could not import the link"));
+      setError(errorText(caught, m.import_could_not_import_link()));
     } finally {
       setBusy(false);
     }
@@ -129,7 +130,7 @@ export function ImportDialog({
       setError(
         caught instanceof SyntaxError
           ? "This file is not valid JSON"
-          : errorText(caught, "Could not import the file"),
+          : errorText(caught, m.import_could_not_import_file()),
       );
     } finally {
       setBusy(false);
@@ -152,14 +153,14 @@ export function ImportDialog({
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Import a workflow</DialogTitle>
+          <DialogTitle>{m.import_import_workflow()}</DialogTitle>
           <DialogDescription>
             Paste a share link from any zerodot, or choose a .zerodot.json file.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={onLink} className="flex flex-col gap-3">
           <Field>
-            <FieldLabel htmlFor="import-link">Link</FieldLabel>
+            <FieldLabel htmlFor="import-link">{m.import_link()}</FieldLabel>
             <Input
               id="import-link"
               type="url"
@@ -174,7 +175,7 @@ export function ImportDialog({
           </Field>
           {password !== null && (
             <Field>
-              <FieldLabel htmlFor="import-password">Password</FieldLabel>
+              <FieldLabel htmlFor="import-password">{m.common_password()}</FieldLabel>
               <Input
                 id="import-password"
                 type="password"
@@ -182,7 +183,7 @@ export function ImportDialog({
                 required
                 autoFocus
                 value={password}
-                placeholder="The owner of the link gives it to you"
+                placeholder={m.import_owner_of_link()}
                 onChange={(event) => setPassword(event.target.value)}
               />
             </Field>
@@ -211,7 +212,7 @@ export function ImportDialog({
             type="file"
             accept=".json,application/json"
             className="hidden"
-            aria-label="Import a .zerodot.json file"
+            aria-label={m.import_file_aria()}
             onChange={onFile}
           />
         </form>
@@ -264,7 +265,7 @@ function MissingNodesDialog({
       setInstalled((current) => new Set(current).add(item.name));
       await refreshServerCatalog();
     } catch (caught) {
-      setError(errorText(caught, "Could not install the package"));
+      setError(errorText(caught, m.import_could_not_install_package()));
     } finally {
       setInstalling(null);
       setConfirm(null);
@@ -287,7 +288,7 @@ function MissingNodesDialog({
       }
       onImported(await importWorkflowFn({ data: { projectSlug, file } }));
     } catch (caught) {
-      setError(errorText(caught, "Could not finish the import"));
+      setError(errorText(caught, m.import_could_not_finish()));
     } finally {
       setInstalling(null);
       setBusy(false);
@@ -298,11 +299,11 @@ function MissingNodesDialog({
     <Dialog open onOpenChange={(open) => !open && !busy && onCancel()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Install nodes to continue</DialogTitle>
+          <DialogTitle>{m.import_install_nodes_title()}</DialogTitle>
           <DialogDescription>
             This workflow uses nodes that are not installed here.{" "}
             {canInstall
-              ? "Install them, then the import continues. The package code runs on the server with the same rights as zerodot."
+              ? "{m.import_install_nodes_text()}"
               : "Ask an instance admin to install them. You can import now, but those steps do not run until then."}
           </DialogDescription>
         </DialogHeader>
@@ -330,7 +331,7 @@ function MissingNodesDialog({
                 {installing === item.name ? (
                   <Spinner />
                 ) : installed.has(item.name) ? (
-                  <span className="text-muted-foreground">Installed</span>
+                  <span className="text-muted-foreground">{m.import_installed()}</span>
                 ) : item.registry && item.compatible && needed.canInstallCommunity ? (
                   <Button
                     variant="outline"
@@ -389,7 +390,7 @@ function MissingNodesDialog({
             onClick={() => void finish(false)}
           >
             {busy && !canInstall && <Spinner />}
-            {ready ? "Import" : "Import anyway"}
+            {ready ? "Import" : "{m.import_import_anyway()}"}
           </Button>
           {canInstall && (
             <Button disabled={busy} onClick={() => void finish(true)}>

@@ -5,6 +5,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { Badge, Button, Sheet, SheetContent, SheetHeader, SheetTitle, Spinner } from "@zerodot/ui";
 import { useEffect, useState } from "react";
 import { catalogByType } from "../../lib/flow";
+import { m } from "../../lib/i18n";
 import type { Json } from "../../lib/json";
 import { getVersionFn, listVersionsFn, restoreVersionFn } from "../../server/fns";
 import { NodeIcon } from "../node-icon";
@@ -17,7 +18,7 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 type Mark = "added" | "changed";
 
 const MARK: Record<Mark, { ring: string; label: string; swatch: string }> = {
-  added: { ring: "ring-emerald-500", label: "Comes back", swatch: "bg-emerald-500" },
+  added: { ring: "ring-emerald-500", label: m.version_comes_back(), swatch: "bg-emerald-500" },
   changed: { ring: "ring-amber-500", label: "Changes", swatch: "bg-amber-500" },
 };
 
@@ -26,7 +27,7 @@ const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 /** "2 hours ago", "yesterday". Falls back to the date after a week. */
 function ago(date: Date, now: number): string {
   const minutes = Math.round((date.getTime() - now) / 60_000);
-  if (Math.abs(minutes) < 1) return "just now";
+  if (Math.abs(minutes) < 1) return m.version_just_now();
   if (Math.abs(minutes) < 60) return relative.format(minutes, "minute");
   const hours = Math.round(minutes / 60);
   if (Math.abs(hours) < 24) return relative.format(hours, "hour");
@@ -145,7 +146,7 @@ function Changes({ diff }: { diff: VersionDetail["diff"] }) {
     diff.removedEdges > 0 && `−${plural(diff.removedEdges, "connection")}`,
   ].filter((x): x is string => typeof x === "string");
   if (rows.length === 0 && edges.length === 0) {
-    return <p className="text-muted-foreground">The draft is the same as this version.</p>;
+    return <p className="text-muted-foreground">{m.version_draft_same()}</p>;
   }
   return (
     <div className="flex flex-col gap-2">
@@ -201,7 +202,7 @@ export function VersionHistory({
     setError(null);
     listVersionsFn({ data: { projectSlug, workflowId } })
       .then(setVersions)
-      .catch((e) => setError(e instanceof Error ? e.message : "Could not load the versions"));
+      .catch((e) => setError(e instanceof Error ? e.message : m.version_could_not_load_versions()));
   }, [open, projectSlug, workflowId]);
 
   async function select(version: number) {
@@ -212,7 +213,7 @@ export function VersionHistory({
     try {
       setDetail(await getVersionFn({ data: { projectSlug, workflowId, version } }));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load the version");
+      setError(e instanceof Error ? e.message : m.version_could_not_load());
     }
   }
 
@@ -227,7 +228,7 @@ export function VersionHistory({
       onRestored(result.draftGraph, selected);
       onOpenChange(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not restore the version");
+      setError(e instanceof Error ? e.message : m.version_could_not_restore());
     } finally {
       setBusy(false);
       setConfirming(false);
@@ -240,7 +241,7 @@ export function VersionHistory({
     <Sheet open={open} onOpenChange={onOpenChange} modal={false}>
       <SheetContent container={container}>
         <SheetHeader>
-          <SheetTitle>Version history</SheetTitle>
+          <SheetTitle>{m.version_history()}</SheetTitle>
         </SheetHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
           {error && (
@@ -288,7 +289,7 @@ export function VersionHistory({
                       />
                       <span className="flex min-w-0 flex-1 items-center gap-2">
                         <span className="font-medium">Version {v.version}</span>
-                        {v.published && <Badge variant="secondary">Live</Badge>}
+                        {v.published && <Badge variant="secondary">{m.version_live()}</Badge>}
                       </span>
                       <span className="text-muted-foreground" title={at.toLocaleString()}>
                         {ago(at, now)}

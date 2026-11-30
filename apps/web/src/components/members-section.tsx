@@ -13,6 +13,7 @@ import {
   SelectValue,
 } from "@zerodot/ui";
 import { type FormEvent, useState } from "react";
+import { m, msg } from "../lib/i18n";
 import {
   cancelInvitationFn,
   inviteMemberFn,
@@ -31,10 +32,10 @@ export type MembersData = {
   invitations: { id: string; email: string; role: string; expiresAt: string }[];
 };
 
-const ROLES: { value: Role; label: string }[] = [
-  { value: "owner", label: "Owner" },
-  { value: "admin", label: "Admin" },
-  { value: "member", label: "Member" },
+const ROLES: { value: Role; labelKey: string }[] = [
+  { value: "owner", labelKey: "member_owner" },
+  { value: "admin", labelKey: "member_admin" },
+  { value: "member", labelKey: "member_member" },
 ];
 
 const inviteLink = (id: string) => `${window.location.origin}/invite/${id}`;
@@ -59,7 +60,7 @@ function RoleSelect({
   return (
     <Select
       value={value}
-      items={roles}
+      items={roles.map((r) => ({ value: r.value, label: msg(r.labelKey) }))}
       disabled={disabled}
       onValueChange={(next) => next && onChange(next as Role)}
     >
@@ -69,7 +70,7 @@ function RoleSelect({
       <SelectContent>
         {roles.map((r) => (
           <SelectItem key={r.value} value={r.value}>
-            {r.label}
+            {msg(r.labelKey)}
           </SelectItem>
         ))}
       </SelectContent>
@@ -77,7 +78,7 @@ function RoleSelect({
   );
 }
 
-const roleLabel = (role: string) => ROLES.find((r) => r.value === role)?.label ?? role;
+const roleLabel = (role: string) => msg(ROLES.find((r) => r.value === role)?.labelKey ?? role);
 
 export function MembersSection({ projectSlug, data }: { projectSlug: string; data: MembersData }) {
   const router = useRouter();
@@ -95,16 +96,16 @@ export function MembersSection({ projectSlug, data }: { projectSlug: string; dat
       await router.invalidate();
       if (done) setMessage(done);
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Something went wrong");
+      setMessage(error instanceof Error ? error.message : m.common_error_generic());
     }
   }
 
   async function copy(id: string) {
     try {
       await navigator.clipboard.writeText(inviteLink(id));
-      setMessage("Link copied");
+      setMessage(m.member_link_copied());
     } catch {
-      setMessage("Could not copy. Select the link and copy it.");
+      setMessage(m.member_could_not_copy());
     }
   }
 
@@ -128,45 +129,45 @@ export function MembersSection({ projectSlug, data }: { projectSlug: string; dat
         data: { projectSlug, email: inviteEmail, role: inviteRole as Role },
       });
       setLink(inviteLink(result.id));
-    }, "New link made. The old link does not work now.");
+    }, m.member_new_link_made());
   }
 
   async function leave() {
-    if (!window.confirm("Leave this project? You lose access to its data.")) return;
+    if (!window.confirm(m.member_leave_confirm())) return;
     setMessage(null);
     try {
       await leaveProjectFn({ data: { projectSlug } });
       await navigate({ to: "/" });
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not leave");
+      setMessage(error instanceof Error ? error.message : m.member_could_not_leave());
     }
   }
 
   return (
     <section className="flex flex-col gap-4">
-      <h2 className="font-semibold">Members</h2>
+      <h2 className="font-semibold">{m.member_members()}</h2>
       <ul className="flex flex-col divide-y">
-        {data.members.map((m) => {
-          const self = m.userId === data.userId;
+        {data.members.map((member) => {
+          const self = member.userId === data.userId;
           // An admin cannot change an owner. Only an owner can.
-          const canChange = data.canManage && !self && (data.isOwner || m.role !== "owner");
+          const canChange = data.canManage && !self && (data.isOwner || member.role !== "owner");
           return (
-            <li key={m.id} className="flex flex-wrap items-center gap-3 py-2">
+            <li key={member.id} className="flex flex-wrap items-center gap-3 py-2">
               <div className="min-w-0 flex-1">
                 <div className="truncate font-medium">
-                  {m.name}
+                  {member.name}
                   {self && <span className="font-normal text-muted-foreground"> (you)</span>}
                 </div>
-                <div className="truncate text-sm text-muted-foreground">{m.email}</div>
+                <div className="truncate text-sm text-muted-foreground">{member.email}</div>
               </div>
               <RoleSelect
-                value={m.role as Role}
+                value={member.role as Role}
                 canGrantOwner={data.isOwner}
-                label={`Role of ${m.name}`}
+                label={m.member_role_of({ name: member.name })}
                 disabled={!canChange}
                 onChange={(next) =>
                   void run(() =>
-                    setMemberRoleFn({ data: { projectSlug, memberId: m.id, role: next } }),
+                    setMemberRoleFn({ data: { projectSlug, memberId: member.id, role: next } }),
                   )
                 }
               />
@@ -174,8 +175,8 @@ export function MembersSection({ projectSlug, data }: { projectSlug: string; dat
                 <Button
                   variant="outline"
                   onClick={() => {
-                    if (!window.confirm(`Remove ${m.name} from this project?`)) return;
-                    void run(() => removeMemberFn({ data: { projectSlug, memberId: m.id } }));
+                    if (!window.confirm(m.member_remove_confirm({ name: member.name }))) return;
+                    void run(() => removeMemberFn({ data: { projectSlug, memberId: member.id } }));
                   }}
                 >
                   Remove
@@ -195,7 +196,7 @@ export function MembersSection({ projectSlug, data }: { projectSlug: string; dat
         <>
           <form onSubmit={onInvite} className="flex flex-wrap items-end gap-3">
             <Field className="min-w-56 flex-1">
-              <FieldLabel htmlFor="invite-email">Invite by email</FieldLabel>
+              <FieldLabel htmlFor="invite-email">{m.member_invite_by_email()}</FieldLabel>
               <Input
                 id="invite-email"
                 type="email"
@@ -206,7 +207,7 @@ export function MembersSection({ projectSlug, data }: { projectSlug: string; dat
               />
             </Field>
             <Field>
-              <FieldLabel htmlFor="invite-role">Role</FieldLabel>
+              <FieldLabel htmlFor="invite-role">{m.member_role()}</FieldLabel>
               <RoleSelect
                 id="invite-role"
                 value={role}
@@ -226,7 +227,7 @@ export function MembersSection({ projectSlug, data }: { projectSlug: string; dat
             <div className="flex items-center gap-3">
               <Input
                 readOnly
-                aria-label="Invite link"
+                aria-label={m.member_invite_link()}
                 value={link}
                 onFocus={(e) => e.target.select()}
               />
@@ -234,8 +235,8 @@ export function MembersSection({ projectSlug, data }: { projectSlug: string; dat
                 variant="outline"
                 onClick={() => {
                   void navigator.clipboard.writeText(link).then(
-                    () => setMessage("Link copied"),
-                    () => setMessage("Could not copy. Select the link and copy it."),
+                    () => setMessage(m.member_link_copied()),
+                    () => setMessage(m.member_could_not_copy()),
                   );
                 }}
               >
@@ -246,7 +247,7 @@ export function MembersSection({ projectSlug, data }: { projectSlug: string; dat
 
           {data.invitations.length > 0 && (
             <>
-              <h3 className="font-medium">Pending invites</h3>
+              <h3 className="font-medium">{m.member_pending_invites()}</h3>
               <ul className="flex flex-col divide-y">
                 {data.invitations.map((i) => (
                   <li key={i.id} className="flex flex-wrap items-center gap-3 py-2">
@@ -279,7 +280,7 @@ export function MembersSection({ projectSlug, data }: { projectSlug: string; dat
           )}
         </>
       ) : (
-        <p className="text-muted-foreground">Only an owner or an admin can invite people.</p>
+        <p className="text-muted-foreground">{m.member_only_owner_admin_invite()}</p>
       )}
       {message && (
         <p role="status" className="text-muted-foreground">

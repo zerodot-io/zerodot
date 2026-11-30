@@ -28,6 +28,7 @@ import {
   Switch,
 } from "@zerodot/ui";
 import { Fragment, useEffect, useState } from "react";
+import { m } from "../lib/i18n";
 import { columnOptions, prefillRow } from "../lib/table-prefill";
 import { CodeEditor } from "./code-editor";
 import { CronField } from "./cron-field";
@@ -117,7 +118,7 @@ function TablePicker({
           onValueChange={(next) => next && onChange(next)}
         >
           <SelectTrigger id={id}>
-            <SelectValue placeholder="Pick a table" />
+            <SelectValue placeholder={m.row_pick_table()} />
           </SelectTrigger>
           <SelectContent>
             {tables.map((t) => (
@@ -167,7 +168,7 @@ function ColumnPicker({
       onValueChange={(next) => next && onChange(next)}
     >
       <SelectTrigger id={id}>
-        <SelectValue placeholder="Pick a column" />
+        <SelectValue placeholder={m.row_pick_column()} />
       </SelectTrigger>
       <SelectContent>
         {options.map((key) => (
@@ -203,7 +204,7 @@ function WorkflowPicker({
       onValueChange={(next) => next && onChange(next)}
     >
       <SelectTrigger id={id}>
-        <SelectValue placeholder="Pick a workflow" />
+        <SelectValue placeholder={m.row_pick_workflow()} />
       </SelectTrigger>
       <SelectContent>
         {workflows.map((w) => (
@@ -720,7 +721,7 @@ export function SchemaForm({
       ))}
       {optionEntries.length > 0 && (
         <div className={cn("flex flex-col gap-5", main.length > 0 && "border-t pt-5")}>
-          {!allOptions && <span className="font-medium">Options</span>}
+          {!allOptions && <span className="font-medium">{m.row_options()}</span>}
           {active.map(([key, prop]) =>
             field(key, prop, () => {
               setAdded((keys) => keys.filter((k) => k !== key));
@@ -731,7 +732,7 @@ export function SchemaForm({
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="outline" className="w-fit" />}>
                 <HugeiconsIcon icon={PlusSignIcon} className="size-4" />
-                {allOptions ? "Add field" : "Add option"}
+                {allOptions ? m.row_add_field() : m.row_add_option()}
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">
                 {available.map(([key, prop]) => (

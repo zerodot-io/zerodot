@@ -4,6 +4,7 @@ import { Delete02Icon, PlusSignIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@zerodot/ui";
 import { useEffect, useRef, useState } from "react";
+import { m, msg } from "../lib/i18n";
 import { ExpressionInput } from "./expression-input";
 
 /** Text in a field is a JSON value, or a string such as {{ expression }}. */
@@ -88,10 +89,10 @@ type FieldType = "string" | "number" | "boolean" | "json";
 type FieldRow = { id: string; name: string; type: FieldType; text: string };
 
 const TYPE_LABELS: Record<FieldType, string> = {
-  string: "String",
-  number: "Number",
-  boolean: "Boolean",
-  json: "Object or array",
+  string: "type_string",
+  number: "type_number",
+  boolean: "type_boolean",
+  json: "field_object_or_array",
 };
 
 function readFields(value: unknown): FieldRow[] {
@@ -127,7 +128,7 @@ export function FieldsEditor({
   value,
   onChange,
   typed = true,
-  addLabel = "Add Field",
+  addLabel,
 }: {
   value: unknown;
   onChange: (next: Record<string, unknown>) => void;
@@ -149,7 +150,7 @@ export function FieldsEditor({
           />
           <div className="flex min-w-0 flex-1 flex-col divide-y overflow-hidden rounded-md border bg-card">
             <Input
-              aria-label="Key"
+              aria-label={m.field_key()}
               placeholder="key"
               value={row.name}
               className={plain}
@@ -158,7 +159,10 @@ export function FieldsEditor({
             {typed && (
               <Select
                 value={row.type}
-                items={Object.entries(TYPE_LABELS).map(([v, label]) => ({ value: v, label }))}
+                items={Object.entries(TYPE_LABELS).map(([v, label]) => ({
+                  value: v,
+                  label: msg(label),
+                }))}
                 onValueChange={(next) =>
                   patch(row.id, {
                     type: next as FieldType,
@@ -167,13 +171,13 @@ export function FieldsEditor({
                   })
                 }
               >
-                <SelectTrigger aria-label="Type" className={plainSelect}>
+                <SelectTrigger aria-label={m.field_type()} className={plainSelect}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   {Object.entries(TYPE_LABELS).map(([v, label]) => (
                     <SelectItem key={v} value={v}>
-                      {label}
+                      {msg(label)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -188,7 +192,7 @@ export function FieldsEditor({
                 ]}
                 onValueChange={(next) => next && patch(row.id, { text: next })}
               >
-                <SelectTrigger aria-label="Value" className={plainSelect}>
+                <SelectTrigger aria-label={m.field_value()} className={plainSelect}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -209,7 +213,7 @@ export function FieldsEditor({
         </div>
       ))}
       <AddZone
-        label={addLabel}
+        label={addLabel ?? m.field_add_field()}
         onClick={() => update([...rows, { id: nextId(), name: "", type: "string", text: "" }])}
       />
     </div>
@@ -219,15 +223,15 @@ export function FieldsEditor({
 // ---- Filter: field, operator, value ----
 
 const OPS = [
-  { value: "eq", label: "is equal to" },
-  { value: "neq", label: "is not equal to" },
-  { value: "gt", label: "is greater than" },
-  { value: "gte", label: "is greater or equal" },
-  { value: "lt", label: "is less than" },
-  { value: "lte", label: "is less or equal" },
-  { value: "contains", label: "contains" },
-  { value: "in", label: "is one of (comma list)" },
-  { value: "isNull", label: "is empty" },
+  { value: "eq", labelKey: "op_is_equal_to" },
+  { value: "neq", labelKey: "op_is_not_equal_to" },
+  { value: "gt", labelKey: "op_is_greater_than" },
+  { value: "gte", labelKey: "op_is_greater_or_equal" },
+  { value: "lt", labelKey: "op_is_less_than" },
+  { value: "lte", labelKey: "op_is_less_or_equal" },
+  { value: "contains", labelKey: "op_contains" },
+  { value: "in", labelKey: "op_is_one_of" },
+  { value: "isNull", labelKey: "op_is_empty" },
 ];
 
 type FilterRow = { id: string; field: string; op: string; text: string };
@@ -290,7 +294,7 @@ export function FilterEditor({
       {rows.map((row, index) => (
         <div key={row.id} className="flex gap-2">
           <RemoveButton
-            label="Remove condition"
+            label={m.field_remove_condition()}
             onClick={() => update(rows.filter((r) => r.id !== row.id))}
           />
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -298,8 +302,8 @@ export function FilterEditor({
               <Select
                 value={mode}
                 items={[
-                  { value: "and", label: "And" },
-                  { value: "or", label: "Or" },
+                  { value: "and", label: m.field_and() },
+                  { value: "or", label: m.field_or() },
                 ]}
                 onValueChange={(next) => {
                   const m = next === "or" ? "or" : "and";
@@ -307,18 +311,18 @@ export function FilterEditor({
                   onChange(write(rows, m));
                 }}
               >
-                <SelectTrigger aria-label="Combine with" className="w-24">
+                <SelectTrigger aria-label={m.field_combine_with()} className="w-24">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="and">And</SelectItem>
-                  <SelectItem value="or">Or</SelectItem>
+                  <SelectItem value="and">{m.field_and()}</SelectItem>
+                  <SelectItem value="or">{m.field_or()}</SelectItem>
                 </SelectContent>
               </Select>
             )}
             <div className="flex flex-col divide-y overflow-hidden rounded-md border bg-card">
               <Input
-                aria-label="Column"
+                aria-label={m.field_column()}
                 placeholder="column"
                 value={row.field}
                 className={plain}
@@ -326,16 +330,16 @@ export function FilterEditor({
               />
               <Select
                 value={row.op}
-                items={OPS}
+                items={OPS.map((o) => ({ value: o.value, label: msg(o.labelKey) }))}
                 onValueChange={(op) => op && patch(row.id, { op })}
               >
-                <SelectTrigger aria-label="Operator" className={plainSelect}>
+                <SelectTrigger aria-label={m.field_operator()} className={plainSelect}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   {OPS.map((op) => (
                     <SelectItem key={op.value} value={op.value}>
-                      {op.label}
+                      {msg(op.labelKey)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -353,7 +357,7 @@ export function FilterEditor({
         </div>
       ))}
       <AddZone
-        label="Add Condition"
+        label={m.field_add_condition()}
         onClick={() => update([...rows, { id: nextId(), field: "", op: "eq", text: "" }])}
       />
     </div>
@@ -403,12 +407,12 @@ export function SortEditor({
       {rows.map((row) => (
         <div key={row.id} className="flex gap-2">
           <RemoveButton
-            label="Remove sort"
+            label={m.field_remove_sort()}
             onClick={() => update(rows.filter((r) => r.id !== row.id))}
           />
           <div className="flex min-w-0 flex-1 divide-x overflow-hidden rounded-md border bg-card">
             <Input
-              aria-label="Column"
+              aria-label={m.field_column()}
               placeholder="column"
               value={row.field}
               className={plain}
@@ -417,24 +421,24 @@ export function SortEditor({
             <Select
               value={row.direction}
               items={[
-                { value: "asc", label: "Ascending" },
-                { value: "desc", label: "Descending" },
+                { value: "asc", label: m.field_ascending() },
+                { value: "desc", label: m.field_descending() },
               ]}
               onValueChange={(direction) => direction && patch(row.id, { direction })}
             >
-              <SelectTrigger aria-label="Direction" className={`${plain} w-40`}>
+              <SelectTrigger aria-label={m.field_direction()} className={`${plain} w-40`}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="asc">Ascending</SelectItem>
-                <SelectItem value="desc">Descending</SelectItem>
+                <SelectItem value="asc">{m.field_ascending()}</SelectItem>
+                <SelectItem value="desc">{m.field_descending()}</SelectItem>
               </SelectContent>
             </Select>
           </div>
         </div>
       ))}
       <AddZone
-        label="Add Sort"
+        label={m.field_add_sort()}
         onClick={() => update([...rows, { id: nextId(), field: "", direction: "asc" }])}
       />
     </div>
@@ -462,7 +466,7 @@ export function ListEditor({
         // biome-ignore lint/suspicious/noArrayIndexKey: see above
         <div key={index} className="flex items-start gap-2">
           <RemoveButton
-            label={`Remove ${item || "item"}`}
+            label={item ? m.field_remove_item({ item }) : m.field_remove_item_generic()}
             onClick={() => onChange(list.filter((_, i) => i !== index))}
           />
           <Input
@@ -475,7 +479,7 @@ export function ListEditor({
           />
         </div>
       ))}
-      <AddZone label={addLabel} onClick={() => onChange([...list, ""])} />
+      <AddZone label={addLabel ?? m.field_add_field()} onClick={() => onChange([...list, ""])} />
     </div>
   );
 }
@@ -510,26 +514,29 @@ export function FieldPairsEditor({
         // biome-ignore lint/suspicious/noArrayIndexKey: see above
         <div key={index} className="flex items-start gap-2">
           <RemoveButton
-            label="Remove field pair"
+            label={m.field_remove_field_pair()}
             onClick={() => onChange(list.filter((_, i) => i !== index))}
           />
           <Input
-            aria-label={differentNames ? "Input 1 field" : "Field"}
-            placeholder={differentNames ? "Input 1 field" : "Field"}
+            aria-label={differentNames ? m.field_input_1_field() : m.field_field()}
+            placeholder={differentNames ? m.field_input_1_field() : m.field_field()}
             value={pair.field1}
             onChange={(event) => update(index, { field1: event.target.value })}
           />
           {differentNames && (
             <Input
-              aria-label="Input 2 field"
-              placeholder="Input 2 field"
+              aria-label={m.field_input_2_field()}
+              placeholder={m.field_input_2_field()}
               value={pair.field2 ?? ""}
               onChange={(event) => update(index, { field2: event.target.value })}
             />
           )}
         </div>
       ))}
-      <AddZone label="Add field to match" onClick={() => onChange([...list, { field1: "" }])} />
+      <AddZone
+        label={m.field_add_field_to_match()}
+        onClick={() => onChange([...list, { field1: "" }])}
+      />
     </div>
   );
 }
@@ -537,12 +544,12 @@ export function FieldPairsEditor({
 // ---- Condition: left, operator, right (the If node) ----
 
 const COMPARE = [
-  { value: "==", label: "is equal to" },
-  { value: "!=", label: "is not equal to" },
-  { value: ">", label: "is greater than" },
-  { value: ">=", label: "is greater or equal" },
-  { value: "<", label: "is less than" },
-  { value: "<=", label: "is less or equal" },
+  { value: "==", labelKey: "op_is_equal_to" },
+  { value: "!=", labelKey: "op_is_not_equal_to" },
+  { value: ">", labelKey: "op_is_greater_than" },
+  { value: ">=", labelKey: "op_is_greater_or_equal" },
+  { value: "<", labelKey: "op_is_less_than" },
+  { value: "<=", labelKey: "op_is_less_or_equal" },
 ];
 
 const COMPARISON = /^\{\{\s*(.+?)\s*(==|!=|>=|<=|>|<)\s*(.+?)\s*\}\}$/;
@@ -601,14 +608,18 @@ export function ConditionEditor({
         className={plain}
         onChange={(left) => emit({ ...state, left })}
       />
-      <Select value={state.op} items={COMPARE} onValueChange={(op) => op && emit({ ...state, op })}>
-        <SelectTrigger aria-label="Operator" className={plainSelect}>
+      <Select
+        value={state.op}
+        items={COMPARE.map((o) => ({ value: o.value, label: msg(o.labelKey) }))}
+        onValueChange={(op) => op && emit({ ...state, op })}
+      >
+        <SelectTrigger aria-label={m.field_operator()} className={plainSelect}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
           {COMPARE.map((op) => (
             <SelectItem key={op.value} value={op.value}>
-              {op.label}
+              {msg(op.labelKey)}
             </SelectItem>
           ))}
         </SelectContent>

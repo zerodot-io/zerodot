@@ -15,6 +15,7 @@ import {
 } from "@zerodot/ui";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { helpersFor } from "../lib/expression-helpers";
+import { m, msg } from "../lib/i18n";
 
 export type VariableHint = { key: string; preview: string };
 
@@ -45,12 +46,12 @@ export const ReadOnlyContext = createContext(false);
 type Suggestion = { label: string; insert: string; hint: string };
 
 const ROOTS: Suggestion[] = [
-  { label: "$input", insert: "$input", hint: "output of the previous node" },
-  { label: "$vars.", insert: "$vars.", hint: "project variable" },
-  { label: "$credentials[", insert: '$credentials["', hint: "credential field, value hidden" },
-  { label: "$run.id", insert: "$run.id", hint: "run id" },
-  { label: "$run.startedAt", insert: "$run.startedAt", hint: "run start time" },
-  { label: "$resumeUrl[", insert: '$resumeUrl["', hint: "resume address of a Wait node" },
+  { label: "$input", insert: "$input", hint: "expr_hint_output_previous" },
+  { label: "$vars.", insert: "$vars.", hint: "expr_hint_project_variable" },
+  { label: "$credentials[", insert: '$credentials["', hint: "expr_hint_credential_field" },
+  { label: "$run.id", insert: "$run.id", hint: "expr_hint_run_id" },
+  { label: "$run.startedAt", insert: "$run.startedAt", hint: "expr_hint_run_started" },
+  { label: "$resumeUrl[", insert: '$resumeUrl["', hint: "expr_hint_resume_address" },
 ];
 
 function previewCredentials(text: string): Record<string, Record<string, string>> {
@@ -199,13 +200,17 @@ export function ExpressionInput({
       typed = partial;
       matches = (credentials.find((c) => c.name === name)?.fields ?? [])
         .filter((field) => field.startsWith(partial) && field !== partial)
-        .map((field) => ({ label: field, insert: field, hint: "field, value hidden" }));
+        .map((field) => ({ label: field, insert: field, hint: "expr_hint_field_hidden" }));
     } else if (resumeName) {
       const partial = resumeName[1] ?? "";
       typed = partial;
       matches = resumeNames
         .filter((name) => name.startsWith(partial) && !name.includes('"'))
-        .map((name) => ({ label: name, insert: `${name}"]`, hint: "resume address" }));
+        .map((name) => ({
+          label: name,
+          insert: `${name}"]`,
+          hint: "expr_hint_resume_address_short",
+        }));
     } else if (credentialName) {
       const partial = credentialName[1] ?? "";
       typed = partial;
@@ -225,7 +230,7 @@ export function ExpressionInput({
         ...nodeNames.map((name) => ({
           label: `$node[${JSON.stringify(name)}].data`,
           insert: `$node[${JSON.stringify(name)}].data`,
-          hint: "output of that node",
+          hint: "expr_hint_output_that_node",
         })),
       ].filter((s) => s.label.startsWith(rootPrefix) && s.label !== rootPrefix);
     }
@@ -362,7 +367,7 @@ export function ExpressionInput({
         typeof resolved === "string" ? resolved : (JSON.stringify(resolved) ?? "undefined");
       result = { ok: true, text: text.length > 300 ? `${text.slice(0, 300)}…` : text };
     } catch (error) {
-      result = { ok: false, text: error instanceof Error ? error.message : "Invalid expression" };
+      result = { ok: false, text: error instanceof Error ? error.message : m.expr_invalid() };
     }
   }
 
@@ -372,7 +377,7 @@ export function ExpressionInput({
         <Dialog open={expanded} onOpenChange={setExpanded}>
           <DialogContent size="lg" className="sm:max-w-4xl">
             <DialogHeader>
-              <DialogTitle>Edit text</DialogTitle>
+              <DialogTitle>{m.expr_edit_text()}</DialogTitle>
             </DialogHeader>
             <ExpressionInput
               multiline
@@ -456,7 +461,7 @@ export function ExpressionInput({
             type="button"
             variant="ghost"
             size="xs"
-            title="Let the model fill this"
+            title={m.expr_let_model_fill()}
             onClick={() => onChange(`{{ $fromAI("${fieldKey(id)}", "") }}`)}
             className={cn(
               "absolute z-20 h-4 px-1 text-2xs text-muted-foreground opacity-0 transition-opacity duration-150 focus-visible:opacity-100 group-focus-within/expr:opacity-100 group-hover/expr:opacity-100",
@@ -472,7 +477,7 @@ export function ExpressionInput({
             type="button"
             variant="ghost"
             size="icon-xs"
-            aria-label="Open large editor"
+            aria-label={m.expr_open_large_editor()}
             onClick={() => setExpanded(true)}
             className={cn(
               "absolute right-1.5 z-20 size-4 opacity-0 transition-opacity duration-150 focus-visible:opacity-100 group-focus-within/expr:opacity-100 group-hover/expr:opacity-100",
@@ -486,7 +491,7 @@ export function ExpressionInput({
       {result && !open && (
         <div className="mt-1 rounded-lg border bg-popover shadow-md">
           <div className="flex flex-col gap-1.5 p-3">
-            <span className="font-medium">Result</span>
+            <span className="font-medium">{m.expr_result()}</span>
             <span
               className={cn(
                 "w-fit max-w-full break-all rounded-sm px-1 font-mono text-xs",
@@ -497,23 +502,22 @@ export function ExpressionInput({
             </span>
           </div>
           <p className="border-t px-3 py-2 text-muted-foreground">
-            <span className="font-medium text-foreground">Tip:</span> Anything inside{" "}
-            <code className="rounded-sm bg-secondary px-1 font-mono text-xs">{"{{ }}"}</code> is an
-            expression.
+            <span className="font-medium text-foreground">{m.expr_tip()}</span>{" "}
+            {m.expr_tip_expression_before()}{" "}
+            <code className="rounded-sm bg-secondary px-1 font-mono text-xs">{"{{ }}"}</code>{" "}
+            {m.expr_tip_expression_after()}
           </p>
         </div>
       )}
       {open && (
         <ul
-          aria-label="Suggestions"
+          aria-label={m.expr_suggestions()}
           // Fixed, so the overflow of a parent row does not clip the list.
           ref={list}
           className="fixed z-50 max-h-48 overflow-auto rounded-md border bg-popover p-1 shadow-md"
         >
           {matches.length === 0 && (
-            <li className="px-2 py-1 text-muted-foreground">
-              No variables yet. Add one in Variables.
-            </li>
+            <li className="px-2 py-1 text-muted-foreground">{m.expr_no_variables()}</li>
           )}
           {matches.map((variable, index) => (
             <li key={variable.label}>
@@ -531,7 +535,7 @@ export function ExpressionInput({
               >
                 <span className="font-mono">{variable.label}</span>
                 <span className="truncate font-mono text-muted-foreground text-xs">
-                  {variable.hint}
+                  {msg(variable.hint)}
                 </span>
               </button>
             </li>

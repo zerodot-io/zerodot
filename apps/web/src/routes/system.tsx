@@ -30,6 +30,7 @@ import { AccountForm, PasskeyList, PasswordForm } from "../components/auth-setti
 import { ConfirmDialog } from "../components/confirm-dialog";
 import { SYSTEM_TABS, SystemHeader, type SystemTab } from "../components/system-header";
 import { formatAge, isStaleWorker } from "../lib/admin-format";
+import { m, msg } from "../lib/i18n";
 import type { Json } from "../lib/json";
 import {
   adminCancelRun,
@@ -109,34 +110,39 @@ const REFRESH_MS = 5000;
 const SAMPLE_COUNT = 60;
 /** A run that waits longer than this makes the health banner warn. */
 const STUCK_MS = 5 * 60_000;
-const QUEUE_ITEMS = [
-  { value: "runs", label: "Runs queue" },
-  { value: "system", label: "System queue" },
+const QUEUE_ITEMS: { value: QueueName; labelKey: string }[] = [
+  { value: "runs", labelKey: "sys_queue_runs" },
+  { value: "system", labelKey: "sys_queue_system" },
 ];
-const STATE_ITEMS: { value: JobState; label: string }[] = [
-  { value: "active", label: "Active" },
-  { value: "waiting", label: "Waiting" },
-  { value: "delayed", label: "Delayed" },
-  { value: "prioritized", label: "Prioritized" },
-  { value: "failed", label: "Failed" },
-  { value: "completed", label: "Completed" },
+const STATE_ITEMS: { value: JobState; labelKey: string }[] = [
+  { value: "active", labelKey: "sys_job_active" },
+  { value: "waiting", labelKey: "sys_job_waiting" },
+  { value: "delayed", labelKey: "sys_job_delayed" },
+  { value: "prioritized", labelKey: "sys_job_prioritized" },
+  { value: "failed", labelKey: "sys_job_failed" },
+  { value: "completed", labelKey: "sys_job_completed" },
 ];
-const CLEAN_ITEMS: { value: CleanState; label: string }[] = [
-  { value: "completed", label: "Completed" },
-  { value: "failed", label: "Failed" },
-  { value: "delayed", label: "Delayed" },
-  { value: "waiting", label: "Waiting" },
-  { value: "prioritized", label: "Prioritized" },
+const CLEAN_ITEMS: { value: CleanState; labelKey: string }[] = [
+  { value: "completed", labelKey: "sys_job_completed" },
+  { value: "failed", labelKey: "sys_job_failed" },
+  { value: "delayed", labelKey: "sys_job_delayed" },
+  { value: "waiting", labelKey: "sys_job_waiting" },
+  { value: "prioritized", labelKey: "sys_job_prioritized" },
 ];
 const AGE_ITEMS = [
-  { value: "0", label: "Any age" },
-  { value: String(3_600_000), label: "Older than 1 hour" },
-  { value: String(86_400_000), label: "Older than 1 day" },
-  { value: String(7 * 86_400_000), label: "Older than 7 days" },
+  { value: "0", labelKey: "sys_age_any" },
+  { value: String(3_600_000), labelKey: "sys_age_1h" },
+  { value: String(86_400_000), labelKey: "sys_age_1d" },
+  { value: String(7 * 86_400_000), labelKey: "sys_age_7d" },
 ];
 
+const queueLabel = (name: QueueName): string => {
+  const key = QUEUE_ITEMS.find((o) => o.value === name)?.labelKey;
+  return key ? msg(key) : name;
+};
+
 export const Route = createFileRoute("/system")({
-  head: () => ({ meta: [{ title: "System · zerodot" }] }),
+  head: () => ({ meta: [{ title: m.title_page({ page: m.sys_title() }) }] }),
   validateSearch: (raw: Record<string, unknown>): { tab?: SystemTab } => {
     const tab = SYSTEM_TABS.find((t) => t === raw.tab);
     return tab && tab !== "overview" ? { tab } : {};
@@ -154,7 +160,7 @@ export const Route = createFileRoute("/system")({
 type Confirm = { title: string; description: string; action: string; run: () => Promise<unknown> };
 
 function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : "Failed";
+  return error instanceof Error ? error.message : m.sys_job_failed();
 }
 
 function formatMs(ms: number | null): string {
@@ -238,9 +244,9 @@ function Meter({ value, max }: { value: number; max: number }) {
 type Health = { level: "ok" | "warn" | "down"; issues: string[] };
 
 const HEALTH: Record<Health["level"], { title: string; dot: string }> = {
-  ok: { title: "All systems normal", dot: "bg-emerald-500" },
-  warn: { title: "Needs attention", dot: "bg-amber-500" },
-  down: { title: "Runs cannot start", dot: "bg-red-500" },
+  ok: { title: m.sys_all_systems_normal(), dot: "bg-emerald-500" },
+  warn: { title: m.sys_needs_attention(), dot: "bg-amber-500" },
+  down: { title: m.sys_runs_cannot_start(), dot: "bg-red-500" },
 };
 
 /** One verdict for the whole instance, so a problem shows before one reads the numbers. */
@@ -248,7 +254,7 @@ function HealthBanner({ health }: { health: Health }) {
   const look = HEALTH[health.level];
   return (
     <section
-      aria-label="Health"
+      aria-label={m.sys_health()}
       aria-live="polite"
       className="flex flex-col gap-2 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between"
     >
@@ -329,15 +335,15 @@ function SignupRow() {
   return (
     <div className="flex items-center justify-between gap-4 p-4">
       <div className="flex flex-col gap-1">
-        <span className="font-medium">Public signup</span>
+        <span className="font-medium">{m.sys_public_signup()}</span>
         <span className="text-muted-foreground">
           {setting.lockedByEnv
             ? "Off. ZERODOT_SIGNUP_DISABLED=true is set on the server. Remove it to use this switch."
-            : "When off, only invited people can create an account."}
+            : "{m.sys_public_signup_help()}"}
         </span>
       </div>
       <Switch
-        aria-label="Public signup"
+        aria-label={m.sys_public_signup()}
         checked={allowed}
         disabled={saving || setting.lockedByEnv}
         onCheckedChange={(next) => void change(next)}
@@ -508,11 +514,11 @@ function System() {
   const issues: string[] = [];
   const stale = overview.workers.length - live.length;
   for (const q of overview.queues)
-    if (q.paused)
-      issues.push(`${QUEUE_ITEMS.find((o) => o.value === q.name)?.label ?? q.name} paused`);
-  if (stale > 0) issues.push(`${stale} stale ${stale === 1 ? "worker" : "workers"}`);
+    if (q.paused) issues.push(m.sys_queue_paused({ queue: queueLabel(q.name) }));
+  if (stale > 0)
+    issues.push(stale === 1 ? m.sys_stale_worker({ n: stale }) : m.sys_stale_workers({ n: stale }));
   if (slots > 0 && busySlots >= slots && (runsQueue?.counts.waiting ?? 0) > 0) {
-    issues.push("All run slots busy");
+    issues.push(m.sys_all_run_slots_busy());
   }
   const oldest = runsQueue?.oldestWaitingMs ?? null;
   if (oldest !== null && oldest > STUCK_MS) {
@@ -524,7 +530,7 @@ function System() {
   }
   const health: Health =
     live.length === 0
-      ? { level: "down", issues: ["No workers online", ...issues] }
+      ? { level: "down", issues: [m.sys_no_workers_online(), ...issues] }
       : { level: issues.length > 0 ? "warn" : "ok", issues };
   return (
     <main className="reveal mx-auto flex w-full max-w-5xl flex-col gap-10 p-6">
@@ -542,10 +548,10 @@ function System() {
         <>
           <HealthBanner health={health} />
 
-          <Section title="Now">
+          <Section title={m.sys_now()}>
             <StatGroup>
               <Stat
-                label="Workers online"
+                label={m.sys_workers_online()}
                 value={String(live.length)}
                 hint={
                   overview.workers.length > live.length
@@ -555,52 +561,68 @@ function System() {
                 tone={live.length === 0 ? "bad" : undefined}
               />
               <Stat
-                label="Run slots in use"
+                label={m.sys_run_slots_in_use()}
                 value={`${busySlots} / ${slots}`}
-                hint={slots > 0 ? `${Math.round((busySlots / slots) * 100)}% busy` : "no capacity"}
+                hint={
+                  slots > 0
+                    ? `${Math.round((busySlots / slots) * 100)}% busy`
+                    : "{m.sys_no_capacity()}"
+                }
               />
               <Stat
-                label="Runs waiting"
+                label={m.sys_runs_waiting()}
                 value={String(
                   (runsQueue?.counts.waiting ?? 0) + (runsQueue?.counts.prioritized ?? 0),
                 )}
                 hint={
                   runsQueue?.oldestWaitingMs == null
-                    ? "queue is empty"
+                    ? "{m.sys_queue_empty()}"
                     : `oldest ${formatAge(runsQueue.oldestWaitingMs)}`
                 }
               />
               <Stat
-                label="Failed jobs"
+                label={m.sys_failed_jobs()}
                 value={String(failedJobs)}
                 tone={failedJobs > 0 ? "bad" : undefined}
-                hint="all queues"
+                hint="{m.sys_all_queues()}"
               />
             </StatGroup>
           </Section>
 
-          <Section title="Last hour">
+          <Section title={m.sys_last_hour()}>
             <StatGroup>
-              <Stat label="Runs" value={String(hour.created)} hint={`peak ${peak} per minute`} />
               <Stat
-                label="Success rate"
+                label={m.sys_runs()}
+                value={String(hour.created)}
+                hint={m.sys_peak_per_minute({ n: peak })}
+              />
+              <Stat
+                label={m.sys_success_rate()}
                 value={finished === 0 ? "–" : `${Math.round((hour.succeeded / finished) * 100)}%`}
                 hint={`${hour.failed} failed`}
                 tone={
                   hour.failed > 0 && hour.failed / Math.max(1, finished) > 0.1 ? "bad" : undefined
                 }
               />
-              <Stat label="Run time p50" value={formatMs(throughput.p50Ms)} hint="finished runs" />
-              <Stat label="Run time p95" value={formatMs(throughput.p95Ms)} hint="finished runs" />
+              <Stat
+                label={m.sys_run_time_p50()}
+                value={formatMs(throughput.p50Ms)}
+                hint={m.sys_finished_runs()}
+              />
+              <Stat
+                label={m.sys_run_time_p95()}
+                value={formatMs(throughput.p95Ms)}
+                hint={m.sys_finished_runs()}
+              />
             </StatGroup>
 
             <div className="grid gap-3 lg:grid-cols-2">
               <ChartCard
-                title="Runs per minute"
+                title={m.sys_runs_per_minute()}
                 legend={[
-                  { label: "Succeeded", swatch: "bg-emerald-500" },
-                  { label: "Failed", swatch: "bg-red-500" },
-                  { label: "Other", swatch: "bg-foreground/70" },
+                  { label: m.workflows_legend_succeeded(), swatch: "bg-emerald-500" },
+                  { label: msg("sys_job_failed"), swatch: "bg-red-500" },
+                  { label: m.workflows_legend_other(), swatch: "bg-foreground/70" },
                 ]}
               >
                 <BarChart
@@ -619,10 +641,10 @@ function System() {
                 </BarChart>
               </ChartCard>
               <ChartCard
-                title="Runs queue, live"
+                title={m.sys_queue_live()}
                 legend={[
-                  { label: "Active", swatch: "bg-emerald-500" },
-                  { label: "Waiting", swatch: "bg-foreground/70" },
+                  { label: msg("sys_job_active"), swatch: "bg-emerald-500" },
+                  { label: msg("sys_job_waiting"), swatch: "bg-foreground/70" },
                 ]}
               >
                 <BarChart
@@ -647,37 +669,37 @@ function System() {
 
       {tab === "queues" && (
         <>
-          <Section title="Queues">
+          <Section title={m.sys_queues()}>
             <div className="grid gap-3 sm:grid-cols-2">
               {overview.queues.map((q) => (
                 <div key={q.name} className="flex flex-col gap-3 rounded-xl border p-4">
                   <div className="flex items-center justify-between gap-2">
                     <span className="flex items-center gap-2 font-medium">
-                      {QUEUE_ITEMS.find((o) => o.value === q.name)?.label ?? q.name}
-                      {q.paused && <Badge variant="secondary">Paused</Badge>}
+                      {queueLabel(q.name)}
+                      {q.paused && <Badge variant="secondary">{m.sys_paused()}</Badge>}
                     </span>
                     <Button
                       size="sm"
                       variant="outline"
-                      aria-label={`${q.paused ? "Resume" : "Pause"} ${q.name} queue`}
+                      aria-label={`${q.paused ? m.sys_resume() : m.sys_pause()} ${q.name} queue`}
                       onClick={() =>
                         q.paused
                           ? act(() => adminResumeQueue({ data: { queue: q.name } }))
                           : setConfirm({
                               title: `Pause ${q.name} queue?`,
-                              description: "Workers stop taking new jobs from this queue.",
-                              action: "Pause",
+                              description: "{m.sys_workers_stop_taking()}",
+                              action: m.sys_pause(),
                               run: () => adminPauseQueue({ data: { queue: q.name } }),
                             })
                       }
                     >
-                      {q.paused ? "Resume" : "Pause"}
+                      {q.paused ? m.sys_resume() : m.sys_pause()}
                     </Button>
                   </div>
                   <dl className="grid grid-cols-3 gap-2">
-                    {STATE_ITEMS.map(({ value: key, label }) => (
+                    {STATE_ITEMS.map(({ value: key, labelKey }) => (
                       <div key={key}>
-                        <dt className="text-muted-foreground">{label}</dt>
+                        <dt className="text-muted-foreground">{msg(labelKey)}</dt>
                         <dd
                           className={`font-medium tabular-nums ${
                             q.counts[key] === 0
@@ -718,41 +740,41 @@ function System() {
             </div>
             <StatGroup>
               <Stat
-                label="Sweeper requeues"
+                label={m.sys_sweeper_requeues()}
                 value={String(counters.sweeper_requeued)}
-                hint="lost runs queued again"
+                hint="{m.sys_lost_runs_requeued()}"
               />
               <Stat
-                label="Org cap delays"
+                label={m.sys_org_cap_delays()}
                 value={String(counters.org_cap_delayed)}
-                hint="held by the project limit"
+                hint="{m.sys_held_by_project_limit()}"
               />
               <Stat
-                label="Workflow cap delays"
+                label={m.sys_workflow_cap_delays()}
                 value={String(counters.workflow_cap_delayed)}
-                hint="held by the workflow limit"
+                hint="{m.sys_held_by_workflow_limit()}"
               />
             </StatGroup>
           </Section>
 
-          <Section title="Workers">
+          <Section title={m.sys_workers()}>
             {overview.workers.length === 0 ? (
               <Empty>
                 <EmptyHeader>
-                  <EmptyTitle>No workers online</EmptyTitle>
-                  <EmptyDescription>Start a worker to run workflows.</EmptyDescription>
+                  <EmptyTitle>{m.sys_no_workers_online()}</EmptyTitle>
+                  <EmptyDescription>{m.sys_start_worker()}</EmptyDescription>
                 </EmptyHeader>
               </Empty>
             ) : (
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Host</TableHead>
-                    <TableHead>Version</TableHead>
-                    <TableHead>Load</TableHead>
-                    <TableHead>Active runs</TableHead>
-                    <TableHead>Uptime</TableHead>
-                    <TableHead>Last seen</TableHead>
+                    <TableHead>{m.sys_host()}</TableHead>
+                    <TableHead>{m.sys_version()}</TableHead>
+                    <TableHead>{m.sys_load()}</TableHead>
+                    <TableHead>{m.sys_active_runs()}</TableHead>
+                    <TableHead>{m.sys_uptime()}</TableHead>
+                    <TableHead>{m.sys_last_seen()}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -802,20 +824,20 @@ function System() {
 
       {tab === "jobs" && (
         <Section
-          title="Jobs"
+          title={m.sys_jobs()}
           actions={
             <Select
-              items={QUEUE_ITEMS}
+              items={QUEUE_ITEMS.map((o) => ({ value: o.value, label: msg(o.labelKey) }))}
               value={queue}
               onValueChange={(v) => v && setQueue(v === "system" ? "system" : "runs")}
             >
-              <SelectTrigger aria-label="Queue" className="w-40">
+              <SelectTrigger aria-label={m.sys_queue()} className="w-40">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {QUEUE_ITEMS.map((o) => (
                   <SelectItem key={o.value} value={o.value}>
-                    {o.label}
+                    {msg(o.labelKey)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -823,7 +845,7 @@ function System() {
           }
         >
           <div className="flex flex-wrap items-center gap-2">
-            <div role="tablist" aria-label="Job state" className="flex flex-wrap gap-1">
+            <div role="tablist" aria-label={m.sys_job_state()} className="flex flex-wrap gap-1">
               {STATE_ITEMS.map((o) => {
                 const count = overview.queues.find((q) => q.name === queue)?.counts[o.value] ?? 0;
                 const on = o.value === state;
@@ -836,7 +858,7 @@ function System() {
                     onClick={() => setState(o.value)}
                     className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 hover:text-foreground ${on ? "bg-muted font-medium text-foreground" : "text-muted-foreground"}`}
                   >
-                    {o.label}
+                    {msg(o.labelKey)}
                     <span
                       className={`tabular-nums ${o.value === "failed" && count > 0 ? "text-destructive" : "text-muted-foreground"}`}
                     >
@@ -865,13 +887,13 @@ function System() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Workflow</TableHead>
-                  <TableHead>Run</TableHead>
-                  <TableHead>Attempts</TableHead>
-                  <TableHead>Failed reason</TableHead>
-                  <TableHead>Age</TableHead>
+                  <TableHead>{m.sys_workflow()}</TableHead>
+                  <TableHead>{m.sys_run()}</TableHead>
+                  <TableHead>{m.sys_attempts()}</TableHead>
+                  <TableHead>{m.sys_failed_reason()}</TableHead>
+                  <TableHead>{m.sys_age()}</TableHead>
                   <TableHead>
-                    <span className="sr-only">Actions</span>
+                    <span className="sr-only">{m.sys_actions()}</span>
                   </TableHead>
                 </TableRow>
               </TableHeader>
@@ -932,9 +954,9 @@ function System() {
                               const runId = job.runId;
                               if (!runId) return;
                               setConfirm({
-                                title: "Cancel run?",
+                                title: m.sys_cancel_run(),
                                 description: `Run ${runId} stops and its jobs are removed.`,
-                                action: "Cancel run",
+                                action: m.sys_cancel_run_button(),
                                 run: () => adminCancelRun({ data: { runId } }),
                               });
                             }}
@@ -948,9 +970,9 @@ function System() {
                           aria-label={`Remove job ${job.id}`}
                           onClick={() =>
                             setConfirm({
-                              title: "Remove job?",
+                              title: m.sys_remove_job(),
                               description: `Job ${job.id} is deleted from the ${queue} queue.`,
-                              action: "Remove",
+                              action: m.common_remove(),
                               run: () => adminRemoveJob({ data: { queue, jobId: job.id } }),
                             })
                           }
@@ -966,39 +988,43 @@ function System() {
           )}
           <div className="flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-col gap-1">
-              <span className="font-medium">Clean up</span>
+              <span className="font-medium">{m.sys_clean_up()}</span>
               <span className="text-muted-foreground">
                 Delete old jobs from the {queue} queue. This cannot be undone.
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Select
-                items={CLEAN_ITEMS}
+                items={CLEAN_ITEMS.map((o) => ({ value: o.value, label: msg(o.labelKey) }))}
                 value={cleanState}
                 onValueChange={(v) => {
                   const next = CLEAN_ITEMS.find((s) => s.value === v);
                   if (next) setCleanState(next.value);
                 }}
               >
-                <SelectTrigger aria-label="Clean state" className="w-36">
+                <SelectTrigger aria-label={m.sys_clean_state()} className="w-36">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   {CLEAN_ITEMS.map((o) => (
                     <SelectItem key={o.value} value={o.value}>
-                      {o.label}
+                      {msg(o.labelKey)}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
-              <Select items={AGE_ITEMS} value={cleanAge} onValueChange={(v) => v && setCleanAge(v)}>
-                <SelectTrigger aria-label="Clean age" className="w-48">
+              <Select
+                items={AGE_ITEMS.map((o) => ({ value: o.value, label: msg(o.labelKey) }))}
+                value={cleanAge}
+                onValueChange={(v) => v && setCleanAge(v)}
+              >
+                <SelectTrigger aria-label={m.sys_clean_age()} className="w-48">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   {AGE_ITEMS.map((o) => (
                     <SelectItem key={o.value} value={o.value}>
-                      {o.label}
+                      {msg(o.labelKey)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -1007,9 +1033,9 @@ function System() {
                 variant="outline"
                 onClick={() =>
                   setConfirm({
-                    title: `Clean ${cleanState} jobs?`,
-                    description: `Deletes ${cleanState} jobs from the ${queue} queue. This cannot be undone.`,
-                    action: "Clean",
+                    title: m.sys_clean_jobs({ state: cleanState }),
+                    description: m.sys_clean_jobs_text({ state: cleanState, queue }),
+                    action: m.sys_clean(),
                     run: () =>
                       adminCleanQueue({
                         data: { queue, state: cleanState, olderThanMs: Number(cleanAge) },
@@ -1017,7 +1043,7 @@ function System() {
                   })
                 }
               >
-                Clean
+                {m.sys_clean()}
               </Button>
             </div>
           </div>
@@ -1026,18 +1052,18 @@ function System() {
 
       {tab === "instance" && (
         <>
-          <Section title="Instance">
+          <Section title={m.sys_instance()}>
             <div className="divide-y overflow-hidden rounded-xl border">
               <VersionRow />
               <SignupRow />
             </div>
           </Section>
 
-          <Section title="Recent admin actions">
+          <Section title={m.sys_recent_admin_actions()}>
             {overview.audit.length === 0 ? (
               <Empty>
                 <EmptyHeader>
-                  <EmptyDescription>No admin actions yet.</EmptyDescription>
+                  <EmptyDescription>{m.sys_no_admin_actions()}</EmptyDescription>
                 </EmptyHeader>
               </Empty>
             ) : (
@@ -1059,13 +1085,13 @@ function System() {
 
       {tab === "auth" && (
         <>
-          <Section title="Login">
+          <Section title={m.sys_login()}>
             <AccountForm />
           </Section>
-          <Section title="Password">
+          <Section title={m.sys_password()}>
             <PasswordForm />
           </Section>
-          <Section title="Passkeys">
+          <Section title={m.sys_passkeys()}>
             <PasskeyList />
           </Section>
         </>
@@ -1076,7 +1102,7 @@ function System() {
           title={confirm.title}
           description={confirm.description}
           action={confirm.action}
-          cancel="Keep"
+          cancel={m.nodes_keep()}
           destructive
           busy={busy}
           onCancel={() => setConfirm(null)}

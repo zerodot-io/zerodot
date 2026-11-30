@@ -26,6 +26,7 @@ import {
 } from "@zerodot/ui";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { catalogByType } from "../lib/flow";
+import { m } from "../lib/i18n";
 import {
   createCredentialFn,
   credentialUsageFn,
@@ -75,7 +76,7 @@ const ACRONYMS: Record<string, string> = {
   tls: "TLS",
 };
 
-/** "accessToken" gives "Access token". "baseUrl" gives "Base URL". */
+/** "accessToken" gives m.credentials_access_token(). "baseUrl" gives "Base URL". */
 function humanize(name: string): string {
   const words = name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(" ");
   return words
@@ -154,7 +155,9 @@ export function CredentialDialog({
               : "unsupported",
         );
       } catch (caught) {
-        setTest({ failed: caught instanceof Error ? caught.message : "Could not test" });
+        setTest({
+          failed: caught instanceof Error ? caught.message : m.credentials_could_not_test(),
+        });
       }
     },
     [projectSlug],
@@ -236,7 +239,7 @@ export function CredentialDialog({
       if (isOAuth2) onOpenChange(false);
       else void runTest(saved.id);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not save");
+      setError(caught instanceof Error ? caught.message : m.common_could_not_save());
     } finally {
       setPending(false);
     }
@@ -256,7 +259,7 @@ export function CredentialDialog({
       onDeleted(savedId);
       onOpenChange(false);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not delete");
+      setError(caught instanceof Error ? caught.message : m.common_could_not_delete());
     }
   }
 
@@ -285,7 +288,7 @@ export function CredentialDialog({
         onValueChange={(v) => setFields((f) => ({ ...f, [name]: v ?? "" }))}
       >
         <SelectTrigger id={`credential-${name}`}>
-          <SelectValue placeholder={savedId ? "Keep the saved value" : "Default"} />
+          <SelectValue placeholder={savedId ? m.credentials_keep_saved_value() : "Default"} />
         </SelectTrigger>
         <SelectContent>
           {spec.enum.map((v) => (
@@ -302,7 +305,7 @@ export function CredentialDialog({
         autoComplete="off"
         required={!savedId && schema?.required?.includes(name)}
         placeholder={
-          savedId ? "Leave empty to keep the saved value" : schema?.properties?.[name]?.placeholder
+          savedId ? m.credentials_leave_empty_keep_saved() : schema?.properties?.[name]?.placeholder
         }
         value={fields[name] ?? ""}
         onChange={(event) => setFields((f) => ({ ...f, [name]: event.target.value }))}
@@ -316,7 +319,7 @@ export function CredentialDialog({
         type="button"
         disabled={test === "testing"}
         onClick={() => void runTest(savedId)}
-        title="Test again"
+        title={m.credentials_test_again()}
         className={cn(
           "flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2 text-xs transition-colors duration-150",
           test === "ok" && "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
@@ -340,7 +343,7 @@ export function CredentialDialog({
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Add new credential</DialogTitle>
+            <DialogTitle>{m.credentials_new()}</DialogTitle>
           </DialogHeader>
           <div className="flex flex-col gap-3">
             <Field>
@@ -352,7 +355,7 @@ export function CredentialDialog({
                 type="search"
                 autoComplete="off"
                 autoFocus
-                placeholder="Search for app..."
+                placeholder={m.credentials_search_app()}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
@@ -375,7 +378,9 @@ export function CredentialDialog({
                   </button>
                 </li>
               ))}
-              {shown.length === 0 && <li className="px-2 py-2 text-muted-foreground">No match.</li>}
+              {shown.length === 0 && (
+                <li className="px-2 py-2 text-muted-foreground">{m.common_no_match()}</li>
+              )}
             </ul>
           </div>
         </DialogContent>
@@ -391,7 +396,7 @@ export function CredentialDialog({
             <NodeIcon name={definition?.icon ?? "Key01Icon"} src={definition?.iconUrl} />
             <DialogTitle className="sr-only">{definition?.label}</DialogTitle>
             <Input
-              aria-label="Credential name"
+              aria-label={m.credentials_name()}
               value={name}
               required
               className="h-7 min-w-0 flex-1 border-transparent bg-transparent px-1 font-semibold shadow-none"
@@ -416,7 +421,9 @@ export function CredentialDialog({
             ))}
             {isOAuth2 && (
               <Field>
-                <FieldLabel htmlFor="credential-redirect">Redirect URL</FieldLabel>
+                <FieldLabel htmlFor="credential-redirect">
+                  {m.credentials_redirect_url()}
+                </FieldLabel>
                 <Input
                   id="credential-redirect"
                   readOnly
@@ -438,7 +445,7 @@ export function CredentialDialog({
             <p className="min-w-0 flex-1 truncate text-muted-foreground">
               {usedBy && usedBy.length > 0
                 ? `Used by ${usedBy.join(", ")}`
-                : "Stored encrypted. Never shown again."}
+                : "{m.credentials_stored_encrypted()}"}
             </p>
             {savedId && onDeleted && (
               <Button type="button" variant="ghost" onClick={() => void remove()}>
@@ -448,7 +455,9 @@ export function CredentialDialog({
             )}
             {isOAuth2 && (
               <Button type="button" disabled={pending} onClick={() => void save(true)}>
-                {existing?.connected ? "Save and reconnect" : "Save and connect"}
+                {existing?.connected
+                  ? "{m.credentials_save_reconnect()}"
+                  : "{m.credentials_save_connect()}"}
               </Button>
             )}
             <Button type="submit" variant={isOAuth2 ? "outline" : "default"} disabled={pending}>

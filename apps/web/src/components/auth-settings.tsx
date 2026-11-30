@@ -4,6 +4,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { authClient } from "@zerodot/auth/client";
 import { Button, Field, FieldGroup, FieldLabel, Input, Skeleton, toast } from "@zerodot/ui";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { m } from "../lib/i18n";
 
 type Passkey = NonNullable<
   Awaited<ReturnType<typeof authClient.passkey.listUserPasskeys>>["data"]
@@ -45,16 +46,16 @@ export function AccountForm() {
     try {
       if (name !== user.name) {
         const { error } = await authClient.updateUser({ name });
-        if (error) throw new Error(error.message ?? "Could not change the name");
+        if (error) throw new Error(error.message ?? m.auth_could_not_change_name());
       }
       if (email !== user.email) {
         const { error } = await authClient.changeEmail({ newEmail: email });
-        if (error) throw new Error(error.message ?? "Could not change the email");
+        if (error) throw new Error(error.message ?? m.auth_could_not_change_email());
       }
       await refetch();
-      toast.success("Saved");
+      toast.success(m.common_saved());
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not save");
+      toast.error(error instanceof Error ? error.message : m.common_could_not_save());
     } finally {
       setSaving(false);
     }
@@ -64,7 +65,7 @@ export function AccountForm() {
     <form onSubmit={onSubmit} className="flex flex-col gap-4 rounded-xl border p-4">
       <FieldGroup>
         <Field>
-          <FieldLabel htmlFor="account-name">Name</FieldLabel>
+          <FieldLabel htmlFor="account-name">{m.common_name()}</FieldLabel>
           <Input
             id="account-name"
             name="name"
@@ -74,7 +75,7 @@ export function AccountForm() {
           />
         </Field>
         <Field>
-          <FieldLabel htmlFor="account-email">Email</FieldLabel>
+          <FieldLabel htmlFor="account-email">{m.common_email()}</FieldLabel>
           <Input
             id="account-email"
             name="email"
@@ -86,7 +87,7 @@ export function AccountForm() {
         </Field>
       </FieldGroup>
       <Button type="submit" className="self-start" disabled={saving}>
-        Save
+        {m.common_save()}
       </Button>
     </form>
   );
@@ -108,18 +109,18 @@ export function PasswordForm() {
     });
     setSaving(false);
     if (error) {
-      toast.error(error.message ?? "Could not change the password");
+      toast.error(error.message ?? m.auth_could_not_change_password());
       return;
     }
     target.reset();
-    toast.success("Password changed");
+    toast.success(m.auth_password_changed());
   }
 
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-4 rounded-xl border p-4">
       <FieldGroup>
         <Field>
-          <FieldLabel htmlFor="current-password">Current password</FieldLabel>
+          <FieldLabel htmlFor="current-password">{m.auth_current_password()}</FieldLabel>
           <Input
             id="current-password"
             name="currentPassword"
@@ -129,7 +130,7 @@ export function PasswordForm() {
           />
         </Field>
         <Field>
-          <FieldLabel htmlFor="new-password">New password</FieldLabel>
+          <FieldLabel htmlFor="new-password">{m.auth_new_password()}</FieldLabel>
           <Input
             id="new-password"
             name="newPassword"
@@ -154,7 +155,7 @@ export function PasskeyList() {
 
   const load = useCallback(async () => {
     const { data, error } = await authClient.passkey.listUserPasskeys();
-    if (error) toast.error(error.message ?? "Could not load passkeys");
+    if (error) toast.error(error.message ?? m.auth_could_not_load_passkeys());
     setPasskeys(data ?? []);
   }, []);
 
@@ -167,10 +168,10 @@ export function PasskeyList() {
     const result = await authClient.passkey.addPasskey();
     setPending(false);
     if (result?.error) {
-      toast.error(result.error.message ?? "Could not add the passkey");
+      toast.error(result.error.message ?? m.auth_could_not_add_passkey());
       return;
     }
-    toast.success("Passkey added");
+    toast.success(m.auth_passkey_added());
     await load();
   }
 
@@ -179,7 +180,7 @@ export function PasskeyList() {
     const { error } = await authClient.passkey.deletePasskey({ id });
     setPending(false);
     if (error) {
-      toast.error(error.message ?? "Could not remove the passkey");
+      toast.error(error.message ?? m.auth_could_not_remove_passkey());
       return;
     }
     await load();
@@ -210,7 +211,7 @@ export function PasskeyList() {
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-label="Remove passkey"
+              aria-label={m.auth_remove_passkey()}
               disabled={pending}
               onClick={() => void remove(key.id)}
             >

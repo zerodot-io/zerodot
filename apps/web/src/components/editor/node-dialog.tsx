@@ -45,6 +45,7 @@ import {
 } from "@zerodot/ui";
 import { type CSSProperties, type ReactNode, useMemo, useRef, useState } from "react";
 import { catalogByType, type ZerodotFlowNode } from "../../lib/flow";
+import { m } from "../../lib/i18n";
 import { loadNodeOptionsFn } from "../../server/settings-fns";
 import { CredentialDialog, type SavedCredential } from "../credential-dialog";
 import { ExpressionInput, FromAIContext, ReadOnlyContext } from "../expression-input";
@@ -172,7 +173,7 @@ function MockEditor({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       <Textarea
-        aria-label="Mock data (JSON)"
+        aria-label={m.editor_mock_data()}
         value={text}
         spellCheck={false}
         className="min-h-0 flex-1 font-mono"
@@ -234,19 +235,19 @@ function Settings({
     <div className="flex flex-col gap-4">
       <ToggleRow
         id="always-output"
-        label="Always output data"
+        label={m.editor_always_output_data()}
         checked={node.alwaysOutputData === true}
         onChange={(alwaysOutputData) => onChange((n) => ({ ...n, alwaysOutputData }))}
       />
       <ToggleRow
         id="execute-once"
-        label="Execute once"
+        label={m.editor_execute_once()}
         checked={node.executeOnce === true}
         onChange={(executeOnce) => onChange((n) => ({ ...n, executeOnce }))}
       />
       <ToggleRow
         id="retry-on-fail"
-        label="Retry on fail"
+        label={m.editor_retry_on_fail()}
         checked={retry !== undefined}
         onChange={(on) =>
           onChange((n) => ({ ...n, retry: on ? { max: 3, backoffMs: 1000 } : undefined }))
@@ -255,7 +256,7 @@ function Settings({
       {retry && (
         <>
           <Field>
-            <FieldLabel htmlFor="retry-max">Max tries</FieldLabel>
+            <FieldLabel htmlFor="retry-max">{m.editor_max_tries()}</FieldLabel>
             <Input
               id="retry-max"
               inputMode="numeric"
@@ -267,7 +268,7 @@ function Settings({
             />
           </Field>
           <Field>
-            <FieldLabel htmlFor="retry-backoff">Wait between tries (ms)</FieldLabel>
+            <FieldLabel htmlFor="retry-backoff">{m.editor_wait_between_tries()}</FieldLabel>
             <Input
               id="retry-backoff"
               inputMode="numeric"
@@ -284,12 +285,12 @@ function Settings({
         </>
       )}
       <Field>
-        <FieldLabel htmlFor="on-error">On error</FieldLabel>
+        <FieldLabel htmlFor="on-error">{m.editor_on_error()}</FieldLabel>
         <Select
           value={node.onError}
           items={[
-            { value: "fail", label: "Stop the run" },
-            { value: "continue", label: "Continue with the error as output" },
+            { value: "fail", label: m.editor_stop_run() },
+            { value: "continue", label: m.editor_continue_with_error() },
           ]}
           onValueChange={(value) =>
             onChange((n) => ({ ...n, onError: value === "continue" ? "continue" : "fail" }))
@@ -299,13 +300,13 @@ function Settings({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="fail">Stop the run</SelectItem>
-            <SelectItem value="continue">Continue with the error as output</SelectItem>
+            <SelectItem value="fail">{m.editor_stop_run()}</SelectItem>
+            <SelectItem value="continue">{m.editor_continue_with_error()}</SelectItem>
           </SelectContent>
         </Select>
       </Field>
       <Field>
-        <FieldLabel htmlFor="node-notes">Notes</FieldLabel>
+        <FieldLabel htmlFor="node-notes">{m.editor_notes()}</FieldLabel>
         <Textarea
           id="node-notes"
           rows={5}
@@ -315,7 +316,7 @@ function Settings({
       </Field>
       <ToggleRow
         id="notes-in-flow"
-        label="Display note in flow"
+        label={m.editor_display_note()}
         checked={node.notesInFlow === true}
         onChange={(notesInFlow) => onChange((n) => ({ ...n, notesInFlow }))}
       />
@@ -406,12 +407,12 @@ function withoutProperties(schema: unknown, keys: string[]): unknown {
 
 // How the node gets its credential: a saved one, or an expression.
 const MODES = [
-  { value: "text", label: "Text", icon: TextIcon, tip: "Pick a saved credential" },
+  { value: "text", label: "Text", icon: TextIcon, tip: m.editor_credential_pick_saved() },
   {
     value: "expression",
     label: "Expression",
     icon: ThirdBracketIcon,
-    tip: "Get the credential from the data",
+    tip: m.editor_credential_from_data(),
   },
 ] as const;
 
@@ -493,7 +494,7 @@ function CredentialPicker({
           <Select
             value={node.credentialId ?? NO_CREDENTIAL}
             items={[
-              { value: NO_CREDENTIAL, label: "None" },
+              { value: NO_CREDENTIAL, label: "{m.editor_none()}" },
               ...usable.map((c) => ({ value: c.id, label: c.name })),
             ]}
             onValueChange={(value) => {
@@ -509,7 +510,7 @@ function CredentialPicker({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={NO_CREDENTIAL}>None</SelectItem>
+              <SelectItem value={NO_CREDENTIAL}>{m.editor_none()}</SelectItem>
               {usable.map((c) => (
                 <SelectItem key={c.id} value={c.id}>
                   {iconOf(c.type)}
@@ -528,7 +529,7 @@ function CredentialPicker({
             <Button
               variant="ghost"
               size="icon"
-              aria-label="Edit credential"
+              aria-label={m.editor_edit_credential()}
               onClick={() => setEditing(true)}
             >
               <HugeiconsIcon icon={PencilEdit02Icon} />
@@ -712,7 +713,7 @@ export function NodeDialog({
                   <span className="min-w-0 truncate font-semibold">{graphNode.name}</span>
                 ) : (
                   <Input
-                    aria-label="Node name"
+                    aria-label={m.editor_node_name()}
                     value={graphNode.name}
                     className="h-6 w-72 border-transparent bg-transparent font-semibold shadow-none max-md:w-0 max-md:flex-1"
                     onChange={(event) => onChange((n) => ({ ...n, name: event.target.value }))}
@@ -725,13 +726,13 @@ export function NodeDialog({
                     ) : (
                       <HugeiconsIcon icon={PlayIcon} />
                     )}
-                    {busy ? "Running…" : "Execute step"}
+                    {busy ? "Running…" : "{m.editor_execute_step()}"}
                   </Button>
                 )}
               </DialogTitle>
             </DialogHeader>
             {mobile && (
-              <div className="flex border-b px-2" role="tablist" aria-label="Panes">
+              <div className="flex border-b px-2" role="tablist" aria-label={m.editor_panes()}>
                 {(["input", "parameters", "output"] as const).map((name) => (
                   <button
                     key={name}
@@ -769,19 +770,19 @@ export function NodeDialog({
                           className="size-5 animate-pulse text-primary"
                         />
                       }
-                      title="Listening for test event"
+                      title={m.editor_listening_test_event()}
                     >
                       {serviceHint && <p>{serviceHint}</p>}
                       {testUrl && !serviceHint && (
                         <>
-                          <p>Send a request to:</p>
+                          <p>{m.editor_send_request_to()}</p>
                           <code className="max-w-full break-all rounded-md bg-card p-2 text-xs">
                             {testUrl}
                           </code>
                         </>
                       )}
                       <Button variant="outline" onClick={onStopListen}>
-                        Stop listening
+                        {m.editor_stop_listening()}
                       </Button>
                     </EmptyState>
                   ) : (
@@ -790,12 +791,12 @@ export function NodeDialog({
                       title={`Pull in events from ${entry?.label}`}
                     >
                       <Button disabled={busy || !testUrl} onClick={onListen}>
-                        Listen for test event
+                        {m.editor_listen_test_event()}
                       </Button>
                       <p className="max-w-xs">
                         {serviceHint
                           ? `${serviceHint}. The workflow does not need a publish.`
-                          : "Send one request to the test URL. The workflow does not need a publish."}
+                          : "{m.editor_send_one_request()}"}
                       </p>
                     </EmptyState>
                   )
@@ -810,12 +811,12 @@ export function NodeDialog({
                         <section key={port} className="flex flex-col gap-1.5">
                           <h3 className="font-medium">Input {index + 1}</h3>
                           {!connected ? (
-                            <p className="text-muted-foreground">Not connected</p>
+                            <p className="text-muted-foreground">{m.editor_not_connected()}</p>
                           ) : value === undefined ? (
                             <p className="text-muted-foreground">
                               {io?.input === undefined && !readOnly
-                                ? "Run a test to see the input"
-                                : "No data"}
+                                ? m.editor_run_test_to_see_input()
+                                : m.editor_no_data()}
                             </p>
                           ) : (
                             <OutputView value={value} />
@@ -825,22 +826,20 @@ export function NodeDialog({
                     })}
                   </div>
                 ) : !hasInput && !isSupply && !isTrigger ? (
-                  <EmptyState icon={<NoInputArt />} title="No input connected" />
+                  <EmptyState icon={<NoInputArt />} title={m.editor_no_input_connected()} />
                 ) : io?.input === undefined && isSupply ? (
                   <EmptyState
                     icon={<HugeiconsIcon icon={Logout03Icon} className="size-5" />}
-                    title="No calls yet"
+                    title={m.editor_no_calls_yet()}
                   >
-                    {!readOnly && (
-                      <p>Run the workflow. The last call from the node it supplies shows here.</p>
-                    )}
+                    {!readOnly && <p>{m.editor_run_workflow_last_call()}</p>}
                   </EmptyState>
                 ) : io?.input === undefined ? (
                   <EmptyState
                     icon={<HugeiconsIcon icon={Logout03Icon} className="size-5" />}
-                    title="No input data"
+                    title={m.editor_no_input_data()}
                   >
-                    {!readOnly && <p>Run a test to see the input.</p>}
+                    {!readOnly && <p>{m.editor_run_test_to_see_input_period()}</p>}
                   </EmptyState>
                 ) : (
                   <OutputView value={io.input} dragRoot="$input" />
@@ -848,7 +847,7 @@ export function NodeDialog({
               </Pane>
 
               <ResizeHandle
-                label="Resize input pane"
+                label={m.editor_resize_input_pane()}
                 onDrag={(d) => resize(setInputWidth, paramsWidth, d)}
               />
 
@@ -888,7 +887,7 @@ export function NodeDialog({
                       disabled={busy}
                       onClick={listening ? onStopListen : onListen}
                     >
-                      {listening ? "Stop listening" : "Listen for test event"}
+                      {listening ? "{m.editor_stop_listening()}" : "{m.editor_listen_test_event()}"}
                     </Button>
                   )}
                 </div>
@@ -912,14 +911,16 @@ export function NodeDialog({
                         )}
                         {asTool && (
                           <Field>
-                            <FieldLabel htmlFor="tool-description">Tool description</FieldLabel>
+                            <FieldLabel htmlFor="tool-description">
+                              {m.editor_tool_description()}
+                            </FieldLabel>
                             <Textarea
                               id="tool-description"
                               rows={2}
                               placeholder={
                                 entry
                                   ? toolDescription({ config: graphNode.config }, entry)
-                                  : "What the tool does, for the model"
+                                  : "{m.editor_tool_description_help()}"
                               }
                               value={graphNode.toolDescription ?? ""}
                               onChange={(event) =>
@@ -985,12 +986,12 @@ export function NodeDialog({
               </section>
 
               <ResizeHandle
-                label="Resize parameters pane"
+                label={m.editor_resize_parameters_pane()}
                 onDrag={(d) => resize(setParamsWidth, inputWidth, d)}
               />
 
               <Pane
-                title="Output"
+                title={m.editor_output()}
                 className={cn(
                   "min-w-0 flex-1 bg-muted/40",
                   mobile && pane !== "output" && "hidden",
@@ -1008,12 +1009,12 @@ export function NodeDialog({
                 ) : output === undefined && isSupply ? (
                   <EmptyState
                     icon={<HugeiconsIcon icon={Login03Icon} className="size-5" />}
-                    title="No calls yet"
+                    title={m.editor_no_calls_yet()}
                   />
                 ) : output === undefined && io?.error ? (
                   <EmptyState
                     icon={<HugeiconsIcon icon={Alert02Icon} className="size-5 text-destructive" />}
-                    title="Node failed"
+                    title={m.editor_node_failed()}
                   >
                     <p role="alert" className="max-w-md font-mono break-words text-destructive">
                       {io.error.message}
@@ -1023,7 +1024,7 @@ export function NodeDialog({
                 ) : output === undefined ? (
                   <EmptyState
                     icon={<HugeiconsIcon icon={Login03Icon} className="size-5" />}
-                    title="No output data"
+                    title={m.editor_no_output_data()}
                   >
                     {!readOnly && (
                       <p>
@@ -1076,7 +1077,7 @@ export function NodeDialog({
                 )}
                 {io?.logs && io.logs.length > 0 && (
                   <section className="flex flex-col gap-1">
-                    <h3 className="font-medium text-muted-foreground">Logs</h3>
+                    <h3 className="font-medium text-muted-foreground">{m.editor_logs()}</h3>
                     <pre className="max-h-64 overflow-auto rounded-md border bg-card p-2 font-mono whitespace-pre-wrap">
                       {io.logs.map((entry, i) => (
                         <div
