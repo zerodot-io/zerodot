@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
+  type AiProviderId,
+  type AiProviderSummary,
+  type AiProviderUpsert,
   type AuditRow,
   type Db,
   findRunAnyOrganization,
   firstUserId,
   forOrganization,
+  getInstanceAiProviders,
   getSignupDisabled,
   listAudit,
   recordAudit,
+  removeInstanceAiProvider,
   runThroughput,
+  setInstanceAiProvider,
   setSignupDisabled,
+  summarizeAiProviders,
   type Throughput,
   workflowLabels,
 } from "@zerodot/db";
@@ -494,4 +501,45 @@ export async function updateSignupSetting(
     details: { disabled: input.disabled },
   });
   return { disabled: input.disabled, lockedByEnv: config.ZERODOT_SIGNUP_DISABLED };
+}
+
+// ---- Instance AI providers ----
+
+export async function getAiProvidersSetting(headers: Headers): Promise<AiProviderSummary[]> {
+  await requireInstanceAdmin(headers);
+  const { db, secretKey } = await getServices();
+  return summarizeAiProviders(await getInstanceAiProviders(db, secretKey));
+}
+
+export async function setAiProviderSetting(
+  headers: Headers,
+  input: AiProviderUpsert,
+): Promise<AiProviderSummary[]> {
+  const actor = await requireInstanceAdmin(headers);
+  const { db, secretKey } = await getServices();
+  const list = await setInstanceAiProvider(db, secretKey, input);
+  await recordAudit(db, {
+    actor,
+    action: "ai_provider.set",
+    targetType: "instance",
+    targetId: input.provider,
+    details: { enabled: input.enabled },
+  });
+  return list;
+}
+
+export async function removeAiProviderSetting(
+  headers: Headers,
+  provider: AiProviderId,
+): Promise<AiProviderSummary[]> {
+  const actor = await requireInstanceAdmin(headers);
+  const { db, secretKey } = await getServices();
+  const list = await removeInstanceAiProvider(db, secretKey, provider);
+  await recordAudit(db, {
+    actor,
+    action: "ai_provider.remove",
+    targetType: "instance",
+    targetId: provider,
+  });
+  return list;
 }

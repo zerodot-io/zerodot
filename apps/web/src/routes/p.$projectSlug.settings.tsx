@@ -1,29 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { createFileRoute, useRouter } from "@tanstack/react-router";
+import type { AiProviderSummary } from "@zerodot/server/ai-providers";
 import { Button, Field, FieldLabel, Input } from "@zerodot/ui";
 import { type FormEvent, useState } from "react";
+import { AiProvidersSection } from "../components/ai-providers-section";
 import { MembersSection } from "../components/members-section";
 import { TimezoneSelect } from "../components/timezone-select";
 import { m } from "../lib/i18n";
 import { listMembersFn } from "../server/members-fns";
-import { getSettingsFn, setSettingsFn } from "../server/settings-fns";
+import {
+  getSettingsFn,
+  listProjectAiProvidersFn,
+  removeProjectAiProviderFn,
+  setProjectAiProviderFn,
+  setSettingsFn,
+} from "../server/settings-fns";
 
 export const Route = createFileRoute("/p/$projectSlug/settings")({
   head: () => ({ meta: [{ title: m.title_page({ page: m.settings_title() }) }] }),
-  loader: async ({ params }) => {
+  loader: async ({ params, context }) => {
     const data = { projectSlug: params.projectSlug };
-    const [settings, members] = await Promise.all([
+    const isAdmin = context.project.role.split(",").some((r) => r === "owner" || r === "admin");
+    const [settings, members, aiProviders] = await Promise.all([
       getSettingsFn({ data }),
       listMembersFn({ data }),
+      isAdmin ? listProjectAiProvidersFn({ data }) : Promise.resolve(null),
     ]);
-    return { settings, members };
+    return { settings, members, aiProviders };
   },
   component: Settings,
 });
 
 function Settings() {
-  const { settings, members } = Route.useLoaderData();
+  const { settings, members, aiProviders: initialAiProviders } = Route.useLoaderData();
   const { projectSlug } = Route.useParams();
   const { project } = Route.useRouteContext();
   const router = useRouter();
@@ -31,6 +41,7 @@ function Settings() {
   const [days, setDays] = useState(settings.runRetentionDays?.toString() ?? "");
   const [timezone, setTimezone] = useState(settings.timezone ?? "UTC");
   const [message, setMessage] = useState<string | null>(null);
+  const [aiProviders, setAiProviders] = useState<AiProviderSummary[] | null>(initialAiProviders);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -99,6 +110,28 @@ function Settings() {
           )}
         </div>
       </form>
+      {canEdit && (
+        <AiProvidersSection
+          description={m.ai_providers_help_project()}
+          providers={aiProviders}
+          onSave={async (input) => {
+            setAiProviders(
+              await setProjectAiProviderFn({
+                data: { projectSlug, ...input },
+              }),
+            );
+            window.dispatchEvent(new Event("zerodot:ai-models-changed"));
+          }}
+          onRemove={async (provider) => {
+            setAiProviders(
+              await removeProjectAiProviderFn({
+                data: { projectSlug, provider },
+              }),
+            );
+            window.dispatchEvent(new Event("zerodot:ai-models-changed"));
+          }}
+        />
+      )}
       <MembersSection projectSlug={projectSlug} data={members} />
     </main>
   );

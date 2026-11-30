@@ -1,0 +1,1 @@
+ALTER TABLE "project_settings" ADD COLUMN "ai_providers_encrypted" "bytea";

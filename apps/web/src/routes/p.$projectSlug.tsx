@@ -8,6 +8,7 @@ import {
   HistoryIcon,
   Key01Icon,
   Logout01Icon,
+  MagicWand01Icon,
   Menu01Icon,
   PackageIcon,
   PlusSignIcon,
@@ -28,6 +29,7 @@ import {
   Outlet,
   redirect,
   useNavigate,
+  useRouter,
 } from "@tanstack/react-router";
 import { authClient } from "@zerodot/auth/client";
 import {
@@ -44,13 +46,18 @@ import {
   LogoMark,
   Tooltip,
 } from "@zerodot/ui";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { AboutDialog } from "../components/about-dialog";
+import { BuildWithAiPanel } from "../components/build-with-ai-panel";
 import { CommandPalette, type PaletteAction } from "../components/command-palette";
 import { FeedbackWidget, openFeedback, setFeedbackUser } from "../components/feedback-widget";
 import { LanguageMenu, LanguageSelect } from "../components/language-select";
 import { NewProjectInput, ProjectDialog } from "../components/project-dialog";
-import { ProjectSidebarContext } from "../components/project-sidebar-context";
+import {
+  type BuildWithAiTab,
+  type OpenBuildWithAiOptions,
+  ProjectSidebarContext,
+} from "../components/project-sidebar-context";
 import { type Release, UpdateNotice } from "../components/update-notice";
 import { m } from "../lib/i18n";
 import { getIsInstanceAdmin, getProjectFn, getUpdateFn } from "../server/fns";
@@ -104,10 +111,12 @@ const sheetInactive = { className: "text-muted-foreground hover:bg-muted hover:t
 const sheetButton = `${sheetItem} ${sheetInactive.className}`;
 
 const HIDDEN_KEY = "zerodot:sidebar-hidden";
+const AI_SIDEBAR_OPEN_KEY = "zerodot:ai-sidebar-open";
 
 function ProjectLayout() {
   const { user, project, projects } = Route.useRouteContext();
   const navigate = useNavigate();
+  const router = useRouter();
   const [newProject, setNewProject] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -118,13 +127,50 @@ function ProjectLayout() {
   const [animate, setAnimate] = useState(false);
   const [instanceAdmin, setInstanceAdmin] = useState(false);
   const [releases, setReleases] = useState<Release[]>([]);
+  const [aiOpen, setAiOpen] = useState(true);
+  const [mobileAiOpen, setMobileAiOpen] = useState(false);
+  const [aiTab, setAiTab] = useState<BuildWithAiTab>("chat");
+  const [aiFocusTick, setAiFocusTick] = useState(0);
+  const [activeWorkflowId, setActiveWorkflowId] = useState<string | undefined>(undefined);
+  const [aiWorkflowOverride, setAiWorkflowOverride] = useState<string | undefined>(undefined);
   const slug = project.slug;
+  const canCreateKey = project.role.split(",").some((r) => r === "owner" || r === "admin");
   const navItems = getNavItems();
   const { widgetId, system } = rootRoute.useLoaderData();
   const feedbackProperties = useMemo(() => ({ version: __APP_VERSION__, system }), [system]);
+  const openBuildWithAi = useCallback((options?: OpenBuildWithAiOptions) => {
+    if (options?.tab) setAiTab(options.tab);
+    setAiWorkflowOverride(options?.workflowId);
+    setAiOpen(true);
+    setMobileAiOpen(true);
+    setAiFocusTick((n) => n + 1);
+    try {
+      localStorage.setItem(AI_SIDEBAR_OPEN_KEY, "1");
+    } catch {
+      // storage blocked
+    }
+  }, []);
+  const closeBuildWithAi = useCallback(() => {
+    setAiOpen(false);
+    setMobileAiOpen(false);
+    setAiWorkflowOverride(undefined);
+    try {
+      localStorage.setItem(AI_SIDEBAR_OPEN_KEY, "0");
+    } catch {
+      // storage blocked
+    }
+  }, []);
   const sidebarState = useMemo(
-    () => ({ sidebarHidden: hidden, openAbout: () => setAbout(true) }),
-    [hidden],
+    () => ({
+      sidebarHidden: hidden,
+      openAbout: () => setAbout(true),
+      aiOpen,
+      openBuildWithAi,
+      closeBuildWithAi,
+      activeWorkflowId,
+      setActiveWorkflowId,
+    }),
+    [hidden, aiOpen, openBuildWithAi, closeBuildWithAi, activeWorkflowId],
   );
 
   // Once per layout mount. The layout stays mounted while you move between pages.
@@ -154,6 +200,7 @@ function ProjectLayout() {
   useEffect(() => {
     try {
       setHiddenState(localStorage.getItem(HIDDEN_KEY) === "1");
+      setAiOpen(localStorage.getItem(AI_SIDEBAR_OPEN_KEY) !== "0");
     } catch {
       // storage blocked: keep default
     }
@@ -195,6 +242,13 @@ function ProjectLayout() {
         }),
     })),
     {
+      id: "build-with-ai",
+      group: m.palette_group_actions(),
+      label: m.buildai_button(),
+      icon: <HugeiconsIcon icon={MagicWand01Icon} className="size-4" />,
+      run: () => openBuildWithAi(),
+    },
+    {
       id: "new-project",
       group: m.palette_group_actions(),
       label: m.nav_new_project(),
@@ -235,8 +289,9 @@ function ProjectLayout() {
 
   // The rail floats over every page. Showing or hiding it does not move the page.
   // On a phone, a menu button opens the same links in a bottom sheet.
+  // On desktop, the AI chat + MCP panel is docked permanently as a right sidebar.
   return (
-    <div className="min-h-svh max-md:pb-20 max-md:has-data-editor:pb-0">
+    <div className="flex min-h-svh overflow-x-clip max-md:pb-20 max-md:has-data-editor:pb-0">
       <button
         type="button"
         aria-label={m.nav_open_menu()}
@@ -301,6 +356,17 @@ function ProjectLayout() {
                   )}
                 </Fragment>
               ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setNavOpen(false);
+                  openBuildWithAi();
+                }}
+                className={sheetButton}
+              >
+                <HugeiconsIcon icon={MagicWand01Icon} className="size-4 text-primary" />
+                {m.buildai_button()}
+              </button>
             </nav>
             <div className="flex flex-col border-t pt-2">
               <p className="px-3 py-2 text-muted-foreground">{m.nav_projects()}</p>
@@ -441,6 +507,17 @@ function ProjectLayout() {
               </Tooltip>
             </Fragment>
           ))}
+          <Tooltip label={m.buildai_button()} side="right">
+            <button
+              type="button"
+              aria-label={m.buildai_button()}
+              aria-pressed={aiOpen}
+              onClick={() => (aiOpen ? closeBuildWithAi() : openBuildWithAi())}
+              className={`${railItem} ${aiOpen ? "bg-muted text-primary" : railInactive.className}`}
+            >
+              <HugeiconsIcon icon={MagicWand01Icon} className="size-4" />
+            </button>
+          </Tooltip>
           <span aria-hidden="true" className="my-0.5 h-px w-6 bg-border" />
           <DropdownMenu
             open={menuOpen}
@@ -558,9 +635,24 @@ function ProjectLayout() {
           }}
         />
       )}
-      <ProjectSidebarContext.Provider value={sidebarState}>
-        <Outlet />
-      </ProjectSidebarContext.Provider>
+      <div className="min-w-0 flex-1">
+        <ProjectSidebarContext.Provider value={sidebarState}>
+          <Outlet />
+        </ProjectSidebarContext.Provider>
+      </div>
+      <BuildWithAiPanel
+        desktopOpen={aiOpen}
+        mobileOpen={mobileAiOpen}
+        tab={aiTab}
+        focusTick={aiFocusTick}
+        onTabChange={setAiTab}
+        projectSlug={slug}
+        canCreateKey={canCreateKey}
+        instanceAdmin={instanceAdmin}
+        workflowId={aiWorkflowOverride ?? activeWorkflowId}
+        onClose={closeBuildWithAi}
+        onKeyCreated={() => void router.invalidate()}
+      />
     </div>
   );
 }

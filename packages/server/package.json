@@ -11,6 +11,10 @@
     "test": "tsx --test --test-concurrency=1 src/*.test.ts src/api/*.test.ts"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.111",
+    "@ai-sdk/google": "^4.0.128",
+    "@ai-sdk/openai": "^4.0.125",
+    "@ai-sdk/openai-compatible": "^3.0.96",
     "@modelcontextprotocol/sdk": "1.32.1",
     "@zerodot/auth": "workspace:*",
     "@zerodot/blob": "workspace:*",
@@ -19,13 +23,14 @@
     "@zerodot/node-sdk": "workspace:*",
     "@zerodot/nodes": "workspace:*",
     "@zerodot/queue": "workspace:*",
+    "ai": "^7.0.184",
     "cron-parser": "5.10.2",
     "ioredis": "6.0.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@zerodot/config": "workspace:*",
     "@types/node": "26.6.5",
+    "@zerodot/config": "workspace:*",
     "tsx": "4.23.15",
     "typescript": "7.0.2"
   }

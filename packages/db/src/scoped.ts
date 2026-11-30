@@ -14,6 +14,7 @@ import {
   workflow,
   workflowShare,
 } from "./schema";
+import { aiChats } from "./scoped-ai-chats";
 import { credentials } from "./scoped-credentials";
 import { runs } from "./scoped-runs";
 import { settings } from "./scoped-settings";
@@ -57,11 +58,12 @@ export function forOrganization(
   return {
     organizationId,
     workflows: workflows(db, organizationId),
+    aiChats: aiChats(db, organizationId),
     apiKeys: apiKeys(db, organizationId),
     runs: runs(db, organizationId, options.blobs),
     credentials: credentials(db, organizationId, options.secretKey),
     variables: variables(db, organizationId),
-    settings: settings(db, organizationId),
+    settings: settings(db, organizationId, options.secretKey),
     stats: stats(db, organizationId),
     tables: tables(db, organizationId, { maxRows: options.tableMaxRows }),
   };

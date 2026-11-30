@@ -126,7 +126,6 @@ import {
   testWebhookUrlFn,
   updateWorkflowSettingsFn,
 } from "../../server/fns";
-import { BuildWithAiDialog } from "../build-with-ai-dialog";
 import type { SavedCredential } from "../credential-dialog";
 import {
   CredentialsContext,
@@ -356,7 +355,6 @@ const NOOP_TYPE = "flow.noop";
 
 export function Editor({
   projectSlug,
-  canCreateKey,
   workflow,
   credentials: initialCredentials,
   variables,
@@ -364,7 +362,6 @@ export function Editor({
   otherWorkflows,
   moveTargets,
 }: {
-  canCreateKey: boolean;
   moveTargets: MoveTarget[];
   otherWorkflows: { id: string; name: string }[];
   tables: TableHint[];
@@ -374,13 +371,17 @@ export function Editor({
   variables: VariableHint[];
 }) {
   const [credentials, setCredentials] = useState(initialCredentials);
-  const { sidebarHidden, openAbout } = useProjectSidebar();
+  const { sidebarHidden, openAbout, openBuildWithAi, setActiveWorkflowId } = useProjectSidebar();
   const router = useRouter();
   const initial = useMemo(() => toFlow(parseGraph(workflow.draftGraph)), [workflow.draftGraph]);
   const [nodes, setNodes, onNodesChange] = useNodesState<ZerodotFlowNode>(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [buildingWithAi, setBuildingWithAi] = useState(false);
+
+  useEffect(() => {
+    setActiveWorkflowId(workflow.id);
+    return () => setActiveWorkflowId(undefined);
+  }, [workflow.id, setActiveWorkflowId]);
   const flowRef = useRef<ReactFlowInstance<ZerodotFlowNode, Edge> | null>(null);
   const fit = useCallback(() => {
     flowRef.current?.fitView({ minZoom: 1.307, maxZoom: 1.307, padding: 0.3, duration: 300 });
@@ -2042,7 +2043,7 @@ export function Editor({
                         variant="ghost"
                         className="transition-transform duration-150 ease-out active:scale-[0.97]"
                         aria-label={m.buildai_button()}
-                        onClick={() => setBuildingWithAi(true)}
+                        onClick={() => openBuildWithAi({ workflowId: workflow.id })}
                       >
                         <HugeiconsIcon icon={MagicWand01Icon} />
                         <span className="max-md:hidden">{m.buildai_button()}</span>
@@ -2519,14 +2520,6 @@ export function Editor({
                           onInstalled={onPastePackageInstalled}
                           onPlaceholders={applyPastePlaceholders}
                           onClose={() => setPasteReport(null)}
-                        />
-                      )}
-                      {buildingWithAi && (
-                        <BuildWithAiDialog
-                          projectSlug={projectSlug}
-                          canCreateKey={canCreateKey}
-                          workflowId={workflow.id}
-                          onClose={() => setBuildingWithAi(false)}
                         />
                       )}
                       <Button

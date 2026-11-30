@@ -349,3 +349,102 @@ export const setSettingsFn = createServerFn({ method: "POST" })
     }
     return saved;
   });
+
+// ---- AI providers (encrypted at rest; secrets never leave the server) ----
+
+const aiProviderIdSchema = z.enum(["openai", "anthropic", "google", "openai-compatible"]);
+
+export const listProjectAiProvidersFn = createServerFn({ method: "GET" })
+  .validator(slugInput)
+  .handler(async ({ data }) => {
+    const ctx = await projectFor(data.projectSlug, { admin: true });
+    return ctx.scope.settings.listAiProviders();
+  });
+
+export const setProjectAiProviderFn = createServerFn({ method: "POST" })
+  .validator(
+    slugInput.extend({
+      provider: aiProviderIdSchema,
+      enabled: z.boolean(),
+      apiKey: z.string().max(1000).optional(),
+      baseUrl: z.string().max(500).optional(),
+      label: z.string().max(80).optional(),
+      models: z.array(z.string().max(120)).max(50).optional(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const ctx = await projectFor(data.projectSlug, { admin: true });
+    return ctx.scope.settings.setAiProvider({
+      provider: data.provider,
+      enabled: data.enabled,
+      apiKey: data.apiKey,
+      baseUrl: data.baseUrl,
+      label: data.label,
+      models: data.models,
+    });
+  });
+
+export const removeProjectAiProviderFn = createServerFn({ method: "POST" })
+  .validator(slugInput.extend({ provider: aiProviderIdSchema }))
+  .handler(async ({ data }) => {
+    const ctx = await projectFor(data.projectSlug, { admin: true });
+    return ctx.scope.settings.removeAiProvider(data.provider);
+  });
+
+/** Returns selectable AI models for the chat model picker (project overrides instance). */
+export const listAvailableAiModelsFn = createServerFn({ method: "GET" })
+  .validator(slugInput)
+  .handler(async ({ data }) => {
+    const ctx = await projectFor(data.projectSlug);
+    const { getServices } = await import("@zerodot/server/services.server");
+    const { listAvailableModelsForOrganization } = await import("@zerodot/server/ai-chat.server");
+    const { secretKey } = await getServices();
+    return listAvailableModelsForOrganization(ctx.db, secretKey, ctx.project.organizationId);
+  });
+
+// ---- AI chat history (DB-persisted per project and user) ----
+
+export const listAiChatThreadsFn = createServerFn({ method: "GET" })
+  .validator(slugInput)
+  .handler(async ({ data }) => {
+    const ctx = await projectFor(data.projectSlug);
+    return ctx.scope.aiChats.listForUser(ctx.user.id);
+  });
+
+export const getAiChatThreadFn = createServerFn({ method: "GET" })
+  .validator(slugInput.extend({ id: z.string().uuid() }))
+  .handler(async ({ data }) => {
+    const ctx = await projectFor(data.projectSlug);
+    const thread = await ctx.scope.aiChats.getForUser(ctx.user.id, data.id);
+    if (!thread) return null;
+    return {
+      ...thread,
+      messages: asJson(thread.messages),
+    };
+  });
+
+export const saveAiChatThreadFn = createServerFn({ method: "POST" })
+  .validator(
+    slugInput.extend({
+      id: z.string().uuid(),
+      title: z.string().trim().min(1).max(120),
+      workflowId: z.string().uuid().nullable().optional(),
+      messages: z.array(z.unknown()).max(500),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const ctx = await projectFor(data.projectSlug);
+    return ctx.scope.aiChats.saveForUser(ctx.user.id, {
+      id: data.id,
+      title: data.title,
+      workflowId: data.workflowId,
+      messages: data.messages,
+    });
+  });
+
+export const deleteAiChatThreadFn = createServerFn({ method: "POST" })
+  .validator(slugInput.extend({ id: z.string().uuid() }))
+  .handler(async ({ data }) => {
+    const ctx = await projectFor(data.projectSlug);
+    return { deleted: await ctx.scope.aiChats.removeForUser(ctx.user.id, data.id) };
+  });

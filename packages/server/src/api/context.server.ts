@@ -21,6 +21,8 @@ export type Principal = {
   role: Role;
   userId: string | null;
   apiKeyId: string | null;
+  /** True for the built-in AI chat session so open editors show live agent status. */
+  isAgent?: boolean;
 };
 
 /** What the API needs from the app. Tests give a small fake. */
@@ -141,7 +143,7 @@ export function noteAgent(
   path: string,
   params: Record<string, string>,
 ) {
-  if (ctx.principal.apiKeyId === null) return;
+  if (ctx.principal.apiKeyId === null && !ctx.principal.isAgent) return;
   if (!path.startsWith("/workflows/:id") || !params.id) return;
   const state = path.endsWith("/wait-for-setup") ? "waiting" : "working";
   ctx.services.agentActive(ctx.principal.organizationId, params.id, state).catch(() => {});

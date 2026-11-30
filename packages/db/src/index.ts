@@ -2,6 +2,7 @@
 
 export { eq, sql } from "drizzle-orm";
 export * from "./admin-audit";
+export * from "./ai-settings";
 export * from "./api-keys";
 export * from "./blob-setup";
 export * from "./client";
@@ -15,6 +16,7 @@ export * from "./run-blobs";
 export * from "./run-maintenance";
 export * as schema from "./schema";
 export * from "./scoped";
+export type { AiChatThreadDetail, AiChatThreadSummary } from "./scoped-ai-chats";
 export type {
   CredentialListItem,
   CredentialStatus,
