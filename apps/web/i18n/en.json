@@ -17,6 +17,7 @@
   "common_saved": "Saved",
   "common_create": "Create",
   "common_name": "Name",
+  "field_required": "(required)",
   "common_email": "Email",
   "common_password": "Password",
   "common_error_generic": "Something went wrong",

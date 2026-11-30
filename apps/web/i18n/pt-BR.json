@@ -17,6 +17,7 @@
   "common_saved": "Salvo",
   "common_create": "Criar",
   "common_name": "Nome",
+  "field_required": "(obrigatório)",
   "common_email": "E-mail",
   "common_password": "Senha",
   "common_error_generic": "Algo deu errado",

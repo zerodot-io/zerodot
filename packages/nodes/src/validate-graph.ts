@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   canBeTool,
-  type FieldCondition,
   fanInProblems,
   fromAIInputs,
   type Graph,
   inputPortsOf,
+  isRequired,
   isSupplyEdge,
-  isVisible,
   type NodeDefinition,
   type NodeRegistry,
   outputPortsOf,
+  type RequiredRules,
   SUPPLY_OUT_PORT,
   suppliesOf,
   supplyPortOf,
@@ -61,15 +61,7 @@ function expressionProblems(value: unknown, path: string, out: string[]): void {
 }
 
 /** The JSON Schema of a top-level config field, with the meta that the editor and this check read. */
-type FieldSchema = {
-  default?: unknown;
-  showWhen?: FieldCondition | FieldCondition[];
-  hideWhen?: FieldCondition | FieldCondition[];
-  /** The field is required when it shows. */
-  requiredWhenShown?: boolean;
-  /** The field is required when it shows and one of these conditions holds. */
-  requiredWhen?: FieldCondition | FieldCondition[];
-};
+type FieldSchema = RequiredRules & { default?: unknown };
 
 const fieldSchemas = new WeakMap<NodeDefinition, Record<string, FieldSchema>>();
 
@@ -107,15 +99,7 @@ function requiredFieldProblems(
   const operation = read("operation");
   const problems: string[] = [];
   for (const [key, field] of Object.entries(fields)) {
-    if (!field.requiredWhenShown && field.requiredWhen === undefined) continue;
-    if (!isVisible(field, read)) continue;
-    if (
-      !field.requiredWhenShown &&
-      field.requiredWhen !== undefined &&
-      !isVisible({ showWhen: field.requiredWhen }, read)
-    ) {
-      continue;
-    }
+    if (!isRequired(field, read)) continue;
     if (!isEmpty(read(key))) continue;
     problems.push(
       typeof operation === "string"

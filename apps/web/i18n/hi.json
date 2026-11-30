@@ -17,6 +17,7 @@
   "common_saved": "सहेजा गया",
   "common_create": "बनाएँ",
   "common_name": "नाम",
+  "field_required": "(आवश्यक)",
   "common_email": "ईमेल",
   "common_password": "पासवर्ड",
   "common_error_generic": "कुछ गलत हो गया",

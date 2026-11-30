@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { isVisible, type ShowRules, visibleCredentialTypes } from "./show-when";
+import { describe, it, test } from "node:test";
+import { isRequired, isVisible, type ShowRules, visibleCredentialTypes } from "./show-when";
 
 const read = (values: Record<string, unknown>) => (key: string) => values[key];
 
@@ -68,4 +68,30 @@ test("visibleCredentialTypes: a type with no rule always applies", () => {
     "other",
   ]);
   assert.deepEqual(visibleCredentialTypes(types, undefined, read({})), types);
+});
+
+describe("isRequired", () => {
+  it("is false without a required meta", () => {
+    assert.equal(
+      isRequired({ showWhen: { operation: ["send"] } }, read({ operation: "send" })),
+      false,
+    );
+  });
+
+  it("needs the field when it shows, with requiredWhenShown", () => {
+    const rules = {
+      showWhen: { operation: ["send"] },
+      hideWhen: { mode: ["inline"] },
+      requiredWhenShown: true,
+    };
+    assert.equal(isRequired(rules, read({ operation: "send" })), true);
+    assert.equal(isRequired(rules, read({ operation: "list" })), false);
+    assert.equal(isRequired(rules, read({ operation: "send", mode: "inline" })), false);
+  });
+
+  it("needs the field only when a requiredWhen condition holds", () => {
+    const rules = { requiredWhen: { operation: ["send", "list"] } };
+    assert.equal(isRequired(rules, read({ operation: "list" })), true);
+    assert.equal(isRequired(rules, read({ operation: "upload" })), false);
+  });
 });
