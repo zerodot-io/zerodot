@@ -31,7 +31,10 @@ export default defineNode({
   config: z.object({ name: z.string().min(1) }),
   defaultConfig: { name: "" },
   ports: { in: ["in"], out: ["out"] },
-  run: ({ config, input }) => ({ port: "out", data: { message: `Hello ${config.name}`, input } }),
+  run: ({ config, input }) => ({
+    port: "out",
+    data: { message: `Hello ${config.name}`, input },
+  }),
 });
 ```
 
@@ -143,6 +146,78 @@ supply: ({ config, kv }) => {
 - A key has at most `KV_MAX_KEY_LENGTH` (256) characters. A value or list item has at most `KV_MAX_VALUE_BYTES` (1 MiB).
 - Community packages do not get `kv`.
 
+## Options that load from a service
+
+From 1.7, a field can load its options from a service while the user edits the node (for example the owners or pipelines of a CRM). Give the node `loadOptions`, and name a loader in the meta of the field:
+
+```ts
+import { defineNode, type LoadOptionsField } from "@zerodot/node-sdk";
+
+defineNode({
+  type: "acme.crm",
+  // ...
+  credentialTypes: ["acme.token"],
+  config: z.object({
+    pipelineId: z.string().meta({
+      title: "Pipeline",
+      loadOptions: "pipelines",
+    } satisfies LoadOptionsField),
+    stageId: z.string().meta({
+      title: "Stage",
+      loadOptions: "stages",
+      dependsOn: ["pipelineId"],
+    } satisfies LoadOptionsField),
+    ownerIds: z
+      .array(z.string())
+      .optional()
+      .meta({
+        title: "Owners",
+        loadOptions: "owners",
+        searchable: true,
+        urlPattern: "app\\.acme\\.com/owners/(\\d+)",
+      } satisfies LoadOptionsField),
+  }),
+  loadOptions: {
+    pipelines: async ({ credential, signal }) =>
+      (await api(credential, "/pipelines", signal)).map((p) => ({
+        label: p.name,
+        value: p.id,
+      })),
+    stages: async ({ config, credential, signal }) =>
+      (await api(credential, `/pipelines/${config.pipelineId}/stages`, signal)).map((s) => ({
+        label: s.name,
+        value: s.id,
+      })),
+    owners: async ({ credential, search, cursor, signal }) => {
+      const page = await api(credential, `/owners?q=${search ?? ""}&after=${cursor ?? ""}`, signal);
+      return {
+        options: page.results.map((o) => ({
+          label: o.name,
+          value: o.id,
+          description: o.email,
+        })),
+        nextCursor: page.next ?? null,
+      };
+    },
+  },
+  run: ({ config }) => updateDeal(config),
+});
+```
+
+- A loader gets `{ config, path, credential, search?, cursor?, signal }` and returns a list of `{ label, value, description? }`, or one page: `{ options, nextCursor }`. `value` is a string or a number. At most `LOAD_OPTIONS_MAX` (1000) options of one call are kept.
+- `config` is the config in the editor, as the user typed it. It can be partial, and it is not checked against the schema. Values that are expressions are left out.
+- `credential` is the credential that the user chose on the node, as `run` gets it. OAuth2 tokens are fresh. The loader runs on the server, so the credential never goes to the browser. A loader that takes more than 20 seconds fails. The field shows the error, with credential values hidden.
+- The field meta (`LoadOptionsField`) works on `z.string()`, `z.number()`, and `z.array()` of them. A list lets the user pick more than one.
+  - `loadOptions`: the name of the loader.
+  - `dependsOn`: config paths that the loader reads. The editor loads again when one changes, and does not load while one is empty or an expression. `"a.b"` starts at the top of the config. `".b"` starts next to the field, in the same object or list item.
+  - `searchable`: the loader reads `search`, so the service searches. Without it, the editor searches in the loaded options.
+  - `urlPattern`: a regular expression with one group. When the user pastes text that matches (for example the address of the item), the editor keeps the group (the ID).
+- The user can always type a value or an expression instead. So old workflows that saved a typed ID still work, and `run` must accept any value.
+- A field can be at any depth: in a `z.object()` field or in the items of a `z.array(z.object())` field. `ctx.path` tells where the field is, for example `["lineItems", 2, "productId"]`. Read a value next to it with `configValue(ctx.config, dependsOnPath(".storeId", ctx.path))`.
+- The editor shows a `z.object()` field as a group of fields, and a `z.array(z.object())` field as a list of cards with an Add button. With `.meta({ ui: "collection" })` on the object, the user adds only the fields they need ("Add field").
+- Call `loadOptionsProblems(definition)` in the tests of your package. It finds a field that names no loader, a `dependsOn` key that is not in the config, and a bad `urlPattern`.
+- Community packages can use loaders too. They run in the process of the package.
+
 ## Option icons
 
 An option of a select can show an icon. Both fields are optional. `iconUrl` (a data URL, see `fileIcon`) wins over `icon` (a Hugeicons name, for example `Globe02Icon`).
@@ -152,7 +227,9 @@ An option of a select can show an icon. Both fields are optional. `iconUrl` (a d
 options: [{ value: "get", label: "Get", hint: "Read a row", icon: "Download01Icon" }];
 
 // A select in the config schema, by value, like `hints`
-z.enum(["get", "put"]).meta({ icons: { get: { icon: "Download01Icon" }, put: { iconUrl } } });
+z.enum(["get", "put"]).meta({
+  icons: { get: { icon: "Download01Icon" }, put: { iconUrl } },
+});
 ```
 
 The type is `ItemIcon`: `{ icon?: string; iconUrl?: string }`.
@@ -166,5 +243,6 @@ The type is `ItemIcon`: `{ icon?: string; iconUrl?: string }`.
 | 1.4      | Supply ports and supply nodes, nodes as agent tools (`usableAsTool`, `$fromAI`) |
 | 1.5      | Supplies for tool runs and supply nodes, run cache, `close()`, port `showWhen`  |
 | 1.6      | `kv`, a key-value store of the workflow for official packages                   |
+| 1.7      | `loadOptions`: field options that load from a service in the editor             |
 
 MIT license.

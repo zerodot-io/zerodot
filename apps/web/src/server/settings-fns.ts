@@ -268,6 +268,46 @@ export const listMcpToolsFn = createServerFn({ method: "POST" })
     }
   });
 
+// ---- Options of a node field that load from a service (node SDK 1.7) ----
+
+/**
+ * Runs an options loader of a node with the credential of the node, on the server. The
+ * credential never goes to the browser. Any member of the project can load options.
+ */
+export const loadNodeOptionsFn = createServerFn({ method: "POST" })
+  .validator(
+    slugInput.extend({
+      nodeType: z.string().min(1).max(200),
+      loader: z.string().min(1).max(200),
+      credentialId: z.string().uuid().nullable(),
+      config: z.record(z.string(), z.unknown()),
+      /** Where the field is in the config, for example ["lineItems", 2, "productId"]. */
+      path: z
+        .array(z.union([z.string().max(200), z.number().int().min(0)]))
+        .max(20)
+        .default([]),
+      search: z.string().max(500).optional(),
+      cursor: z.string().max(4000).optional(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    const ctx = await projectFor(data.projectSlug);
+    const { loadNodeOptions, openCredential, registry } = await import("@zerodot/nodes");
+    const credential = data.credentialId
+      ? await openCredential(ctx.scope.credentials, data.credentialId)
+      : null;
+    if (data.credentialId && !credential) throw new Error("The credential does not exist");
+    return loadNodeOptions(registry, {
+      nodeType: data.nodeType,
+      loader: data.loader,
+      config: data.config,
+      path: data.path,
+      credential: credential && { type: credential.type, data: credential.data },
+      search: data.search,
+      cursor: data.cursor,
+    });
+  });
+
 // ---- Project settings ----
 
 export const getSettingsFn = createServerFn({ method: "GET" })

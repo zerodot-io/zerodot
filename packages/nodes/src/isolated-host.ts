@@ -171,6 +171,10 @@ function nodeManifest(node) {
       typeof node.supply === "function" ||
       Array.isArray(node.supplyPorts),
     hasPoll: typeof node.poll === "function",
+    loadOptions:
+      node.loadOptions && typeof node.loadOptions === "object"
+        ? Object.keys(node.loadOptions).filter((name) => typeof node.loadOptions[name] === "function")
+        : [],
     hasListen: typeof node.listen === "function",
     webhook: webhook
       ? { activate: typeof webhook.activate === "function", deactivate: typeof webhook.deactivate === "function" }
@@ -231,6 +235,13 @@ async function call(message, signal) {
   }
   const node = nodes.get(message.type);
   if (!node) throw new Error("Unknown node type " + message.type);
+  if (message.method === "loadOptions") {
+    // The config in the editor can be partial, so it is not checked against the schema.
+    const loader = node.loadOptions && Object.hasOwn(node.loadOptions, ctx.loader) ? node.loadOptions[ctx.loader] : undefined;
+    if (typeof loader !== "function") throw new Error("Unknown options loader " + ctx.loader);
+    const { loader: _name, ...rest } = ctx;
+    return loader({ ...rest, signal });
+  }
   // zerodot checked the config with a copy of the schema. The real schema runs its transforms.
   const config = node.config.parse(ctx.config);
   const full = { ...ctx, config, signal };

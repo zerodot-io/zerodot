@@ -271,6 +271,54 @@ export type ListenHandle = {
 /** The most items one poll may return. A poll that returns more fails and the cursor stays. */
 export const POLL_MAX_ITEMS = 1000;
 
+/** Keys and list indexes from the top of a config to one value. */
+export type ConfigPath = (string | number)[];
+
+/** One choice of a field whose options load from a service (SDK 1.7). */
+export type LoadedOption = {
+  label: string;
+  value: string | number;
+  /** A line under the label. */
+  description?: string;
+};
+
+/** What an options loader gets when the editor opens a field (SDK 1.7). */
+export type LoadOptionsContext = {
+  /**
+   * The config in the editor, as the user typed it. It can be partial, and it is not checked
+   * against the schema. Values that are expressions are left out: they resolve only in a run.
+   */
+  config: Record<string, unknown>;
+  /**
+   * Where the field is in the config, for example `["stageId"]`, or `["lineItems", 2,
+   * "productId"]` for a field of a list item. Read a value next to the field with
+   * `configValue(config, dependsOnPath(".pipelineId", path))`.
+   */
+  path: ConfigPath;
+  /** The credential that the node uses, decrypted (OAuth2 tokens are fresh), as in `run`. */
+  credential: ResolvedCredential | null;
+  /** The text that the user typed in the search box. Only for a field with `searchable: true`. */
+  search?: string;
+  /** The `nextCursor` of the page before. Not set for the first page. */
+  cursor?: string;
+  signal: AbortSignal;
+};
+
+/**
+ * What an options loader returns: a list, or one page of a list. With `nextCursor`, the editor
+ * shows "Load more" and calls the loader again with `cursor`.
+ */
+export type LoadOptionsResult =
+  | LoadedOption[]
+  | { options: LoadedOption[]; nextCursor?: string | null };
+
+export type OptionsLoader = (
+  ctx: LoadOptionsContext,
+) => Promise<LoadOptionsResult> | LoadOptionsResult;
+
+/** The most options one call of a loader may return. More are cut off. */
+export const LOAD_OPTIONS_MAX = 1000;
+
 export type NodeDefinition<Schema extends z.ZodType = z.ZodType> = {
   type: string;
   label: string;
@@ -383,6 +431,12 @@ export type NodeDefinition<Schema extends z.ZodType = z.ZodType> = {
    * the config values that use `$fromAI`. Default: true for an "integration" node.
    */
   usableAsTool?: boolean;
+  /**
+   * Functions that load the options of a field from a service while the user edits the node, by
+   * name (SDK 1.7). A field names its loader with `.meta({ loadOptions: "getOwners" })`. The
+   * editor still takes a typed value or an expression, so the run must accept any value.
+   */
+  loadOptions?: Record<string, OptionsLoader>;
   // Method syntax keeps parameter bivariance, so a typed node fits the registry type.
   /**
    * Builds the value of a supply node. The engine builds it one time for the run when the config
