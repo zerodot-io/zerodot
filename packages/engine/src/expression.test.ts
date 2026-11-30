@@ -181,6 +181,12 @@ describe("n8n expression names", () => {
     assert.equal(evaluateExpression("$execution.id", scope), "run-1");
   });
 
+  it("drops the n8n = marker before an expression", () => {
+    assert.equal(resolveTemplate("={{ $json.quotes[0].author }}", scope), "Ann");
+    assert.equal(resolveTemplate("=Hi {{ $json.quotes[0].author }}", scope), "Hi Ann");
+    assert.equal(resolveTemplate("=5", scope), "=5");
+  });
+
   it("keeps the zerodot forms as they are", () => {
     assert.equal(n8nToNative('$node["A"].data.x + $input.a'), '$node["A"].data.x + $input.a');
   });
