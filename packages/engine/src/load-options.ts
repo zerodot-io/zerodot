@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { z } from "zod";
 import {
+  type ConfigPath,
   LOAD_OPTIONS_MAX,
   type LoadedOption,
   type LoadOptionsResult,
@@ -15,7 +16,10 @@ import {
 export type LoadOptionsField = {
   /** The name of the loader in `loadOptions` of the node. */
   loadOptions: string;
-  /** Top-level config keys that the loader reads. The editor loads again when one changes. */
+  /**
+   * Config paths that the loader reads. The editor loads again when one changes. "a.b" starts
+   * at the top of the config; ".b" starts next to the field (the same object or list item).
+   */
   dependsOn?: string[];
   /**
    * The loader reads `ctx.search`, so the service searches. Without it, the editor searches in
@@ -68,6 +72,7 @@ export function normalizeLoadedOptions(result: LoadOptionsResult | unknown): Loa
 
 type JsonProp = {
   type?: unknown;
+  properties?: Record<string, JsonProp>;
   items?: JsonProp;
   loadOptions?: unknown;
   dependsOn?: unknown;
@@ -75,16 +80,61 @@ type JsonProp = {
   anyOf?: JsonProp[];
 };
 
-/** The meta of a field, also when the field is optional or nullable (an `anyOf`). */
-function loadMetaOf(prop: JsonProp): JsonProp | undefined {
-  if (prop.loadOptions !== undefined) return prop;
-  return prop.anyOf?.find((one) => one.loadOptions !== undefined);
+/**
+ * The path of a `dependsOn` entry, for the field at `fieldPath`. A dotted path ("a.b") starts at
+ * the top of the config. A path that starts with "." starts next to the field: in the same
+ * object or the same list item. A part that is a whole number is a list index.
+ */
+export function dependsOnPath(dependsOn: string, fieldPath: ConfigPath): ConfigPath {
+  const relative = dependsOn.startsWith(".");
+  const parts = (relative ? dependsOn.slice(1) : dependsOn)
+    .split(".")
+    .filter((part) => part !== "")
+    .map((part) => (/^\d+$/.test(part) ? Number(part) : part));
+  return relative ? [...fieldPath.slice(0, -1), ...parts] : parts;
+}
+
+/** The value at `path` in a config, or undefined. */
+export function configValue(config: unknown, path: ConfigPath): unknown {
+  let current: unknown = config;
+  for (const part of path) {
+    if (current === null || typeof current !== "object") return undefined;
+    current = (current as Record<string | number, unknown>)[part];
+  }
+  return current;
+}
+
+/** The field itself, without the `anyOf` of an optional or nullable field. */
+function fieldOf(prop: JsonProp): JsonProp {
+  if (prop.anyOf === undefined) return prop;
+  const real = prop.anyOf.find((one) => one.type !== "null") ?? prop;
+  return { ...real, ...prop, anyOf: undefined };
+}
+
+/** The properties of an object field, or of the items of a list of objects. */
+function childrenOf(prop: JsonProp): Record<string, JsonProp> | undefined {
+  const field = fieldOf(prop);
+  if (field.properties) return field.properties;
+  const items = field.items && fieldOf(field.items);
+  return items?.properties;
+}
+
+/** True when the schema has a field at this path (list indexes are skipped). */
+function schemaHas(properties: Record<string, JsonProp>, path: ConfigPath): boolean {
+  let level: Record<string, JsonProp> | undefined = properties;
+  const keys = path.filter((part): part is string => typeof part === "string");
+  for (const [index, key] of keys.entries()) {
+    const prop: JsonProp | undefined = level?.[key];
+    if (!prop) return false;
+    if (index < keys.length - 1) level = childrenOf(prop);
+  }
+  return keys.length > 0;
 }
 
 /**
- * Problems of the field meta for options loaders: a name with no loader, a `dependsOn` key that
- * is not in the config, or a `urlPattern` that is not a valid regular expression. Empty when it
- * is fine. Call it in the tests of a node package.
+ * Problems of the field meta for options loaders, at any depth: a name with no loader, a
+ * `dependsOn` path that is not in the config, or a `urlPattern` that is not a valid regular
+ * expression. Empty when it is fine. Call it in the tests of a node package.
  */
 export function loadOptionsProblems(
   definition: Pick<NodeDefinition, "type" | "config" | "loadOptions">,
@@ -97,36 +147,42 @@ export function loadOptionsProblems(
   } catch {
     return [];
   }
-  const properties = schema.properties ?? {};
+  const root = schema.properties ?? {};
+  const loaders = definition.loadOptions ?? {};
   const problems: string[] = [];
-  for (const [key, prop] of Object.entries(properties)) {
-    const meta = loadMetaOf(prop);
-    if (!meta) continue;
-    const at = `${definition.type}: field "${key}"`;
-    const loaders = definition.loadOptions ?? {};
-    if (typeof meta.loadOptions !== "string" || !Object.hasOwn(loaders, meta.loadOptions)) {
-      problems.push(
-        `${at} names the options loader "${String(meta.loadOptions)}", which the node does not have`,
-      );
-    }
-    if (meta.dependsOn !== undefined) {
-      const keys = Array.isArray(meta.dependsOn) ? meta.dependsOn : [meta.dependsOn];
-      for (const other of keys) {
-        if (typeof other !== "string" || !(other in properties)) {
-          problems.push(`${at} depends on "${String(other)}", which is not in the config`);
+  const check = (properties: Record<string, JsonProp>, prefix: string[]) => {
+    for (const [key, raw] of Object.entries(properties)) {
+      const prop = fieldOf(raw);
+      const path = [...prefix, key];
+      const children = childrenOf(prop);
+      if (children) check(children, path);
+      if (prop.loadOptions === undefined) continue;
+      const at = `${definition.type}: field "${path.join(".")}"`;
+      if (typeof prop.loadOptions !== "string" || !Object.hasOwn(loaders, prop.loadOptions)) {
+        problems.push(
+          `${at} names the options loader "${String(prop.loadOptions)}", which the node does not have`,
+        );
+      }
+      if (prop.dependsOn !== undefined) {
+        const entries = Array.isArray(prop.dependsOn) ? prop.dependsOn : [prop.dependsOn];
+        for (const other of entries) {
+          if (typeof other !== "string" || !schemaHas(root, dependsOnPath(other, path))) {
+            problems.push(`${at} depends on "${String(other)}", which is not in the config`);
+          }
+        }
+      }
+      if (prop.urlPattern !== undefined) {
+        try {
+          new RegExp(String(prop.urlPattern));
+        } catch {
+          problems.push(`${at} has a urlPattern that is not a valid regular expression`);
         }
       }
     }
-    if (meta.urlPattern !== undefined) {
-      try {
-        new RegExp(String(meta.urlPattern));
-      } catch {
-        problems.push(`${at} has a urlPattern that is not a valid regular expression`);
-      }
-    }
-  }
-  for (const name of Object.keys(definition.loadOptions ?? {})) {
-    if (typeof definition.loadOptions?.[name] !== "function") {
+  };
+  check(root, []);
+  for (const name of Object.keys(loaders)) {
+    if (typeof loaders[name] !== "function") {
       problems.push(`${definition.type}: the options loader "${name}" is not a function`);
     }
   }
@@ -147,18 +203,34 @@ export function idFromText(text: string, urlPattern: string | undefined): string
   }
 }
 
-/** Config values that a loader may read: values that are expressions are left out. */
+const hasExpression = (value: unknown) => typeof value === "string" && value.includes("{{");
+
+/**
+ * Config values that a loader may read, at any depth: values that are expressions are left out.
+ * A list of plain values with an expression in it is left out. A list of objects keeps its
+ * indexes, so `ctx.path` still points at the right item.
+ */
 export function plainConfigValues(config: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(config)) {
-    if (typeof value === "string" && value.includes("{{")) continue;
-    if (
-      Array.isArray(value) &&
-      value.some((one) => typeof one === "string" && one.includes("{{"))
-    ) {
-      continue;
-    }
-    out[key] = value;
+    const plain = plainValue(value);
+    if (plain !== undefined) out[key] = plain;
   }
   return out;
+}
+
+function plainValue(value: unknown): unknown {
+  if (hasExpression(value)) return undefined;
+  if (Array.isArray(value)) {
+    if (value.some(hasExpression)) return undefined;
+    return value.map((item) =>
+      item !== null && typeof item === "object" && !Array.isArray(item)
+        ? plainConfigValues(item as Record<string, unknown>)
+        : item,
+    );
+  }
+  if (value !== null && typeof value === "object") {
+    return plainConfigValues(value as Record<string, unknown>);
+  }
+  return value;
 }

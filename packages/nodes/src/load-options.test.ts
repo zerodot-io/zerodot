@@ -46,12 +46,14 @@ describe("loadNodeOptions", () => {
       config: { pipelineId: "p1", stageId: "{{ $input.stage }}" },
       credential,
       search: "  sal ",
+      path: ["pipelineId"],
     });
     assert.deepEqual(page, { options: [{ label: "Sales", value: "p1" }], nextCursor: null });
     assert.deepEqual(seen[0]?.config, { pipelineId: "p1" });
     assert.equal(seen[0]?.search, "sal");
     assert.equal(seen[0]?.cursor, undefined);
     assert.deepEqual(seen[0]?.credential, credential);
+    assert.deepEqual(seen[0]?.path, ["pipelineId"]);
   });
 
   it("gives the values of other fields", async () => {

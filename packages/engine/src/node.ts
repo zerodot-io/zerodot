@@ -271,6 +271,9 @@ export type ListenHandle = {
 /** The most items one poll may return. A poll that returns more fails and the cursor stays. */
 export const POLL_MAX_ITEMS = 1000;
 
+/** Keys and list indexes from the top of a config to one value. */
+export type ConfigPath = (string | number)[];
+
 /** One choice of a field whose options load from a service (SDK 1.7). */
 export type LoadedOption = {
   label: string;
@@ -286,6 +289,12 @@ export type LoadOptionsContext = {
    * against the schema. Values that are expressions are left out: they resolve only in a run.
    */
   config: Record<string, unknown>;
+  /**
+   * Where the field is in the config, for example `["stageId"]`, or `["lineItems", 2,
+   * "productId"]` for a field of a list item. Read a value next to the field with
+   * `configValue(config, dependsOnPath(".pipelineId", path))`.
+   */
+  path: ConfigPath;
   /** The credential that the node uses, decrypted (OAuth2 tokens are fresh), as in `run`. */
   credential: ResolvedCredential | null;
   /** The text that the user typed in the search box. Only for a field with `searchable: true`. */

@@ -2,7 +2,14 @@
 
 import { ArrowDown01Icon, Cancel01Icon, RefreshIcon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { idFromText, type LoadedOption, type LoadedOptionsPage } from "@zerodot/engine";
+import {
+  type ConfigPath,
+  configValue,
+  dependsOnPath,
+  idFromText,
+  type LoadedOption,
+  type LoadedOptionsPage,
+} from "@zerodot/engine";
 import { Button, cn, Input, Popover, PopoverContent, PopoverTrigger, Spinner } from "@zerodot/ui";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ExpressionInput } from "./expression-input";
@@ -11,6 +18,7 @@ import { ExpressionInput } from "./expression-input";
 export type OptionsLoad = (input: {
   loader: string;
   config: Record<string, unknown>;
+  path: ConfigPath;
   search?: string;
   cursor?: string;
 }) => Promise<LoadedOptionsPage>;
@@ -57,6 +65,8 @@ type Props = {
   value: unknown;
   /** The whole config of the node. The loader reads the values that it depends on. */
   config: Record<string, unknown>;
+  /** Where the field is in the config. */
+  path: ConfigPath;
   multiple: boolean;
   /** The field holds numbers. A typed number is saved as a number. */
   numeric: boolean;
@@ -70,14 +80,19 @@ type Props = {
  */
 export function OptionsField(props: Props) {
   const source = useContext(OptionsLoadContext);
-  const { meta, config, multiple } = props;
+  const { meta, config, multiple, path } = props;
   const deps = dependsOnOf(meta);
-  const depValues = deps.map((key) => config[key]);
+  const depValues = deps.map((dep) => configValue(config, dependsOnPath(dep, path)));
   // A loader cannot read an expression. It resolves only in a run.
-  const blocked = deps.filter(
-    (key) => isExpression(config[key]) || config[key] === undefined || config[key] === "",
-  );
-  const baseKey = source ? `${source.key}|${meta.loadOptions}|${JSON.stringify(depValues)}` : "";
+  const blocked = deps.filter((_, index) => {
+    const one = depValues[index];
+    return isExpression(one) || one === undefined || one === "";
+  });
+  const baseKey = source
+    ? `${source.key}|${meta.loadOptions}|${JSON.stringify(path)}|${JSON.stringify(depValues)}`
+    : "";
+  const pathRef = useRef(path);
+  pathRef.current = path;
 
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -104,6 +119,7 @@ export function OptionsField(props: Props) {
         source.load({
           loader: meta.loadOptions,
           config: configRef.current,
+          path: pathRef.current,
           search: remoteSearch || undefined,
           cursor: options.cursor,
         });
@@ -203,7 +219,9 @@ export function OptionsField(props: Props) {
       </div>
       <div className="flex max-h-72 flex-col overflow-y-auto">
         {blocked.length > 0 ? (
-          <p className="p-2 text-muted-foreground">Set {blocked.join(", ")} first.</p>
+          <p className="p-2 text-muted-foreground">
+            Set {blocked.map((dep) => dep.replace(/^\./, "")).join(", ")} first.
+          </p>
         ) : error ? (
           <p className="p-2 text-destructive">{error}</p>
         ) : loading && options.length === 0 ? (

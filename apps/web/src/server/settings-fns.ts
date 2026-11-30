@@ -281,6 +281,11 @@ export const loadNodeOptionsFn = createServerFn({ method: "POST" })
       loader: z.string().min(1).max(200),
       credentialId: z.string().uuid().nullable(),
       config: z.record(z.string(), z.unknown()),
+      /** Where the field is in the config, for example ["lineItems", 2, "productId"]. */
+      path: z
+        .array(z.union([z.string().max(200), z.number().int().min(0)]))
+        .max(20)
+        .default([]),
       search: z.string().max(500).optional(),
       cursor: z.string().max(4000).optional(),
     }),
@@ -296,6 +301,7 @@ export const loadNodeOptionsFn = createServerFn({ method: "POST" })
       nodeType: data.nodeType,
       loader: data.loader,
       config: data.config,
+      path: data.path,
       credential: credential && { type: credential.type, data: credential.data },
       search: data.search,
       cursor: data.cursor,

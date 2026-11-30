@@ -2,9 +2,16 @@
 
 import { ArrowDown01Icon, Cancel01Icon, PlusSignIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { type FieldSpec, type ItemIcon, isVisible, type ShowRules } from "@zerodot/engine";
+import {
+  type ConfigPath,
+  type FieldSpec,
+  type ItemIcon,
+  isVisible,
+  type ShowRules,
+} from "@zerodot/engine";
 import {
   Button,
+  cn,
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
@@ -229,6 +236,11 @@ type Props = {
   schema: unknown;
   value: Record<string, unknown>;
   onChange: (next: Record<string, unknown>) => void;
+  /** For a nested form: where its object is in the config, and the whole config. */
+  path?: ConfigPath;
+  root?: Record<string, unknown>;
+  /** Every field shows under "Options", after the user adds it (a group of optional fields). */
+  allOptions?: boolean;
 };
 
 function AnyField({ value, onChange }: { value: unknown; onChange: (v: unknown) => void }) {
@@ -261,8 +273,12 @@ export function SchemaForm({
   tables = [],
   workflows = [],
   defaultTimezone = "UTC",
+  path = [],
+  root,
+  allOptions = false,
 }: Props) {
   const properties = (schema as JsonSchema).properties ?? {};
+  const isOption = (prop: JsonSchema) => allOptions || prop.option === true;
   // An option that the user added and left empty is not in the value yet.
   const [added, setAdded] = useState<string[]>([]);
   const set = (key: string, next: unknown) => {
@@ -280,11 +296,22 @@ export function SchemaForm({
   }
   const visible = (prop: JsonSchema) =>
     isVisible(prop, (other) => value[other] ?? properties[other]?.default);
+  const config = root ?? withDefaults;
+  // A nested form passes the same pickers on.
+  const nested = (props: Pick<Props, "schema" | "value" | "onChange" | "path" | "allOptions">) => (
+    <SchemaForm
+      {...props}
+      root={config}
+      tables={tables}
+      workflows={workflows}
+      defaultTimezone={defaultTimezone}
+    />
+  );
 
   const field = (key: string, prop: JsonSchema, onRemove?: () => void) => {
     const current = value[key];
     const type = typeOf(prop);
-    const id = `field-${key}`;
+    const id = `field-${[...path, key].join("-")}`;
     let control: React.ReactNode;
     const itemType = prop.items ? typeOf(prop.items) : undefined;
     const scalar = (one: string | undefined) =>
@@ -299,12 +326,75 @@ export function SchemaForm({
           id={id}
           meta={{ ...prop, loadOptions }}
           value={current}
-          config={withDefaults}
+          config={config}
+          path={[...path, key]}
           multiple={type === "array"}
           numeric={type === "array" ? itemType !== "string" : type !== "string"}
           placeholder={prop.placeholder}
           onChange={(next) => set(key, next)}
         />
+      );
+    } else if (
+      type === "object" &&
+      (prop.ui === undefined || prop.ui === "collection") &&
+      Object.keys(prop.properties ?? {}).length > 0 &&
+      (current === undefined || isRecord(current))
+    ) {
+      control = (
+        <div className="rounded-lg border p-3">
+          {nested({
+            schema: prop,
+            value: isRecord(current) ? current : {},
+            onChange: (next) => set(key, Object.keys(next).length > 0 ? next : undefined),
+            path: [...path, key],
+            allOptions: prop.ui === "collection",
+          })}
+        </div>
+      );
+    } else if (
+      type === "array" &&
+      prop.ui === undefined &&
+      prop.items &&
+      Object.keys(prop.items.properties ?? {}).length > 0 &&
+      (current === undefined || (Array.isArray(current) && current.every(isRecord)))
+    ) {
+      const items = (Array.isArray(current) ? current : []) as Record<string, unknown>[];
+      const itemSchema = prop.items;
+      const name = prop.title ?? key;
+      const write = (next: Record<string, unknown>[]) =>
+        set(key, next.length > 0 ? next : undefined);
+      control = (
+        <div className="flex flex-col gap-3">
+          {items.map((item, index) => (
+            // Items have no id. The index is the key, as in the saved config.
+            // biome-ignore lint/suspicious/noArrayIndexKey: see above
+            <div key={index} className="flex flex-col gap-3 rounded-lg border p-3">
+              <div className="flex items-center justify-between">
+                <span className="font-medium">
+                  {name} {index + 1}
+                </span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${name} ${index + 1}`}
+                  onClick={() => write(items.filter((_, i) => i !== index))}
+                  className="text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  <HugeiconsIcon icon={Cancel01Icon} className="size-4" />
+                </button>
+              </div>
+              {nested({
+                schema: itemSchema,
+                value: item,
+                onChange: (next) => write(items.map((old, i) => (i === index ? next : old))),
+                path: [...path, key, index],
+              })}
+            </div>
+          ))}
+          <Button variant="outline" className="w-fit" onClick={() => write([...items, {}])}>
+            <HugeiconsIcon icon={PlusSignIcon} className="size-4" />
+            Add {name}
+          </Button>
+        </div>
       );
     } else if (
       prop.ui === "field-collection" &&
@@ -614,8 +704,8 @@ export function SchemaForm({
   const entries = Object.entries(properties).filter(
     ([, prop]) => prop.ui !== "hidden" && visible(prop),
   );
-  const main = entries.filter(([, prop]) => !prop.option);
-  const optionEntries = entries.filter(([, prop]) => prop.option);
+  const main = entries.filter(([, prop]) => !isOption(prop));
+  const optionEntries = entries.filter(([, prop]) => isOption(prop));
   const isActive = ([key]: [string, JsonSchema]) => value[key] !== undefined || added.includes(key);
   const active = optionEntries.filter(isActive);
   const available = optionEntries.filter((entry) => !isActive(entry));
@@ -629,8 +719,8 @@ export function SchemaForm({
         </Fragment>
       ))}
       {optionEntries.length > 0 && (
-        <div className="flex flex-col gap-5 border-t pt-5">
-          <span className="font-medium">Options</span>
+        <div className={cn("flex flex-col gap-5", main.length > 0 && "border-t pt-5")}>
+          {!allOptions && <span className="font-medium">Options</span>}
           {active.map(([key, prop]) =>
             field(key, prop, () => {
               setAdded((keys) => keys.filter((k) => k !== key));
@@ -641,7 +731,7 @@ export function SchemaForm({
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="outline" className="w-fit" />}>
                 <HugeiconsIcon icon={PlusSignIcon} className="size-4" />
-                Add option
+                {allOptions ? "Add field" : "Add option"}
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">
                 {available.map(([key, prop]) => (

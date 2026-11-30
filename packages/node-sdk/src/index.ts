@@ -3,10 +3,13 @@
 
 export {
   type BinaryData,
+  type ConfigPath,
   type CredentialTypeDefinition,
   canBeTool,
+  configValue,
   defineNode,
   defineSupplyNode,
+  dependsOnPath,
   type FieldSpec,
   FORM_FIELD_TYPES,
   FROM_AI_TYPES,

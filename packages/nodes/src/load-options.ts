@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
+  type ConfigPath,
   type LoadedOptionsPage,
   type NodeRegistry,
   normalizeLoadedOptions,
@@ -15,6 +16,8 @@ export type LoadNodeOptionsInput = {
   /** The name of the loader in `loadOptions` of the node. */
   loader: string;
   config: Record<string, unknown>;
+  /** Where the field is in the config. Default: the top level, with no key. */
+  path?: ConfigPath;
   /** The credential of the node, already opened (see `openCredential`). */
   credential: ResolvedCredential | null;
   search?: string;
@@ -63,6 +66,7 @@ export async function loadNodeOptions(
       Promise.resolve(
         loader({
           config: plainConfigValues(input.config),
+          path: input.path ?? [],
           credential: input.credential,
           search: input.search?.trim() ? input.search.trim() : undefined,
           cursor: input.cursor || undefined,

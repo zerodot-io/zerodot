@@ -204,15 +204,17 @@ defineNode({
 });
 ```
 
-- A loader gets `{ config, credential, search?, cursor?, signal }` and returns a list of `{ label, value, description? }`, or one page: `{ options, nextCursor }`. `value` is a string or a number. At most `LOAD_OPTIONS_MAX` (1000) options of one call are kept.
+- A loader gets `{ config, path, credential, search?, cursor?, signal }` and returns a list of `{ label, value, description? }`, or one page: `{ options, nextCursor }`. `value` is a string or a number. At most `LOAD_OPTIONS_MAX` (1000) options of one call are kept.
 - `config` is the config in the editor, as the user typed it. It can be partial, and it is not checked against the schema. Values that are expressions are left out.
 - `credential` is the credential that the user chose on the node, as `run` gets it. OAuth2 tokens are fresh. The loader runs on the server, so the credential never goes to the browser. A loader that takes more than 20 seconds fails. The field shows the error, with credential values hidden.
 - The field meta (`LoadOptionsField`) works on `z.string()`, `z.number()`, and `z.array()` of them. A list lets the user pick more than one.
   - `loadOptions`: the name of the loader.
-  - `dependsOn`: config keys that the loader reads. The editor loads again when one changes, and does not load while one is empty or an expression.
+  - `dependsOn`: config paths that the loader reads. The editor loads again when one changes, and does not load while one is empty or an expression. `"a.b"` starts at the top of the config. `".b"` starts next to the field, in the same object or list item.
   - `searchable`: the loader reads `search`, so the service searches. Without it, the editor searches in the loaded options.
   - `urlPattern`: a regular expression with one group. When the user pastes text that matches (for example the address of the item), the editor keeps the group (the ID).
 - The user can always type a value or an expression instead. So old workflows that saved a typed ID still work, and `run` must accept any value.
+- A field can be at any depth: in a `z.object()` field or in the items of a `z.array(z.object())` field. `ctx.path` tells where the field is, for example `["lineItems", 2, "productId"]`. Read a value next to it with `configValue(ctx.config, dependsOnPath(".storeId", ctx.path))`.
+- The editor shows a `z.object()` field as a group of fields, and a `z.array(z.object())` field as a list of cards with an Add button. With `.meta({ ui: "collection" })` on the object, the user adds only the fields they need ("Add field").
 - Call `loadOptionsProblems(definition)` in the tests of your package. It finds a field that names no loader, a `dependsOn` key that is not in the config, and a bad `urlPattern`.
 - Community packages can use loaders too. They run in the process of the package.
 

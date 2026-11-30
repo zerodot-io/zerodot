@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { z } from "zod";
 import {
+  configValue,
+  dependsOnPath,
   idFromText,
   loadOptionsProblems,
   normalizeLoadedOptions,
@@ -93,6 +95,46 @@ describe("loadOptionsProblems", () => {
   });
 });
 
+describe("nested fields", () => {
+  const config = z.object({
+    pipelineId: z.string().meta({ loadOptions: "pipelines" }),
+    additionalFields: z
+      .object({
+        ownerId: z.string().meta({ loadOptions: "owners", dependsOn: ["pipelineId"] }),
+        stageId: z.string().meta({ loadOptions: "stages", dependsOn: [".pipelineId"] }),
+        pipelineId: z.string(),
+      })
+      .partial()
+      .optional(),
+    lineItems: z.array(
+      z.object({
+        storeId: z.string(),
+        productId: z.string().meta({ loadOptions: "products", dependsOn: [".storeId"] }),
+        bad: z.string().meta({ loadOptions: "missing", dependsOn: [".nope", "lineItems.storeId"] }),
+      }),
+    ),
+  });
+
+  it("checks loaders and paths at any depth", () => {
+    const none = (): [] => [];
+    const loaders = { pipelines: none, owners: none, stages: none, products: none };
+    assert.deepEqual(loadOptionsProblems(node(config, loaders)), [
+      'test.node: field "lineItems.bad" names the options loader "missing", which the node does not have',
+      'test.node: field "lineItems.bad" depends on ".nope", which is not in the config',
+    ]);
+  });
+
+  it("finds the value of a dependsOn path", () => {
+    const value = { pipelineId: "p", lineItems: [{ storeId: "a" }, { storeId: "b" }] };
+    const field = ["lineItems", 1, "productId"];
+    assert.deepEqual(dependsOnPath(".storeId", field), ["lineItems", 1, "storeId"]);
+    assert.equal(configValue(value, dependsOnPath(".storeId", field)), "b");
+    assert.equal(configValue(value, dependsOnPath("pipelineId", field)), "p");
+    assert.equal(configValue(value, dependsOnPath("lineItems.0.storeId", field)), "a");
+    assert.equal(configValue(value, ["missing", 3]), undefined);
+  });
+});
+
 describe("idFromText", () => {
   it("keeps the group when the text matches", () => {
     const pattern = "app\\.hubspot\\.com/contacts/\\d+/record/0-1/(\\d+)";
@@ -108,6 +150,10 @@ describe("plainConfigValues", () => {
     assert.deepEqual(
       plainConfigValues({ a: "1", b: "{{ $input.x }}", c: 2, d: ["x", "{{ 1 }}"], e: ["y"] }),
       { a: "1", c: 2, e: ["y"] },
+    );
+    assert.deepEqual(
+      plainConfigValues({ o: { a: "{{ x }}", b: 1 }, l: [{ a: "{{ x }}", b: 2 }, { b: 3 }] }),
+      { o: { b: 1 }, l: [{ b: 2 }, { b: 3 }] },
     );
   });
 });
