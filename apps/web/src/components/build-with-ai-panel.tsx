@@ -20,7 +20,6 @@ import { Link } from "@tanstack/react-router";
 import type { AiChatThreadSummary } from "@zerodot/db";
 import type { AvailableAiModel } from "@zerodot/server/ai-providers";
 import {
-  Badge,
   Button,
   Drawer,
   DrawerContent,
@@ -70,6 +69,7 @@ import { formatAge } from "../lib/admin-format";
 import { deriveThreadTitle, readActiveThreadId, saveActiveThreadId } from "../lib/ai-chat-history";
 import { m } from "../lib/i18n";
 import { createApiKeyFn, getMcpUrlFn } from "../server/api-key-fns";
+import { listWorkflowsFn } from "../server/fns";
 import {
   deleteAiChatThreadFn,
   getAiChatThreadFn,
@@ -443,6 +443,12 @@ function AiChatPane({
   const [models, setModels] = useState<AvailableAiModel[] | null>(null);
   const [selectedModel, setSelectedModel] = useState<string>("");
   const [input, setInput] = useState("");
+  const [workflows, setWorkflows] = useState<Array<{ id: string; name: string; active: boolean }>>(
+    [],
+  );
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerQuery, setPickerQuery] = useState("");
+  const [pickerIndex, setPickerIndex] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const stickToBottom = useRef(true);
@@ -470,6 +476,12 @@ function AiChatPane({
   }, [loadModels]);
 
   useEffect(() => {
+    listWorkflowsFn({ data: { projectSlug } })
+      .then((list) => setWorkflows(list.map((w) => ({ id: w.id, name: w.name, active: w.active }))))
+      .catch(() => setWorkflows([]));
+  }, [projectSlug]);
+
+  useEffect(() => {
     if (focusTick > 0) inputRef.current?.focus();
   }, [focusTick]);
 
@@ -495,6 +507,30 @@ function AiChatPane({
   });
 
   const isBusy = status === "submitted" || status === "streaming";
+
+  const filteredWorkflows = useMemo(() => {
+    const q = pickerQuery.trim().toLowerCase();
+    const list = q ? workflows.filter((w) => w.name.toLowerCase().includes(q)) : workflows;
+    return list.slice(0, 8);
+  }, [workflows, pickerQuery]);
+
+  function onInputChange(value: string) {
+    setInput(value);
+    const match = value.match(/@([^\\s]*)$/);
+    if (match) {
+      setPickerQuery(match[1] ?? "");
+      setPickerOpen(true);
+      setPickerIndex(0);
+    } else {
+      setPickerOpen(false);
+    }
+  }
+
+  function insertWorkflow(wf: { id: string; name: string }) {
+    setInput((prev) => prev.replace(/@[^\\s]*$/, `@${wf.name} `));
+    setPickerOpen(false);
+    inputRef.current?.focus();
+  }
 
   // Stop button: stop listening AND cancel the detached server-side turn (not just abort the local fetch).
   const handleStop = useCallback(async () => {
@@ -562,6 +598,29 @@ function AiChatPane({
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (pickerOpen && filteredWorkflows.length > 0) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setPickerIndex((i) => Math.min(i + 1, filteredWorkflows.length - 1));
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setPickerIndex((i) => Math.max(i - 1, 0));
+        return;
+      }
+      if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+        event.preventDefault();
+        const selected = filteredWorkflows[pickerIndex];
+        if (selected) insertWorkflow(selected);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setPickerOpen(false);
+        return;
+      }
+    }
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       submit(input);
@@ -714,9 +773,26 @@ function AiChatPane({
           event.preventDefault();
           submit(input);
         }}
-        className="border-t p-3"
+        className="relative border-t p-3"
       >
-        <InputGroup variant="outline" className="rounded-xl">
+        {pickerOpen && filteredWorkflows.length > 0 && (
+          <div className="absolute bottom-full left-3 right-3 z-30 mb-1 max-h-48 overflow-y-auto rounded-lg border bg-popover p-1 shadow-md">
+            {filteredWorkflows.map((wf, idx) => (
+              <button
+                key={wf.id}
+                type="button"
+                onClick={() => insertWorkflow(wf)}
+                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs ${
+                  idx === pickerIndex ? "bg-muted" : "hover:bg-muted/60"
+                }`}
+              >
+                <span className="truncate font-medium">{wf.name}</span>
+                {wf.active && <span className="text-[10px] text-emerald-600">active</span>}
+              </button>
+            ))}
+          </div>
+        )}
+        <InputGroup variant="subtle" className="rounded-xl">
           <InputGroupTextarea
             ref={inputRef}
             value={input}
@@ -724,7 +800,7 @@ function AiChatPane({
             placeholder={m.buildai_placeholder()}
             className="max-h-36 min-h-11! resize-none text-sm"
             onKeyDown={onKeyDown}
-            onChange={(event) => setInput(event.target.value)}
+            onChange={(event) => onInputChange(event.target.value)}
           />
           <InputGroupAddon align="block-end" className="justify-between gap-2 pt-1">
             <Select value={selectedModel} onValueChange={onSelectModel} disabled={!hasModels}>
@@ -1013,11 +1089,7 @@ export function BuildWithAiPanel({
             aria-label="AI"
           />
           <span className="truncate text-sm font-semibold">{m.buildai_title()}</span>
-          {workflowId && (
-            <Badge variant="outline" className="hidden font-mono text-[10px] sm:inline-flex">
-              {workflowId.slice(0, 8)}
-            </Badge>
-          )}
+          {null}
         </div>
         <div className="flex items-center gap-1">
           <Tabs value={tab} onValueChange={(v) => onTabChange(v as BuildWithAiTab)}>
