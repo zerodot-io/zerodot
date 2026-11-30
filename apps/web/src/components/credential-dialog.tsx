@@ -25,6 +25,7 @@ import {
   SelectValue,
 } from "@zerodot/ui";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { fieldLabel } from "../lib/field-label";
 import { catalogByType } from "../lib/flow";
 import { m } from "../lib/i18n";
 import {
@@ -67,25 +68,6 @@ type Props = {
   /** Shows a Delete button. Called after the credential is gone. */
   onDeleted?: (id: string) => void;
 };
-
-const ACRONYMS: Record<string, string> = {
-  url: "URL",
-  id: "ID",
-  api: "API",
-  ssl: "SSL",
-  tls: "TLS",
-};
-
-/** "accessToken" gives m.credentials_access_token(). "baseUrl" gives "Base URL". */
-function humanize(name: string): string {
-  const words = name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").split(" ");
-  return words
-    .map(
-      (w, i) =>
-        ACRONYMS[w.toLowerCase()] ?? (i === 0 ? w[0]?.toUpperCase() + w.slice(1) : w.toLowerCase()),
-    )
-    .join(" ");
-}
 
 type TestState = "idle" | "testing" | "ok" | "unsupported" | { failed: string };
 
@@ -277,7 +259,8 @@ export function CredentialDialog({
   );
   const picking = type === "";
 
-  const labelOf = (name: string) => schema?.properties?.[name]?.title ?? humanize(name);
+  const labelOf = (name: string) =>
+    schema?.properties?.[name]?.title ?? fieldLabel(name, { sentence: true });
 
   const field = (name: string) => {
     const spec = schema?.properties?.[name];

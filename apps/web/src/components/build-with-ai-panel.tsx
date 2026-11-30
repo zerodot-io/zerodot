@@ -154,6 +154,50 @@ function saveSelectedModel(projectSlug: string, value: string) {
   }
 }
 
+/** A plain label for each tool, so the chat does not show the tool names. */
+const TOOL_LABELS: Record<string, () => string> = {
+  list_workflows: m.buildai_tool_list_workflows,
+  get_workflow: m.buildai_tool_get_workflow,
+  create_workflow: m.buildai_tool_create_workflow,
+  update_workflow_draft: m.buildai_tool_update_workflow_draft,
+  wait_for_setup: m.buildai_tool_wait_for_setup,
+  arrange_workflow: m.buildai_tool_arrange_workflow,
+  publish_workflow: m.buildai_tool_publish_workflow,
+  set_workflow_active: m.buildai_tool_set_workflow_active,
+  export_workflow: m.buildai_tool_export_workflow,
+  preview_import: m.buildai_tool_preview_import,
+  import_workflow: m.buildai_tool_import_workflow,
+  list_workflow_shares: m.buildai_tool_list_workflow_shares,
+  create_workflow_share: m.buildai_tool_create_workflow_share,
+  update_workflow_share: m.buildai_tool_update_workflow_share,
+  run_workflow: m.buildai_tool_run_workflow,
+  test_workflow: m.buildai_tool_test_workflow,
+  list_runs: m.buildai_tool_list_runs,
+  get_run: m.buildai_tool_get_run,
+  retry_run: m.buildai_tool_retry_run,
+  list_workflow_versions: m.buildai_tool_list_workflow_versions,
+  restore_workflow_version: m.buildai_tool_restore_workflow_version,
+  list_node_types: m.buildai_tool_list_node_types,
+  search_node_catalog: m.buildai_tool_search_node_catalog,
+  get_node_type: m.buildai_tool_get_node_type,
+  list_credentials: m.buildai_tool_list_credentials,
+  get_insights: m.buildai_tool_get_insights,
+  list_variables: m.buildai_tool_list_variables,
+  set_variable: m.buildai_tool_set_variable,
+  list_tables: m.buildai_tool_list_tables,
+  query_rows: m.buildai_tool_query_rows,
+  insert_rows: m.buildai_tool_insert_rows,
+  update_rows: m.buildai_tool_update_rows,
+};
+
+/** "some_new_tool" becomes "Some new tool" when the tool has no label yet. */
+function toolLabel(name: string): string {
+  const label = TOOL_LABELS[name];
+  if (label) return label();
+  const text = name.replace(/_/g, " ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 function createdWorkflowIdFromOutput(toolName: string, output: unknown): string | null {
   if (toolName !== "create_workflow" || !output || typeof output !== "object") return null;
   const id = (output as { id?: unknown }).id;
@@ -190,7 +234,7 @@ function ToolCallRow({
           ) : (
             <InlineLoader variant="orbit" size={13} color="var(--primary)" />
           )}
-          <span className="truncate font-mono font-medium text-foreground">{name}</span>
+          <span className="truncate font-medium text-foreground">{toolLabel(name)}</span>
         </span>
         <span className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
           <span>
@@ -516,7 +560,12 @@ function AiChatPane({
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const stickToBottom = useRef(true);
-  const savedSnapshotRef = useRef("");
+  // The loaded messages are saved already. Saving them again would mark the chat as changed.
+  const savedSnapshotRef = useRef(
+    initialMessages.length > 0
+      ? `${threadId}:${initialMessages.length}:ready:${initialMessages.at(-1)?.parts.length ?? 0}`
+      : "",
+  );
 
   const loadModels = useCallback(() => {
     listAvailableAiModelsFn({ data: { projectSlug } })
@@ -1200,6 +1249,8 @@ export function BuildWithAiPanel({
   const [threadId, setThreadId] = useState<string | null>(null);
   const [initialMessages, setInitialMessages] = useState<UIMessage[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
+  // True when the saved chats of the project are loaded.
+  const [loaded, setLoaded] = useState(false);
 
   // Restore saved chat history and last active thread from the DB for this project.
   useEffect(() => {
@@ -1207,6 +1258,7 @@ export function BuildWithAiPanel({
     // Drop any previously rendered thread immediately so a stale threadId isn't used against the new project.
     setThreadId(null);
     setInitialMessages([]);
+    setLoaded(false);
     const preferredId = readActiveThreadId(projectSlug);
 
     listAiChatThreadsFn({ data: { projectSlug } })
@@ -1222,6 +1274,7 @@ export function BuildWithAiPanel({
             setThreadId(detail.id);
             setInitialMessages(toMessages(detail.messages));
             saveActiveThreadId(projectSlug, detail.id);
+            setLoaded(true);
             return;
           }
         }
@@ -1229,12 +1282,14 @@ export function BuildWithAiPanel({
         setThreadId(freshId);
         setInitialMessages([]);
         saveActiveThreadId(projectSlug, freshId);
+        setLoaded(true);
       })
       .catch(() => {
         if (!active) return;
         const freshId = crypto.randomUUID();
         setThreadId(freshId);
         setInitialMessages([]);
+        setLoaded(true);
       });
 
     return () => {
@@ -1249,6 +1304,38 @@ export function BuildWithAiPanel({
     saveActiveThreadId(projectSlug, freshId);
     onTabChange("chat");
   }, [projectSlug, onTabChange]);
+
+  // Each workflow has its own chats. When the open workflow changes, show its newest chat.
+  // A workflow without a chat, for example a new one, gets a new chat.
+  const threadsRef = useRef(threads);
+  threadsRef.current = threads;
+  const threadIdRef = useRef(threadId);
+  threadIdRef.current = threadId;
+  useEffect(() => {
+    if (!loaded || !workflowId) return;
+    const list = threadsRef.current;
+    const current = list.find((item) => item.id === threadIdRef.current);
+    // No saved chat yet: the chat is empty, so it can stay.
+    if (!current || current.workflowId === workflowId) return;
+    const latest = list.find((item) => item.workflowId === workflowId);
+    if (!latest) {
+      const freshId = crypto.randomUUID();
+      setThreadId(freshId);
+      setInitialMessages([]);
+      saveActiveThreadId(projectSlug, freshId);
+      return;
+    }
+    let active = true;
+    void getAiChatThreadFn({ data: { projectSlug, id: latest.id } }).then((detail) => {
+      if (!active || !detail) return;
+      setThreadId(detail.id);
+      setInitialMessages(toMessages(detail.messages));
+      saveActiveThreadId(projectSlug, detail.id);
+    });
+    return () => {
+      active = false;
+    };
+  }, [loaded, workflowId, projectSlug]);
 
   const selectThread = useCallback(
     async (summary: AiChatThreadSummary) => {
@@ -1293,12 +1380,14 @@ export function BuildWithAiPanel({
   const handleMessagesSaved = useCallback(
     (id: string, messages: UIMessage[]) => {
       const title = deriveThreadTitle(messages, m.buildai_untitled_chat());
+      // A chat keeps the workflow it started on. Only a new chat takes the open workflow.
+      const existing = threadsRef.current.find((item) => item.id === id);
       void saveAiChatThreadFn({
         data: {
           projectSlug,
           id,
           title,
-          workflowId: workflowId ?? null,
+          workflowId: existing ? existing.workflowId : (workflowId ?? null),
           messages,
         },
       }).then((saved) => {

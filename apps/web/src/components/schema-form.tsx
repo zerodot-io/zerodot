@@ -28,6 +28,7 @@ import {
   Switch,
 } from "@zerodot/ui";
 import { Fragment, useEffect, useState } from "react";
+import { fieldLabel } from "../lib/field-label";
 import { m } from "../lib/i18n";
 import { columnOptions, prefillRow } from "../lib/table-prefill";
 import { CodeEditor } from "./code-editor";
@@ -361,7 +362,7 @@ export function SchemaForm({
     ) {
       const items = (Array.isArray(current) ? current : []) as Record<string, unknown>[];
       const itemSchema = prop.items;
-      const name = prop.title ?? key;
+      const name = prop.title ?? fieldLabel(key);
       const write = (next: Record<string, unknown>[]) =>
         set(key, next.length > 0 ? next : undefined);
       control = (
@@ -525,8 +526,8 @@ export function SchemaForm({
       control = (
         <ListEditor
           value={current}
-          placeholder={prop.title ?? key}
-          addLabel={`Add ${prop.title ?? key}`}
+          placeholder={prop.title ?? fieldLabel(key)}
+          addLabel={`Add ${prop.title ?? fieldLabel(key)}`}
           onChange={(next) => set(key, next)}
         />
       );
@@ -682,11 +683,11 @@ export function SchemaForm({
     return (
       <Field key={key}>
         <div className="flex items-center justify-between">
-          <FieldLabel htmlFor={id}>{prop.title ?? key}</FieldLabel>
+          <FieldLabel htmlFor={id}>{prop.title ?? fieldLabel(key)}</FieldLabel>
           {onRemove && (
             <button
               type="button"
-              aria-label={`Remove ${prop.title ?? key}`}
+              aria-label={`Remove ${prop.title ?? fieldLabel(key)}`}
               onClick={onRemove}
               className="text-muted-foreground transition-colors hover:text-foreground"
             >
@@ -745,7 +746,7 @@ export function SchemaForm({
                       if (type === "boolean") set(key, true);
                     }}
                   >
-                    {prop.title ?? key}
+                    {prop.title ?? fieldLabel(key)}
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>
