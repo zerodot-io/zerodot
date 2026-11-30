@@ -43,7 +43,16 @@ import {
   Tooltip,
   useIsMobile,
 } from "@zerodot/ui";
-import { type CSSProperties, type ReactNode, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  memo,
+  type ReactNode,
+  startTransition,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { catalogByType, type ZerodotFlowNode } from "../../lib/flow";
 import { m } from "../../lib/i18n";
 import { loadNodeOptionsFn } from "../../server/settings-fns";
@@ -129,6 +138,16 @@ function Pane({
 }
 
 const MIN_PANE = 220;
+
+/** Shows its children after the dialog paints, in a transition. The dialog opens without a wait. */
+function AfterPaint({ children }: { children: ReactNode }) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => startTransition(() => setReady(true)));
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return ready ? children : null;
+}
 
 /** A drag handle between two panes. It reports the drag distance in pixels. */
 function ResizeHandle({ label, onDrag }: { label: string; onDrag: (deltaX: number) => void }) {
@@ -494,7 +513,7 @@ function CredentialPicker({
           <Select
             value={node.credentialId ?? NO_CREDENTIAL}
             items={[
-              { value: NO_CREDENTIAL, label: "{m.editor_none()}" },
+              { value: NO_CREDENTIAL, label: m.editor_none() },
               ...usable.map((c) => ({ value: c.id, label: c.name })),
             ]}
             onValueChange={(value) => {
@@ -594,7 +613,7 @@ type Props = {
 };
 
 /** Opens on double click: input, parameters and settings, output. */
-export function NodeDialog({
+export const NodeDialog = memo(function NodeDialog({
   tables,
   workflows,
   defaultTimezone,
@@ -696,6 +715,17 @@ export function NodeDialog({
   const pinned = graphNode?.pinned ?? null;
   // A past run shows what the node gave then, not the data pinned now.
   const output = io?.output !== undefined ? io.output : readOnly ? undefined : pinned?.data;
+  // The input view stays the same while the person edits the name or the parameters.
+  const inputData = io?.input;
+  const inputView = useMemo(
+    () =>
+      inputData === undefined ? null : (
+        <AfterPaint>
+          <OutputView value={inputData} dragRoot="$input" />
+        </AfterPaint>
+      ),
+    [inputData],
+  );
 
   return (
     <Dialog open={node !== null} onOpenChange={(open) => !open && close()}>
@@ -726,7 +756,7 @@ export function NodeDialog({
                     ) : (
                       <HugeiconsIcon icon={PlayIcon} />
                     )}
-                    {busy ? "Running…" : "{m.editor_execute_step()}"}
+                    {busy ? "Running…" : m.editor_execute_step()}
                   </Button>
                 )}
               </DialogTitle>
@@ -761,7 +791,7 @@ export function NodeDialog({
                 )}
                 style={mobile ? undefined : { width: inputWidth }}
               >
-                {isTrigger && !readOnly ? (
+                {mobile && pane !== "input" ? null : isTrigger && !readOnly ? (
                   listening ? (
                     <EmptyState
                       icon={
@@ -796,7 +826,7 @@ export function NodeDialog({
                       <p className="max-w-xs">
                         {serviceHint
                           ? `${serviceHint}. The workflow does not need a publish.`
-                          : "{m.editor_send_one_request()}"}
+                          : m.editor_send_one_request()}
                       </p>
                     </EmptyState>
                   )
@@ -819,7 +849,9 @@ export function NodeDialog({
                                 : m.editor_no_data()}
                             </p>
                           ) : (
-                            <OutputView value={value} />
+                            <AfterPaint>
+                              <OutputView value={value} />
+                            </AfterPaint>
                           )}
                         </section>
                       );
@@ -842,7 +874,7 @@ export function NodeDialog({
                     {!readOnly && <p>{m.editor_run_test_to_see_input_period()}</p>}
                   </EmptyState>
                 ) : (
-                  <OutputView value={io.input} dragRoot="$input" />
+                  inputView
                 )}
               </Pane>
 
@@ -889,7 +921,7 @@ export function NodeDialog({
                       disabled={busy}
                       onClick={listening ? onStopListen : onListen}
                     >
-                      {listening ? "{m.editor_stop_listening()}" : "{m.editor_listen_test_event()}"}
+                      {listening ? m.editor_stop_listening() : m.editor_listen_test_event()}
                     </Button>
                   )}
                 </div>
@@ -1000,7 +1032,7 @@ export function NodeDialog({
                   mobile && "overflow-y-auto",
                 )}
               >
-                {mocking ? (
+                {mobile && pane !== "output" ? null : mocking ? (
                   <MockEditor
                     onCancel={() => setMocking(false)}
                     onSave={(data) => {
@@ -1049,26 +1081,28 @@ export function NodeDialog({
                         Pinned. Test runs skip this node.
                       </span>
                     )}
-                    <OutputView
-                      value={output}
-                      actions={
-                        // A supply node is no step, so its data cannot be pinned.
-                        isSupply || readOnly ? undefined : (
-                          <Button
-                            variant={pinned ? "default" : "outline"}
-                            size="xs"
-                            onClick={() =>
-                              onChange((n) => ({
-                                ...n,
-                                pinned: pinned ? null : { port: io?.port ?? "out", data: output },
-                              }))
-                            }
-                          >
-                            {pinned ? "Unpin" : "Pin"}
-                          </Button>
-                        )
-                      }
-                    />
+                    <AfterPaint>
+                      <OutputView
+                        value={output}
+                        actions={
+                          // A supply node is no step, so its data cannot be pinned.
+                          isSupply || readOnly ? undefined : (
+                            <Button
+                              variant={pinned ? "default" : "outline"}
+                              size="xs"
+                              onClick={() =>
+                                onChange((n) => ({
+                                  ...n,
+                                  pinned: pinned ? null : { port: io?.port ?? "out", data: output },
+                                }))
+                              }
+                            >
+                              {pinned ? "Unpin" : "Pin"}
+                            </Button>
+                          )
+                        }
+                      />
+                    </AfterPaint>
                   </>
                 )}
                 {io?.error && output !== undefined && (
@@ -1106,4 +1140,4 @@ export function NodeDialog({
       </DialogContent>
     </Dialog>
   );
-}
+});

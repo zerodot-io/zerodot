@@ -9,13 +9,15 @@ import {
   type EdgeProps,
   getBezierPath,
   Position,
-  useEdges,
+  type ReactFlowState,
   useInternalNode,
   useReactFlow,
+  useStore,
 } from "@xyflow/react";
 import { SUPPLY_OUT_PORT } from "@zerodot/engine";
-import { useContext, useRef, useState } from "react";
+import { memo, useContext, useRef, useState } from "react";
 import { m } from "../../lib/i18n";
+import { useKeyedValue } from "../../lib/keyed-store";
 import { EdgeCountContext, EditorActionsContext, NodeStatusContext } from "./zerodot-node";
 
 /** A light line by default. It turns dark when the pointer is on it, or when it is selected. */
@@ -86,8 +88,38 @@ export function ZerodotConnectionLine({ fromX, fromY, toX, toY }: ConnectionLine
   );
 }
 
+/** The y of a source port of a node. It is 0 when the port is not measured. */
+function portY(state: ReactFlowState, nodeId: string, handleId: string | null | undefined) {
+  const node = state.nodeLookup.get(nodeId);
+  const handle = node?.internals.handleBounds?.source?.find(
+    (h) => (h.id ?? null) === (handleId ?? null),
+  );
+  return node && handle ? node.internals.positionAbsolute.y + handle.y + handle.height / 2 : 0;
+}
+
+/** How many back edges of the same source lie outside this one. A number, so the edge renders again only when it changes. */
+function backLane(
+  state: ReactFlowState,
+  id: string,
+  source: string,
+  sourceHandleId: string | null | undefined,
+): number {
+  const sourceOrigin = state.nodeLookup.get(source)?.internals.positionAbsolute;
+  if (!sourceOrigin) return 0;
+  const ownPortY = portY(state, source, sourceHandleId);
+  let lane = 0;
+  for (const other of state.edges) {
+    if (other.id === id || other.source !== source) continue;
+    const otherTarget = state.nodeLookup.get(other.target);
+    if (!otherTarget || otherTarget.internals.positionAbsolute.x > sourceOrigin.x) continue;
+    const otherY = portY(state, source, other.sourceHandle);
+    if (otherY > ownPortY || (otherY === ownPortY && other.id > id)) lane++;
+  }
+  return lane;
+}
+
 /** An edge with buttons that remove it or add a node in it. They show while the pointer is on the edge. */
-export function ZerodotEdge({
+function ZerodotEdgeView({
   id,
   source,
   target,
@@ -104,13 +136,14 @@ export function ZerodotEdge({
 }: EdgeProps) {
   const { deleteElements } = useReactFlow();
   const { insertOnEdge, readOnly } = useContext(EditorActionsContext);
-  const count = useContext(EdgeCountContext)[id];
-  const statuses = useContext(NodeStatusContext);
+  const count = useKeyedValue(useContext(EdgeCountContext), id);
+  const statusStore = useContext(NodeStatusContext);
+  const sourceStatus = useKeyedValue(statusStore, source);
+  const targetStatus = useKeyedValue(statusStore, target);
   // The edge ran when it carried items, or when its source succeeded and the target started.
-  const targetStatus = statuses[target];
   const ran =
     count !== undefined ||
-    (statuses[source] === "succeeded" &&
+    (sourceStatus === "succeeded" &&
       targetStatus !== undefined &&
       targetStatus !== "skipped" &&
       targetStatus !== "idle");
@@ -143,30 +176,13 @@ export function ZerodotEdge({
     ),
   );
   // Back edges from one node nest: the edge from the lowest port is the inner one.
-  const edges = useEdges();
-  const { getInternalNode } = useReactFlow();
-  const portY = (nodeId: string, handleId: string | null | undefined) => {
-    const node = getInternalNode(nodeId);
-    const handle = node?.internals.handleBounds?.source?.find(
-      (h) => (h.id ?? null) === (handleId ?? null),
-    );
-    return node && handle ? node.internals.positionAbsolute.y + handle.y + handle.height / 2 : 0;
-  };
-  const ownPortY = portY(source, sourceHandleId);
-  const lane = edges.filter((other) => {
-    if (other.id === id || other.source !== source) return false;
-    const otherTarget = getInternalNode(other.target);
-    if (!sourceOrigin || !otherTarget || otherTarget.internals.positionAbsolute.x > sourceOrigin.x)
-      return false;
-    const otherY = portY(source, other.sourceHandle);
-    return otherY > ownPortY || (otherY === ownPortY && other.id > id);
-  }).length;
-  // A supply edge runs from the top of a supply node up to the bottom of its parent.
   const supply = sourceHandleId === SUPPLY_OUT_PORT;
-  const [path, labelX, labelY] =
-    targetX < sourceX && !supply
-      ? backPath(sourceX, sourceY, targetX, targetY, outerX, outerLeftX, nodesBottom, lane)
-      : getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
+  const isBack = targetX < sourceX && !supply;
+  const lane = useStore((state) => (isBack ? backLane(state, id, source, sourceHandleId) : 0));
+  // A supply edge runs from the top of a supply node up to the bottom of its parent.
+  const [path, labelX, labelY] = isBack
+    ? backPath(sourceX, sourceY, targetX, targetY, outerX, outerLeftX, nodesBottom, lane)
+    : getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
 
   // The pointer moves from the line to the button. A short delay stops the button from blinking.
   const enter = () => {
@@ -247,3 +263,5 @@ export function ZerodotEdge({
     </>
   );
 }
+
+export const ZerodotEdge = memo(ZerodotEdgeView);

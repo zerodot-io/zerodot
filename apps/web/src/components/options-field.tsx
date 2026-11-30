@@ -271,7 +271,7 @@ export function OptionsField(props: Props) {
             disabled={loading}
             onClick={() => void load({ cursor: nextCursor })}
           >
-            {loading ? "Loading" : "{m.options_load_more()}"}
+            {loading ? "Loading" : m.options_load_more()}
           </Button>
         )}
       </div>

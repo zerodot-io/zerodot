@@ -2,9 +2,18 @@
 import { ArrowDown01Icon, ArrowRight01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { cn } from "@zerodot/ui";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import {
+  memo,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { extend, startDrag } from "./drag-path";
-import { Marked } from "./search-highlight";
+import { markText, SearchContext } from "./search-highlight";
 
 const TOKEN =
   /("(?:\\.|[^"\\])*")(\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|[{}[\],]/g;
@@ -17,20 +26,20 @@ const PUNCTUATION = "text-muted-foreground";
 /** Show a quote inside a string as `"`, not `\"`. The copy button still gives valid JSON. */
 const plain = (text: string) => text.replace(/\\"/g, '"');
 
-function highlight(text: string, offset: number): ReactNode[] {
+/** The JSON tokens of one line, with colors. Search matches are marked. */
+function highlight(text: string, query: string): ReactNode[] {
   const nodes: ReactNode[] = [];
   let last = 0;
   for (const match of text.matchAll(TOKEN)) {
     const start = match.index;
     if (start > last) nodes.push(text.slice(last, start));
     const [token, string, colon] = match;
-    const key = offset + start;
     if (string && colon) {
       nodes.push(
-        <span key={key} className="text-foreground">
-          <Marked text={plain(string)} />
+        <span key={start} className="text-foreground">
+          {markText(plain(string), query)}
         </span>,
-        <span key={`${key}:`} className={PUNCTUATION}>
+        <span key={`${start}:`} className={PUNCTUATION}>
           {colon}
         </span>,
       );
@@ -40,8 +49,8 @@ function highlight(text: string, offset: number): ReactNode[] {
       else if (/^[{}[\],]$/.test(token)) color = PUNCTUATION;
       else if (/^(true|false|null)$/.test(token)) color = "text-sky-700 dark:text-sky-400";
       nodes.push(
-        <span key={key} className={color}>
-          <Marked text={string ? plain(token) : token} />
+        <span key={start} className={color}>
+          {markText(string ? plain(token) : token, query)}
         </span>,
       );
     }
@@ -124,9 +133,108 @@ function toLines(value: unknown, root?: string, indexes?: number[]): Line[] {
   return lines;
 }
 
+/** How many lines show at first. More lines show when the end of the list scrolls into view. */
+const LINE_STEP = 400;
+
+const GUIDE =
+  "repeating-linear-gradient(to right, color-mix(in oklab, currentColor 20%, transparent) 0 1px, transparent 1px 2ch)";
+
+type Row = Line & { index: number };
+
+/** One line. It gets its colors when it renders, so lines that do not show cost nothing. */
+const JsonLine = memo(function JsonLine({
+  row,
+  folded,
+  root,
+  onToggle,
+}: {
+  row: Row;
+  folded: boolean;
+  root?: string;
+  onToggle: (index: number) => void;
+}) {
+  const query = useContext(SearchContext).trim();
+  const { index, depth, text, path, end, count, close } = row;
+  const nodes = useMemo(() => highlight(text, query), [text, query]);
+  const draggable = root !== undefined && path !== undefined;
+  return (
+    <div className="group/line flex">
+      {end === undefined ? (
+        <span aria-hidden className="w-4 shrink-0" />
+      ) : (
+        <button
+          type="button"
+          aria-label={folded ? "Expand" : "Collapse"}
+          aria-expanded={!folded}
+          onClick={() => onToggle(index)}
+          className={cn(
+            "flex h-6 w-4 shrink-0 items-center text-muted-foreground hover:text-foreground",
+            !folded && "opacity-0 focus-visible:opacity-100 group-hover/line:opacity-100",
+          )}
+        >
+          <HugeiconsIcon icon={folded ? ArrowRight01Icon : ArrowDown01Icon} className="size-3" />
+        </button>
+      )}
+      <span
+        aria-hidden
+        className="shrink-0"
+        style={{ width: `${depth * 2}ch`, backgroundImage: GUIDE }}
+      />
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: mouse drag has no keyboard form */}
+      <span
+        draggable={draggable}
+        onDragStart={
+          draggable && path !== undefined ? (event) => startDrag(event, path) : undefined
+        }
+        className={cn(
+          "min-w-0 whitespace-pre-wrap break-all rounded-sm",
+          draggable && "cursor-grab hover:bg-primary/15 active:cursor-grabbing",
+        )}
+      >
+        {nodes}
+        {folded && (
+          <button
+            type="button"
+            onClick={() => onToggle(index)}
+            className={cn(PUNCTUATION, "hover:text-foreground")}
+          >
+            {` … ${count} `}
+            {close}
+          </button>
+        )}
+      </span>
+    </div>
+  );
+});
+
+/** Shows more lines when it scrolls into view. A click does the same. */
+function MoreLines({ hidden, onMore }: { hidden: number; onMore: () => void }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) onMore();
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [onMore]);
+  return (
+    <button
+      ref={ref}
+      type="button"
+      onClick={onMore}
+      className={cn(PUNCTUATION, "ml-4 hover:text-foreground")}
+    >
+      Show more lines ({hidden})
+    </button>
+  );
+}
+
 /**
  * A value as JSON text, with syntax colors and a dashed guide for each indent level.
  * Each object and array can collapse to one line. With `root`, every key line can be dragged out as an expression.
+ * A big value shows its lines in steps, so the first lines show fast.
  */
 export function JsonView({
   value,
@@ -140,29 +248,36 @@ export function JsonView({
   /** Real item numbers when `value` is one page of a list. Drag paths use them. */
   indexes?: number[];
 }) {
-  const lines = useMemo(() => {
-    let offset = 0;
-    return toLines(value, root, indexes).map((line, index) => {
-      const row = { ...line, index, nodes: highlight(line.text, offset), offset };
-      offset += line.text.length + 1;
-      return row;
-    });
-  }, [value, root, indexes]);
+  const lines = useMemo(
+    (): Row[] => toLines(value, root, indexes).map((line, index) => ({ ...line, index })),
+    [value, root, indexes],
+  );
   const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(new Set());
-  // biome-ignore lint/correctness/useExhaustiveDependencies: new lines reset the collapsed blocks
-  useEffect(() => setCollapsed(new Set()), [lines]);
-  const toggle = (index: number) =>
-    setCollapsed((previous) => {
-      const next = new Set(previous);
-      if (!next.delete(index)) next.add(index);
-      return next;
+  const [limit, setLimit] = useState(LINE_STEP);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: new lines reset the collapsed blocks and the limit
+  useEffect(() => {
+    setCollapsed(new Set());
+    setLimit(LINE_STEP);
+  }, [lines]);
+  const toggle = useCallback(
+    (index: number) =>
+      setCollapsed((previous) => {
+        const next = new Set(previous);
+        if (!next.delete(index)) next.add(index);
+        return next;
+      }),
+    [],
+  );
+  const more = useCallback(() => setLimit((n) => n + LINE_STEP), []);
+  const visible = useMemo(() => {
+    if (collapsed.size === 0) return lines;
+    let skip = -1;
+    return lines.filter((row) => {
+      if (row.index <= skip) return false;
+      if (row.end !== undefined && collapsed.has(row.index)) skip = row.end;
+      return true;
     });
-  let skip = -1;
-  const visible = lines.filter((row) => {
-    if (row.index <= skip) return false;
-    if (row.end !== undefined && collapsed.has(row.index)) skip = row.end;
-    return true;
-  });
+  }, [lines, collapsed]);
   return (
     <pre
       style={{ fontFamily: JSON_FONT }}
@@ -171,68 +286,16 @@ export function JsonView({
         className,
       )}
     >
-      {visible.map(({ index, depth, nodes, offset, path, end, count, close }) => {
-        const folded = end !== undefined && collapsed.has(index);
-        return (
-          <div key={offset} className="group/line flex">
-            {end === undefined ? (
-              <span aria-hidden className="w-4 shrink-0" />
-            ) : (
-              <button
-                type="button"
-                aria-label={folded ? "Expand" : "Collapse"}
-                aria-expanded={!folded}
-                onClick={() => toggle(index)}
-                className={cn(
-                  "flex h-6 w-4 shrink-0 items-center text-muted-foreground hover:text-foreground",
-                  !folded && "opacity-0 focus-visible:opacity-100 group-hover/line:opacity-100",
-                )}
-              >
-                <HugeiconsIcon
-                  icon={folded ? ArrowRight01Icon : ArrowDown01Icon}
-                  className="size-3"
-                />
-              </button>
-            )}
-            <span
-              aria-hidden
-              className="shrink-0"
-              style={{
-                width: `${depth * 2}ch`,
-                backgroundImage:
-                  "repeating-linear-gradient(to right, color-mix(in oklab, currentColor 20%, transparent) 0 1px, transparent 1px 2ch)",
-              }}
-            />
-            {/* biome-ignore lint/a11y/noStaticElementInteractions: mouse drag has no keyboard form */}
-            <span
-              draggable={root !== undefined && path !== undefined}
-              onDragStart={
-                root === undefined || path === undefined
-                  ? undefined
-                  : (event) => startDrag(event, path)
-              }
-              className={cn(
-                "min-w-0 whitespace-pre-wrap break-all rounded-sm",
-                root !== undefined &&
-                  path !== undefined &&
-                  "cursor-grab hover:bg-primary/15 active:cursor-grabbing",
-              )}
-            >
-              {nodes}
-              {folded && (
-                <button
-                  type="button"
-                  onClick={() => toggle(index)}
-                  className={cn(PUNCTUATION, "hover:text-foreground")}
-                >
-                  {` … ${count} `}
-                  {close}
-                </button>
-              )}
-            </span>
-          </div>
-        );
-      })}
+      {visible.slice(0, limit).map((row) => (
+        <JsonLine
+          key={row.index}
+          row={row}
+          folded={row.end !== undefined && collapsed.has(row.index)}
+          root={root}
+          onToggle={toggle}
+        />
+      ))}
+      {visible.length > limit && <MoreLines hidden={visible.length - limit} onMore={more} />}
     </pre>
   );
 }

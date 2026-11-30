@@ -40,7 +40,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@zerodot/ui";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, memo, useContext, useEffect, useState } from "react";
 import {
   ADD_HANDLE_SUFFIX,
   catalogByType,
@@ -50,13 +50,14 @@ import {
   type ZerodotFlowNode,
 } from "../../lib/flow";
 import { m } from "../../lib/i18n";
+import { createKeyedStore, type KeyedStore, useKeyedValue } from "../../lib/keyed-store";
 import { NodeIcon } from "../node-icon";
 
 /** Run status for each node. Kept outside the node data so a run does not rewrite the graph. */
-export const NodeStatusContext = createContext<Record<string, NodeRunStatus>>({});
+export const NodeStatusContext = createContext<KeyedStore<NodeRunStatus>>(createKeyedStore());
 
 /** Item count that flows out of each node, by edge id. Set after a node runs. */
-export const EdgeCountContext = createContext<Record<string, number>>({});
+export const EdgeCountContext = createContext<KeyedStore<number>>(createKeyedStore());
 
 /** Lets a node ask the editor to add a node after one of its output ports. */
 export const EditorActionsContext = createContext<{
@@ -115,8 +116,8 @@ function ToolbarButton({
   );
 }
 
-export function ZerodotNode({ id, data, selected }: NodeProps<ZerodotFlowNode>) {
-  const status = useContext(NodeStatusContext)[id] ?? "idle";
+function ZerodotNodeView({ id, data, selected }: NodeProps<ZerodotFlowNode>) {
+  const status = useKeyedValue(useContext(NodeStatusContext), id) ?? "idle";
   const { addAfter, addSupply, executeNode, openNode, readOnly } = useContext(EditorActionsContext);
   const { deleteElements, getNodes, setNodes } = useReactFlow<ZerodotFlowNode>();
   const duplicate = () => {
@@ -165,9 +166,10 @@ export function ZerodotNode({ id, data, selected }: NodeProps<ZerodotFlowNode>) 
   const connections = useNodeConnections({ handleType: "source" });
   const incoming = useNodeConnections({ handleType: "target" });
   // The plus button turns into an arrow while the user drags a connection from it.
-  const connection = useConnection();
-  const draggingFrom =
-    connection.inProgress && connection.fromNode.id === id ? connection.fromHandle.id : null;
+  // The selector keeps the node still while the pointer moves.
+  const draggingFrom = useConnection((c) =>
+    c.inProgress && c.fromNode.id === id ? c.fromHandle.id : null,
+  );
   const isConnected = (port: string) => connections.some((c) => (c.sourceHandle ?? "out") === port);
   const { graphNode } = data;
   const entry = catalogByType.get(graphNode.type);
@@ -548,3 +550,5 @@ export function ZerodotNode({ id, data, selected }: NodeProps<ZerodotFlowNode>) 
     </div>
   );
 }
+
+export const ZerodotNode = memo(ZerodotNodeView);

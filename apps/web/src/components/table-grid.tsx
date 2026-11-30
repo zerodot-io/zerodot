@@ -454,7 +454,7 @@ export function TableGrid({
       </Table>
       {!loading && rows.length === 0 && (
         <p className="text-muted-foreground">
-          {applied ? "{m.table_no_rows_match()}" : "{m.table_no_rows_yet()}"}
+          {applied ? m.table_no_rows_match() : m.table_no_rows_yet()}
         </p>
       )}
 

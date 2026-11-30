@@ -344,7 +344,7 @@ function SignupRow() {
         <span className="text-muted-foreground">
           {setting.lockedByEnv
             ? "Off. ZERODOT_SIGNUP_DISABLED=true is set on the server. Remove it to use this switch."
-            : "{m.sys_public_signup_help()}"}
+            : m.sys_public_signup_help()}
         </span>
       </div>
       <Switch
@@ -592,9 +592,7 @@ function System() {
                 label={m.sys_run_slots_in_use()}
                 value={`${busySlots} / ${slots}`}
                 hint={
-                  slots > 0
-                    ? `${Math.round((busySlots / slots) * 100)}% busy`
-                    : "{m.sys_no_capacity()}"
+                  slots > 0 ? `${Math.round((busySlots / slots) * 100)}% busy` : m.sys_no_capacity()
                 }
               />
               <Stat
@@ -604,7 +602,7 @@ function System() {
                 )}
                 hint={
                   runsQueue?.oldestWaitingMs == null
-                    ? "{m.sys_queue_empty()}"
+                    ? m.sys_queue_empty()
                     : `oldest ${formatAge(runsQueue.oldestWaitingMs)}`
                 }
               />
@@ -612,7 +610,7 @@ function System() {
                 label={m.sys_failed_jobs()}
                 value={String(failedJobs)}
                 tone={failedJobs > 0 ? "bad" : undefined}
-                hint="{m.sys_all_queues()}"
+                hint={m.sys_all_queues()}
               />
             </StatGroup>
           </Section>
@@ -715,7 +713,7 @@ function System() {
                           ? act(() => adminResumeQueue({ data: { queue: q.name } }))
                           : setConfirm({
                               title: `Pause ${q.name} queue?`,
-                              description: "{m.sys_workers_stop_taking()}",
+                              description: m.sys_workers_stop_taking(),
                               action: m.sys_pause(),
                               run: () => adminPauseQueue({ data: { queue: q.name } }),
                             })
@@ -770,17 +768,17 @@ function System() {
               <Stat
                 label={m.sys_sweeper_requeues()}
                 value={String(counters.sweeper_requeued)}
-                hint="{m.sys_lost_runs_requeued()}"
+                hint={m.sys_lost_runs_requeued()}
               />
               <Stat
                 label={m.sys_org_cap_delays()}
                 value={String(counters.org_cap_delayed)}
-                hint="{m.sys_held_by_project_limit()}"
+                hint={m.sys_held_by_project_limit()}
               />
               <Stat
                 label={m.sys_workflow_cap_delays()}
                 value={String(counters.workflow_cap_delayed)}
-                hint="{m.sys_held_by_workflow_limit()}"
+                hint={m.sys_held_by_workflow_limit()}
               />
             </StatGroup>
           </Section>
