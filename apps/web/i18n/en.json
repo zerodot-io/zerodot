@@ -855,5 +855,12 @@
   "expr_detail_input": "data from the previous node",
   "expr_detail_trigger": "data of the trigger",
   "expr_detail_vars": "project variables (read only)",
-  "expr_detail_run": "info about this run"
+  "expr_detail_run": "info about this run",
+  "buildai_mcp_url_label": "MCP server URL",
+  "buildai_mcp_connect_hint": "Point your MCP client at this URL. The endpoint is the same for every key in this project.",
+  "buildai_mcp_reuse_key": "Any API key for this project works here, including keys you created before. Creating a new key is optional.",
+  "buildai_use_existing_key": "Use an existing key",
+  "buildai_existing_key_placeholder": "Paste an existing API key",
+  "buildai_use_key": "Use this key",
+  "buildai_use_another_key": "Use another key"
 }

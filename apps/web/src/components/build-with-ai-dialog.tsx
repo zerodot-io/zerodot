@@ -5,6 +5,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  Input,
   Tabs,
   TabsContent,
   TabsList,
@@ -70,6 +71,7 @@ export function BuildWithAiDialog({
   onCreated?: () => void;
 }) {
   const [key, setKey] = useState<string | null>(null);
+  const [existingKey, setExistingKey] = useState("");
   const [url, setUrl] = useState<string | null>(null);
   const [prompt, setPrompt] = useState<string>(
     workflowId ? m.buildai_prompt_edit({ id: workflowId }) : m.buildai_prompt_new(),
@@ -119,8 +121,17 @@ export function BuildWithAiDialog({
           <DialogTitle>{m.buildai_title()}</DialogTitle>
         </DialogHeader>
         {key === null ? (
-          <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-4">
             <p>{m.buildai_intro()}</p>
+
+            <div className="flex flex-col gap-2 rounded-md border bg-muted/40 p-3">
+              <span className="font-medium text-foreground">{m.buildai_mcp_url_label()}</span>
+              <Snippet text={mcpUrl || "…"} />
+              <p className="text-sm text-muted-foreground">{m.buildai_mcp_connect_hint()}</p>
+            </div>
+
+            <p className="text-sm text-muted-foreground">{m.buildai_mcp_reuse_key()}</p>
+
             {canCreateKey ? (
               <>
                 <p>{m.buildai_key_note()}</p>
@@ -136,6 +147,29 @@ export function BuildWithAiDialog({
                   <Button type="button" disabled={pending || url === null} onClick={onCreate}>
                     {m.buildai_create_key()}
                   </Button>
+                </div>
+
+                <div className="flex flex-col gap-2 border-t pt-3">
+                  <span className="font-medium text-foreground">
+                    {m.buildai_use_existing_key()}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      type="password"
+                      value={existingKey}
+                      onChange={(event) => setExistingKey(event.target.value)}
+                      placeholder={m.buildai_existing_key_placeholder()}
+                      className="min-w-0 flex-1"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={existingKey.trim().length === 0}
+                      onClick={() => setKey(existingKey.trim())}
+                    >
+                      {m.buildai_use_key()}
+                    </Button>
+                  </div>
                 </div>
               </>
             ) : (
@@ -183,7 +217,18 @@ export function BuildWithAiDialog({
                 <CopyButton text={prompt} />
               </div>
             </div>
-            <div className="flex justify-end">
+            <div className="flex items-center justify-between">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setKey(null);
+                  setExistingKey("");
+                }}
+              >
+                {m.buildai_use_another_key()}
+              </Button>
               <Button type="button" onClick={onClose}>
                 {m.common_done()}
               </Button>

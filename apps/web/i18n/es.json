@@ -855,5 +855,12 @@
   "expr_detail_input": "datos del nodo anterior",
   "expr_detail_trigger": "datos del disparador",
   "expr_detail_vars": "variables del proyecto (solo lectura)",
-  "expr_detail_run": "información de esta ejecución"
+  "expr_detail_run": "información de esta ejecución",
+  "buildai_mcp_url_label": "URL del servidor MCP",
+  "buildai_mcp_connect_hint": "Apunta tu cliente MCP a esta URL. El endpoint es el mismo para todas las claves de este proyecto.",
+  "buildai_mcp_reuse_key": "Cualquier clave API de este proyecto funciona aquí, incluidas las que ya tenías. Crear una nueva es opcional.",
+  "buildai_use_existing_key": "Usar una clave existente",
+  "buildai_existing_key_placeholder": "Pega una clave API existente",
+  "buildai_use_key": "Usar esta clave",
+  "buildai_use_another_key": "Usar otra clave"
 }
