@@ -44,19 +44,47 @@ const UNSUPPORTED_NAMES = new Set([
 
 const isKnownName = (name: string) => name.startsWith("$") && !UNSUPPORTED_NAMES.has(name);
 
-/** Problems of each `{{ }}` in the strings of a config value, with the path of each. */
-function expressionProblems(value: unknown, path: string, out: string[]): void {
+/**
+ * A word such as YOUR_CHAT_ID or REPLACE_WITH_TOKEN anywhere in a text. Capitals only. Not ADD_ or
+ * INSERT_: APIs use such names for real values.
+ */
+const PLACEHOLDER_WORD = /\b(?:YOUR(?:_[A-Z0-9]+)+|REPLACE_WITH(?:_[A-Z0-9]+)*|REPLACE_ME)\b/;
+/** A whole text that only holds a placeholder: "your chat id", "<chat_id>", "xxx", "TODO". */
+const PLACEHOLDER_TEXT = [
+  /^(?:your|enter|insert|replace with|add)(?:[\s_-]+[a-z0-9]+){0,4}[\s_-]+(?:id|key|token|name|email|url|number|here)$/i,
+  /^<[\w\s-]*(?:id|key|token|name|email|url|number|here)[\w\s-]*>$/i,
+  /^x{3,}$/i,
+  /^(?:todo|tbd|changeme|change[_\s-]me|placeholder|fixme)$/i,
+];
+
+/** The placeholder in a text, or undefined. The parts inside `{{ }}` are not read. */
+export function placeholderIn(text: string): string | undefined {
+  const plain = text.replace(/\{\{[\s\S]*?\}\}/g, " ").trim();
+  if (plain === "") return undefined;
+  const word = PLACEHOLDER_WORD.exec(plain);
+  if (word) return word[0];
+  return PLACEHOLDER_TEXT.some((pattern) => pattern.test(plain)) ? plain : undefined;
+}
+
+/** Placeholders and bad `{{ }}` in the strings of a config value, with the path of each. */
+function configTextProblems(value: unknown, path: string, out: string[]): void {
   if (typeof value === "string") {
+    const placeholder = placeholderIn(value);
+    if (placeholder) {
+      out.push(
+        `${path}: "${placeholder}" is a placeholder. Ask the user for the real value and set it`,
+      );
+    }
     for (const problem of templateProblems(value, isKnownName)) {
       out.push(
         `${path}: ${problem}. Use $input, $node["Name"].data, $trigger, $vars, or a Code node`,
       );
     }
   } else if (Array.isArray(value)) {
-    for (const [index, item] of value.entries()) expressionProblems(item, `${path}[${index}]`, out);
+    for (const [index, item] of value.entries()) configTextProblems(item, `${path}[${index}]`, out);
   } else if (value !== null && typeof value === "object") {
     for (const [key, item] of Object.entries(value))
-      expressionProblems(item, `${path}.${key}`, out);
+      configTextProblems(item, `${path}.${key}`, out);
   }
 }
 
@@ -137,7 +165,7 @@ export function checkGraphNodes(graph: Graph, registry: NodeRegistry): string[] 
     for (const [key, value] of Object.entries(node.config ?? {})) {
       if (rawKeys.has(key)) continue;
       const found: string[] = [];
-      expressionProblems(value, `config.${key}`, found);
+      configTextProblems(value, `config.${key}`, found);
       for (const problem of found) problems.push(`"${node.name}": ${problem}`);
     }
     for (const problem of requiredFieldProblems(definition, node.config ?? {})) {

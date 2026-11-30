@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { defineNode, graphSchema, type NodeDefinition } from "@zerodot/engine";
 import { z } from "zod";
-import { checkGraphNodes } from "./validate-graph";
+import { checkGraphNodes, placeholderIn } from "./validate-graph";
 
 const chat = defineNode({
   type: "test.chat",
@@ -86,5 +86,53 @@ describe("required fields", () => {
 
   it("needs a requiredWhen field only when a condition holds", () => {
     assert.deepEqual(problemsFor({ operation: "upload" }), []);
+  });
+});
+
+describe("placeholderIn", () => {
+  it("finds placeholders", () => {
+    for (const text of [
+      "YOUR_CHAT_ID_HERE",
+      "YOUR_API_KEY",
+      "https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID/edit",
+      "REPLACE_WITH_TOKEN",
+      "REPLACE_ME",
+      "your chat id",
+      "Enter API key",
+      "add your email here",
+      "<chat_id>",
+      "<YOUR_ID>",
+      "xxxx",
+      "TODO",
+      "changeme",
+    ]) {
+      assert.notEqual(placeholderIn(text), undefined, text);
+    }
+  });
+
+  it("keeps real values", () => {
+    for (const text of [
+      "-1001234567890",
+      "@my_channel",
+      "THANK YOU FOR YOUR ORDER",
+      "Add milk to list",
+      "Your order is ready",
+      "<b>Daily quote</b>",
+      "ADD_MEMBER",
+      "INSERT_ROWS",
+      "{{ $input.YOUR_FIELD }}",
+      "Hello {{ $vars.YOUR_NAME }}",
+      "",
+    ]) {
+      assert.equal(placeholderIn(text), undefined, text);
+    }
+  });
+
+  it("fails a save with a placeholder in config", () => {
+    assert.ok(
+      problemsFor({ chatId: "YOUR_CHAT_ID_HERE", text: "hi", channel: "c" }).some((p) =>
+        p.includes('config.chatId: "YOUR_CHAT_ID_HERE" is a placeholder'),
+      ),
+    );
   });
 });
