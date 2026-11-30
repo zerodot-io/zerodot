@@ -459,11 +459,11 @@ function VersionDialog({
 type Overview = Awaited<ReturnType<typeof getNodePackagesFn>>;
 type PackageView = Overview["packages"][number];
 
-const STATUS: Record<PackageView["status"], { text: string; dot: string }> = {
-  loaded: { text: "nodes_installed", dot: "bg-emerald-500" },
-  error: { text: "nodes_failed_to_load", dot: "bg-destructive" },
-  "not-loaded": { text: "nodes_not_loaded_yet", dot: "bg-amber-500" },
-  available: { text: "nodes_not_installed", dot: "bg-muted-foreground/40" },
+const STATUS: Record<PackageView["status"], { text: () => string; dot: string }> = {
+  loaded: { text: m.nodes_installed, dot: "bg-emerald-500" },
+  error: { text: m.nodes_failed_to_load, dot: "bg-destructive" },
+  "not-loaded": { text: m.nodes_not_loaded_yet, dot: "bg-amber-500" },
+  available: { text: m.nodes_not_installed, dot: "bg-muted-foreground/40" },
 };
 
 const matchesPackage = (item: PackageView, query: string): boolean =>
@@ -504,7 +504,7 @@ function PackageRow({
           <span className="font-medium">{item.label}</span>
           <span className="flex items-center gap-1.5 text-muted-foreground">
             <span aria-hidden="true" className={`size-1.5 rounded-full ${status.dot}`} />
-            {status.text}
+            {status.text()}
             {installed && <span className="tabular-nums">· {item.version}</span>}
           </span>
           {item.error && <Warning label={item.error} tone="error" />}

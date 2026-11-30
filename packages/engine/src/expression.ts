@@ -715,7 +715,7 @@ export function templateProblems(input: string, isKnown: (name: string) => boole
   if (!input.includes("{{")) return [];
   let segments: Segment[];
   try {
-    segments = splitTemplate(input);
+    segments = splitTemplate(withoutN8nMarker(input));
   } catch (error) {
     return [error instanceof ExpressionError ? error.detail : String(error)];
   }
@@ -767,10 +767,18 @@ function splitTemplate(input: string): Segment[] {
   return segments;
 }
 
+/**
+ * n8n starts an expression value with "=", for example "={{ $json.a }}". A text that starts with
+ * "=" and has `{{` drops the "=", so both forms work.
+ */
+export function withoutN8nMarker(input: string): string {
+  return input.startsWith("=") && input.includes("{{") ? input.slice(1) : input;
+}
+
 /** A string with one `` and nothing else keeps the value type. Otherwise the result is text. */
 export function resolveTemplate(input: string, scope: Record<string, unknown>): unknown {
   if (!input.includes("{{")) return input;
-  const segments = splitTemplate(input);
+  const segments = splitTemplate(withoutN8nMarker(input));
   const only = segments.length === 1 ? segments[0] : undefined;
   if (only && "expression" in only) return evaluateExpression(only.expression, scope);
   return segments
