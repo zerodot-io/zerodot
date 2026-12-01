@@ -56,6 +56,13 @@ describe("expressions", () => {
     assert.equal(resolveTemplate("{{ $trigger.body.id.toString() }}", scope), "7");
   });
 
+  it("supports startsWith and endsWith on text", () => {
+    assert.equal(evaluateExpression('"hello".startsWith("he")', scope), true);
+    assert.equal(evaluateExpression('"hello".endsWith("he")', scope), false);
+    assert.equal(evaluateExpression('!"hello".startsWith("x")', scope), true);
+    assert.throws(() => evaluateExpression('(1).startsWith("a")', scope), /needs text/);
+  });
+
   it("supports includes and length", () => {
     assert.equal(evaluateExpression('$trigger.body.tags.includes("b")', scope), true);
     assert.equal(evaluateExpression('$trigger.body.tags.includes("z")', scope), false);

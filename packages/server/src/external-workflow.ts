@@ -174,6 +174,10 @@ function conditionText(
     before: `${left} < ${right}`,
     contains: `${left}.includes(${right})`,
     notContains: `!${left}.includes(${right})`,
+    startsWith: `${left}.startsWith(${right})`,
+    notStartsWith: `!${left}.startsWith(${right})`,
+    endsWith: `${left}.endsWith(${right})`,
+    notEndsWith: `!${left}.endsWith(${right})`,
     exists: `${left} != null`,
     notExists: `${left} == null`,
     isNotEmpty: `(${left} != null && ${left} != "")`,
@@ -234,7 +238,8 @@ function conditionParts(
     const text = conditionText(left, right, condition.operation);
     if (text === null) {
       ok = false;
-      return "true";
+      // The value that does not change the result: true for AND, false for OR.
+      return conditions.joiner === "||" ? "false" : "true";
     }
     return text;
   });

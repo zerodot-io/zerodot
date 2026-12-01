@@ -266,6 +266,39 @@ describe("convertExternalWorkflow", () => {
     });
   });
 
+  it("keeps an or group false for a condition with no operator, and maps startsWith", () => {
+    const result = convertExternalWorkflow({
+      nodes: [
+        {
+          name: "Check",
+          type: "acme.if",
+          typeVersion: 2,
+          parameters: {
+            conditions: {
+              combinator: "or",
+              conditions: [
+                { leftValue: "={{ $json.k }}", rightValue: "a", operator: { operation: "regex" } },
+                {
+                  leftValue: "={{ $json.k }}",
+                  rightValue: "b",
+                  operator: { operation: "startsWith" },
+                },
+              ],
+            },
+          },
+        },
+      ],
+      connections: {},
+    });
+    assert.deepEqual(result?.graph.nodes[0]?.config, {
+      condition: {
+        combinator: "or",
+        conditions: ["{{ false }}", '{{ ($input.k).startsWith("b") }}'],
+      },
+    });
+    assert.ok(result?.graph.nodes[0]?.notes || JSON.stringify(result).includes("operator"));
+  });
+
   it("flags an expression that zerodot cannot read", () => {
     const result = convertExternalWorkflow({
       nodes: [

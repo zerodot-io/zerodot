@@ -103,7 +103,7 @@ describe("logic.if", () => {
       subtitle?.({
         condition: { combinator: "or", conditions: ["{{ a == 1 }}", "{{ b }}", "{{ c }}"] },
       }),
-      "{{ a == 1 }} or 2 more",
+      "{{ a == 1 }} (+2)",
     );
     assert.equal(subtitle?.({ condition: { combinator: "or", conditions: [] } }), undefined);
   });

@@ -30,6 +30,7 @@ import {
   Switch,
 } from "@zerodot/ui";
 import { Fragment, useEffect, useState } from "react";
+import { isCondition } from "../lib/condition-rows";
 import { fieldLabel } from "../lib/field-label";
 import { m } from "../lib/i18n";
 import { columnOptions, prefillRow } from "../lib/table-prefill";
@@ -46,7 +47,6 @@ import {
   FieldsEditor,
   FilterEditor,
   formatAny,
-  isCondition,
   isFieldPairs,
   isFlatFilter,
   isRecord,
