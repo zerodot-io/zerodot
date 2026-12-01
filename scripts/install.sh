@@ -565,6 +565,30 @@ is_zerodot_dir() { [[ -f "$1/docker-compose.yml" && -f "$1/apps/web/package.json
 # An install, not only a copy of the code (a developer clone has no .env and no state file).
 is_zerodot_install() { is_zerodot_dir "$1" && [[ -f "$1/$STATE_FILE" || -f "$1/.env" ]]; }
 
+# Docker Compose names a project after its folder. Two folders with the same name (a dev
+# checkout ~/Developer/zerodot and an install ~/zerodot) share containers and volumes.
+compose_project() { basename "$1" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-'; }
+# project_owner DIR -> the folder of another compose project with the same name, else empty.
+project_owner() {
+  command -v docker >/dev/null 2>&1 || return 0
+  local p real w
+  p=$(compose_project "$1")
+  real=$(readlink -f "$1" 2>/dev/null || echo "$1")
+  while IFS= read -r w; do
+    [[ -n "$w" && "$w" != "$1" && "$(readlink -f "$w" 2>/dev/null || echo "$w")" != "$real" ]] && { echo "$w"; return 0; }
+  done < <(docker ps -a --filter "label=com.docker.compose.project=$p" --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | sort -u)
+  return 0
+}
+# name_taken NAME: a new install with this name would share Docker containers or data.
+name_taken() {
+  local dir
+  if ((IS_MAC)); then dir="${DIR_ARG:-$HOME/$1}"; else dir="${DIR_ARG:-/var/www/$1}"; fi
+  [[ -e "$dir" && -n "$(ls -A "$dir" 2>/dev/null)" ]] && return 0
+  command -v docker >/dev/null 2>&1 || return 1
+  [[ -n "$(project_owner "$dir")" ]] && return 0
+  [[ -n "$(docker volume ls -q --filter "name=^$(compose_project "$dir")_postgres-data\$" 2>/dev/null)" ]]
+}
+
 # state_get DIR KEY. Reads .zerodot-install, else guesses from .env.
 state_get() {
   local dir="$1" key="$2" value=""
@@ -1161,6 +1185,12 @@ else
     if ((${#INSTALLS[@]} == 0)); then NAME=zerodot
     elif [[ "$ADDR" == local ]]; then NAME=zerodot-local
     else NAME="zerodot-${DOMAIN%%.*}"; NAME="${NAME//[^a-z0-9-]/-}"; fi
+    # Skip names that Docker or a folder already uses: zerodot, zerodot-2, zerodot-3...
+    if [[ -z "$DIR_ARG" ]] && name_taken "$NAME"; then
+      base="$NAME"; n=2
+      while name_taken "${base}-${n}" && ((n < 50)); do n=$((n + 1)); done
+      NAME="${base}-${n}"
+    fi
     if ((TUI)); then
       ((YES)) || tui_input "Instance name" "Used for the folder, the services and the database.\nLower-case letters, digits and '-'." "$NAME"
       ((YES)) || NAME="$REPLY"
@@ -1309,8 +1339,13 @@ if [[ "$ACTION" == update && ! -f "$DIR/.env" ]]; then
   die "$DIR has no .env. A new .env has new secret keys, and the saved credentials cannot be opened with them. Put back the old .env (from a backup), then run again."
 fi
 # A Docker volume from an old install with the same folder name holds a database with another password.
+if [[ "$MODE" == docker && ! -f "$DIR/.env" ]] && command -v docker >/dev/null; then
+  project=$(compose_project "$DIR")
+  other=$(project_owner "$DIR")
+  [[ -z "$other" ]] || die "The Docker project '${project}' already belongs to ${other}. This install would share its containers and data.
+Pick another name: --name ${project}-2 (or another --dir)."
+fi
 if [[ "$MODE" == docker && "$PG_MODE" == docker && ! -f "$DIR/.env" ]] && command -v docker >/dev/null; then
-  project=$(basename "$DIR" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')
   if [[ -n "$(docker volume ls -q --filter "name=^${project}_postgres-data\$" 2>/dev/null)" ]]; then
     die "Docker volume ${project}_postgres-data is from an old install. It holds a database with the old password.
 Put the old .env in $DIR to use it, or pick another --name. To delete the old data: docker volume rm ${project}_postgres-data"

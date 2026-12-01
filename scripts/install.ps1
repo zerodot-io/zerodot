@@ -31,7 +31,30 @@ $ErrorActionPreference = "Continue"
 $Repo = if ($env:ZERODOT_REPO) { $env:ZERODOT_REPO } else { "https://github.com/zerodot-io/zerodot.git" }
 $Branch = "$env:ZERODOT_BRANCH"
 $StateFile = ".zerodot-install"
+$DirGiven = [bool]$Dir -or [bool]$env:ZERODOT_DIR
+$NameGiven = $PSBoundParameters.ContainsKey("Name")
 if (-not $Dir) { $Dir = if ($env:ZERODOT_DIR) { $env:ZERODOT_DIR } else { Join-Path $HOME $Name } }
+
+# Docker Compose names a project after its folder. Two folders with the same name (a dev
+# checkout and an install) share containers and volumes.
+function Get-Project([string]$dir) { return ((Split-Path $dir -Leaf).ToLower() -replace '[^a-z0-9_-]', '') }
+function Get-ProjectOwner([string]$dir) {
+  if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { return "" }
+  $p = Get-Project $dir
+  $full = [IO.Path]::GetFullPath($dir).TrimEnd('\', '/')
+  $wds = @(docker ps -a --filter "label=com.docker.compose.project=$p" --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>$null | Sort-Object -Unique)
+  foreach ($w in $wds) {
+    if ($w -and ([IO.Path]::GetFullPath($w).TrimEnd('\', '/') -ne $full)) { return $w }
+  }
+  return ""
+}
+function Test-NameTaken([string]$dir) {
+  if ((Test-Path $dir) -and @(Get-ChildItem -Force $dir).Count -gt 0) { return $true }
+  if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { return $false }
+  if (Get-ProjectOwner $dir) { return $true }
+  $p = Get-Project $dir
+  return [bool](docker volume ls -q --filter "name=^${p}_postgres-data`$" 2>$null)
+}
 
 $script:Fails = 0
 $script:Warns = 0
@@ -211,6 +234,15 @@ if ($IsInstall) {
 } else {
   if ($Update) { Die "-Update given but $Dir has no install." }
   $Action = "new"
+  # No name given: skip names that Docker or a folder already uses (zerodot, zerodot-2, ...).
+  if (-not $DirGiven -and -not $NameGiven -and (Test-NameTaken $Dir)) {
+    $base = $Name
+    for ($n = 2; $n -lt 50; $n++) {
+      $Name = "$base-$n"
+      $Dir = Join-Path $HOME $Name
+      if (-not (Test-NameTaken $Dir)) { break }
+    }
+  }
   if (Test-Path $Dir) {
     if (@(Get-ChildItem -Force $Dir).Count -gt 0) { Die "$Dir exists and is not empty." }
   }
@@ -234,7 +266,9 @@ if ($IsInstall) {
   if ($Name -notmatch '^[a-z][a-z0-9-]{0,30}$') { Die "Name '$Name' is not valid. Use lower-case letters, digits and '-'." }
 
   # A Docker volume from an old install with the same folder name holds a database with another password.
-  $project = ((Split-Path $Dir -Leaf).ToLower() -replace '[^a-z0-9_-]', '')
+  $project = Get-Project $Dir
+  $owner = Get-ProjectOwner $Dir
+  if ($owner) { Die "The Docker project '$project' already belongs to $owner. This install would share its containers and data. Pick another name: -Name $project-2 (or another -Dir)." }
   $old = docker volume ls -q --filter "name=^${project}_postgres-data`$" 2>$null
   if ($old) { Die "Docker volume ${project}_postgres-data is from an old install. Put the old .env in $Dir, or pick another -Name. To delete the old data: docker volume rm ${project}_postgres-data" }
 }
