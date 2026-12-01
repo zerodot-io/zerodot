@@ -116,6 +116,8 @@ BACKUP_DIR_ARG=""
 BACKUP_KEEP_ARG=""
 AUTO_UPDATE_ARG="" # daily | weekly | off
 UNINSTALL=0
+SETUP=""           # recommended | advanced. A new install asks.
+AUTO=0             # 1: the questions take their default answer (recommended setup)
 ENV_SETS=()        # KEY=VALUE for .env, from the options. The last one for a key wins.
 
 usage() {
@@ -150,6 +152,8 @@ Usage: install.sh [domain] [options]
   --firewall, --no-firewall  Allow ports 80 and 443 in ufw or firewalld (default: yes).
   --certbot, --no-certbot    nginx: get a certificate from Let's Encrypt (default: yes).
   --check         Look at the server and say what would happen. Changes nothing.
+  --recommended   New install: ask only the address. The script picks the rest (default with --yes).
+  --advanced      New install: ask about each choice: mode, proxy, database, port, admins and more.
   -y, --yes       Do not ask. Use the default answer.
   -h, --help      This text.
 
@@ -313,6 +317,8 @@ while (($#)); do
     --auto-update) opt_when "$1" "${2:-}"; AUTO_UPDATE_ARG="$2"; shift ;;
     --acme-email) opt_value "$1" "${2:-}"; CERTBOT_EMAIL="$2"; shift ;;
     --uninstall) UNINSTALL=1 ;;
+    --recommended) SETUP=recommended ;;
+    --advanced) SETUP=advanced ;;
     -y | --yes) YES=1 ;;
     -h | --help) usage; exit 0 ;;
     -*) echo "Unknown option: $1 (see --help)" >&2; exit 1 ;;
@@ -410,7 +416,7 @@ choose() {
   local title="$1" text="$2" def="$3" i n
   shift 3
   REPLY="$def"
-  if ((YES)) || ! have_tty; then return 0; fi
+  if ((YES || AUTO)) || ! have_tty; then return 0; fi
   local args=("$@")
   n=$((${#args[@]} / 2))
   if ((TUI)); then
@@ -438,7 +444,7 @@ choose_many() {
   n=$((${#args[@]} / 3))
   CHOSEN=()
   ((n > 0)) || return 0
-  if ((YES)) || ! have_tty; then
+  if ((YES || AUTO)) || ! have_tty; then
     for ((i = 0; i < n; i++)); do [[ "${args[3 * i + 2]}" == on ]] && CHOSEN+=("${args[3 * i]}"); done
     return 0
   fi
@@ -465,14 +471,6 @@ input() {
   if ((TUI)) && ((YES == 0)) && have_tty; then tui_input "$1" "$2" "$3"; return; fi
   ((YES)) || ! have_tty || printf '\n%s%s%s\n%b\n' "$B" "$1" "$N" "$2"
   ask "$1 [${3:-empty}]: " "$3"
-}
-# no_yes TITLE TEXT  -> status. Like yes_no, but No is the default.
-no_yes() {
-  if ((YES)) || ! have_tty; then return 1; fi
-  if ((TUI)); then whiptail --title "$1" --defaultno --yesno "$2" 14 78 </dev/tty; return; fi
-  printf '\n%b\n' "$2"
-  ask "$1? [y/N] " "N"
-  [[ "$REPLY" =~ ^[Yy] ]]
 }
 # env_value KEY: the value an option gives to KEY (the last one), else empty.
 env_value() {
@@ -1424,7 +1422,9 @@ EOM
     nginx) echo "  Proxy:   rm /etc/nginx/sites-*/${NAME}.conf /etc/nginx/conf.d/${NAME}.conf, then: systemctl reload nginx" ;;
     cloudflared) echo "  Proxy:   remove the public hostname ${DOMAIN} from your tunnel in Cloudflare" ;;
   esac
-  [[ -z "$(state_get "$DIR" BACKUP_DIR)" ]] || echo "  Backups: $(state_get "$DIR" BACKUP_DIR) (keep them, or remove by hand)"
+  if [[ "$(state_get "$DIR" BACKUP)" =~ ^(daily|weekly)$ ]]; then
+    echo "  Backups: $(state_get "$DIR" BACKUP_DIR) (keep them, or remove by hand)"
+  fi
   echo "  To install again: bash $DIR/scripts/install.sh ${DOMAIN}"
 }
 
@@ -1536,6 +1536,14 @@ if [[ "$ACTION" == update ]]; then
   fi
   say "Updating $DIR ($DOMAIN, $MODE, proxy $PROXY)"
 else
+  # 0. Recommended or advanced. --yes and no terminal: recommended.
+  if [[ -z "$SETUP" ]]; then
+    choose "Setup" "How much do you want to choose?" recommended \
+      recommended "Recommended - give the address, the script picks the rest" \
+      advanced "Advanced - choose mode, proxy, database, port, admins, backups..."
+    SETUP="$REPLY"
+  fi
+
   # 1. Address.
   if [[ -n "$DOMAIN" ]]; then
     ADDR=domain
@@ -1587,6 +1595,9 @@ else
     [[ "$(state_get "$d" DOMAIN)" == "$DOMAIN" ]] && die "$DOMAIN is already used by $d."
   done
 
+  # Recommended: from here on, each question takes its default answer. Options still win.
+  [[ "$SETUP" == advanced ]] || AUTO=1
+
   # 2. Name.
   if [[ -z "$NAME" ]]; then
     if ((${#INSTALLS[@]} == 0)); then NAME=zerodot
@@ -1598,7 +1609,8 @@ else
       while name_taken "${base}-${n}" && ((n < 50)); do n=$((n + 1)); done
       NAME="${base}-${n}"
     fi
-    if ((TUI)); then
+    if ((AUTO)); then :
+    elif ((TUI)); then
       ((YES)) || tui_input "Instance name" "Used for the folder, the services and the database.\nLower-case letters, digits and '-'." "$NAME"
       ((YES)) || NAME="$REPLY"
     else
@@ -1701,10 +1713,9 @@ else
     [[ -n "$DO_CERTBOT" ]] || { chosen certbot && DO_CERTBOT=1 || DO_CERTBOT=0; }
   fi
 
-  # 8. More settings. Options on the command line set them without a question.
-  if no_yes "More settings" "Change more settings?\nPort, admin emails, signup, version, backups and automatic updates.\nThe defaults suit most installs. Options such as --port also set them (see --help)."; then
-    more_settings
-  fi
+  # 8. Advanced: port, admins, signup, version, backups, updates.
+  ((AUTO)) || ((YES)) || ! have_tty || more_settings
+  AUTO=0
 fi
 DO_SWAP="${DO_SWAP:-1}"; DO_FIREWALL="${DO_FIREWALL:-1}"; DO_CERTBOT="${DO_CERTBOT:-1}"
 
@@ -1830,6 +1841,7 @@ fi
 # Step 3: plan
 # ---------------------------------------------------------------------------
 plan_text() {
+  [[ "$SETUP" != recommended ]] || echo "  Setup:    recommended. For more choices: run again with --advanced"
   printf '  Action:   %s\n  Mode:     %s\n  Name:     %s\n  Folder:   %s\n  Address:  %s://%s\n' "$ACTION" "$MODE" "$NAME" "$DIR" "$SCHEME" "$DOMAIN"
   if [[ "$MODE" == native ]]; then
     case "$PG_STATE" in

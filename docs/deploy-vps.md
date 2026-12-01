@@ -16,6 +16,8 @@ You need:
    bash install.sh zerodot.example.com
    ```
 
+   The script asks one question: **Recommended** (give the address, the script picks the rest) or **Advanced** (choose each setting). See [Customize the install](#customize-the-install).
+
    In Docker mode the script pulls the prebuilt image from GHCR (`ghcr.io/zerodot-io/zerodot`). The web, api, worker and sandbox services all use this one image. It does not build on the server. If the pull fails, it builds the image on the server instead. That takes about 10 minutes and needs 4 GB of RAM or more.
 
 3. Open `https://zerodot.example.com` and sign up. The first user is the instance admin.
@@ -191,7 +193,12 @@ For an image mirror, give the image without the tag: `--image registry.example.c
 
 Each option has a default. Give only the ones you need. On an update, options that you do not give again keep their value.
 
-On a new install without `--yes`, the script also asks **Change more settings?** (No is the default). Yes asks for the port, admin emails, signup, version, backups and automatic updates.
+A new install starts with one question:
+
+- **Recommended** (the default): you give the address. The script picks the rest: the mode for this server, the proxy, Postgres and Valkey, and the default port. You see the plan before anything changes.
+- **Advanced**: the script asks about each choice: mode, name, proxy, database, queue, extras, then port, admin emails, signup, version, backups and automatic updates.
+
+`--recommended` or `--advanced` skips the question. `--yes` uses Recommended. In both setups, the options that you give on the command line win.
 
 ### Port and network
 
