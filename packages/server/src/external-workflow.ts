@@ -174,6 +174,10 @@ function conditionText(
     before: `${left} < ${right}`,
     contains: `${left}.includes(${right})`,
     notContains: `!${left}.includes(${right})`,
+    startsWith: `${left}.startsWith(${right})`,
+    notStartsWith: `!${left}.startsWith(${right})`,
+    endsWith: `${left}.endsWith(${right})`,
+    notEndsWith: `!${left}.endsWith(${right})`,
     exists: `${left} != null`,
     notExists: `${left} == null`,
     isNotEmpty: `(${left} != null && ${left} != "")`,
@@ -221,12 +225,12 @@ function readConditions(params: Params): { list: Condition[]; joiner: "&&" | "||
   return { list, joiner: params.combineOperation === "any" ? "||" : "&&" };
 }
 
-/** The conditions as one expression body. `ok` is false when a part has no match. */
-function conditionsBody(
+/** One expression body for each condition. `ok` is false when a part has no match. */
+function conditionParts(
   conditions: { list: Condition[]; joiner: "&&" | "||" },
   root: Root,
   issues: Issues,
-): { body: string; ok: boolean } {
+): { parts: string[]; ok: boolean } {
   let ok = true;
   const parts = conditions.list.map((condition) => {
     const left = operand(condition.left, root, issues);
@@ -234,10 +238,21 @@ function conditionsBody(
     const text = conditionText(left, right, condition.operation);
     if (text === null) {
       ok = false;
-      return "true";
+      // The value that does not change the result: true for AND, false for OR.
+      return conditions.joiner === "||" ? "false" : "true";
     }
     return text;
   });
+  return { parts, ok };
+}
+
+/** The conditions as one expression body. `ok` is false when a part has no match. */
+function conditionsBody(
+  conditions: { list: Condition[]; joiner: "&&" | "||" },
+  root: Root,
+  issues: Issues,
+): { body: string; ok: boolean } {
+  const { parts, ok } = conditionParts(conditions, root, issues);
   if (parts.length === 0) return { body: "true", ok: false };
   return { body: parts.join(` ${conditions.joiner} `), ok };
 }
@@ -426,7 +441,14 @@ const webhook: Mapper = ({ params }) => {
 };
 
 const ifNode: Mapper = ({ params, issues }) => {
-  const { body, ok } = conditionsBody(readConditions(params), "$input", issues);
+  const conditions = readConditions(params);
+  const { parts, ok: partsOk } = conditionParts(conditions, "$input", issues);
+  const ok = partsOk && parts.length > 0;
+  // One expression. With many conditions each one is in parentheses.
+  const body =
+    parts.length > 1
+      ? parts.map((part) => `(${part})`).join(` ${conditions.joiner} `)
+      : (parts[0] ?? "true");
   return {
     type: "logic.if",
     config: { condition: `{{ ${body} }}` },

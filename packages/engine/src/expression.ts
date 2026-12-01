@@ -3,7 +3,7 @@
 /**
  * Small safe expression evaluator. No eval, no new Function, no function calls.
  * Syntax: literals, paths (a.b, a["b"], a[0]), unary ! and -, arithmetic,
- * comparison, && || ??, the ternary operator, `.includes(value)` on lists and text, the
+ * comparison, && || ??, the ternary operator, `.includes(value)` on lists and text, `.startsWith(text)` and `.endsWith(text)` on text, the
  * type helpers `.toString()`, `.toNumber()` and `.toBoolean()`, and `$fromAI("key")` in a node
  * that runs as a tool.
  */
@@ -103,6 +103,7 @@ type Node =
   | { type: "id"; name: string }
   | { type: "member"; object: Node; key: Node; label: string }
   | { type: "includes"; object: Node; arg: Node }
+  | { type: "affix"; method: "startsWith" | "endsWith"; object: Node; arg: Node }
   | { type: "convert"; object: Node; to: Conversion }
   | { type: "unary"; op: string; arg: Node }
   | { type: "binary"; op: string; left: Node; right: Node }
@@ -234,6 +235,11 @@ class Parser {
           const arg = this.ternary();
           this.expectOp(")");
           node = { type: "includes", object: node.object, arg };
+        } else if (label === "startsWith" || label === "endsWith") {
+          this.pos++;
+          const arg = this.ternary();
+          this.expectOp(")");
+          node = { type: "affix", method: label, object: node.object, arg };
         } else {
           throw new ExpressionError("Function calls are not allowed. Use a code node.");
         }
@@ -538,6 +544,14 @@ function evaluate(node: Node, scope: Record<string, unknown>, path: string): unk
       if (typeof object === "string") return typeof arg === "string" && object.includes(arg);
       throw new ExpressionError('"includes" needs a list or text', path);
     }
+    case "affix": {
+      const object = evaluate(node.object, scope, path);
+      const arg = evaluate(node.arg, scope, path);
+      if (typeof object !== "string") {
+        throw new ExpressionError(`"${node.method}" needs text`, path);
+      }
+      return typeof arg === "string" && object[node.method](arg);
+    }
     case "convert":
       return convert(evaluate(node.object, scope, path), node.to, path);
     case "fromAI": {
@@ -684,6 +698,7 @@ function collectNames(node: Node, names: Set<string>): void {
       collectNames(node.key, names);
       return;
     case "includes":
+    case "affix":
       collectNames(node.object, names);
       collectNames(node.arg, names);
       return;

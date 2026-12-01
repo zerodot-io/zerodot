@@ -30,6 +30,7 @@ import {
   Switch,
 } from "@zerodot/ui";
 import { Fragment, useEffect, useState } from "react";
+import { isCondition } from "../lib/condition-rows";
 import { fieldLabel } from "../lib/field-label";
 import { m } from "../lib/i18n";
 import { columnOptions, prefillRow } from "../lib/table-prefill";
@@ -46,7 +47,6 @@ import {
   FieldsEditor,
   FilterEditor,
   formatAny,
-  isComparison,
   isFieldPairs,
   isFlatFilter,
   isRecord,
@@ -424,7 +424,7 @@ export function SchemaForm({
       control = <FilterEditor value={current} onChange={(next) => set(key, next)} />;
     } else if (prop.ui === "sort" && isSortList(current)) {
       control = <SortEditor value={current} onChange={(next) => set(key, next)} />;
-    } else if (prop.ui === "condition" && isComparison(current)) {
+    } else if (prop.ui === "condition" && isCondition(current)) {
       control = <ConditionEditor value={current} onChange={(next) => set(key, next)} />;
     } else if (prop.ui === "timezone" && (current === undefined || typeof current === "string")) {
       control = (

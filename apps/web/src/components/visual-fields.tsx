@@ -4,7 +4,16 @@ import { Delete02Icon, PlusSignIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@zerodot/ui";
 import { useEffect, useRef, useState } from "react";
-import { type Comparison, readComparison, serialize } from "../lib/condition";
+import {
+  blankRow,
+  type Combinator,
+  type CompareRow,
+  type ConditionValue,
+  normalizeCondition,
+  type Row,
+  readCondition,
+  writeCondition,
+} from "../lib/condition-rows";
 import { m, msg } from "../lib/i18n";
 import { ExpressionInput } from "./expression-input";
 
@@ -553,61 +562,143 @@ const COMPARE = [
   { value: "<=", labelKey: "op_is_less_or_equal" },
 ];
 
-export function isComparison(value: unknown): boolean {
-  return value === undefined || value === "" || readComparison(value) !== null;
-}
+type ConditionState = { rows: Row[]; combinator: Combinator };
 
 export function ConditionEditor({
   value,
   onChange,
 }: {
   value: unknown;
-  onChange: (next: string | undefined) => void;
+  onChange: (next: ConditionValue) => void;
 }) {
-  const [state, setState] = useState<Comparison>(
-    () => readComparison(value) ?? { left: "", op: "==", right: "" },
-  );
-  const normalized = useRef(false);
-  // A value saved by an older editor can hold `{{` inside `{{ }}`. Save the fixed form once.
-  useEffect(() => {
-    if (normalized.current) return;
-    normalized.current = true;
-    const read = readComparison(value);
-    if (read && serialize(read) !== value) onChange(serialize(read));
-  }, [value, onChange]);
-  const emit = (next: Comparison) => {
+  const [state, setState] = useState<ConditionState>(() => readCondition(value));
+  // The state that the screen shows now. Two changes in one event read the latest state.
+  const current = useRef(state);
+  // The value that this editor saved last. A different value came from outside (undo, AI).
+  const saved = useRef(JSON.stringify(value ?? null));
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  const apply = (change: (old: ConditionState) => ConditionState) => {
+    const next = change(current.current);
+    current.current = next;
     setState(next);
-    onChange(serialize(next));
+    const written = writeCondition(next.rows, next.combinator);
+    saved.current = JSON.stringify(written ?? null);
+    onChange(written);
   };
+
+  // A value from outside shows at once. A value that an older version saved is saved again.
+  useEffect(() => {
+    const now = JSON.stringify(value ?? null);
+    if (now !== saved.current) {
+      saved.current = now;
+      const next = readCondition(value);
+      current.current = next;
+      setState(next);
+    }
+  }, [value]);
+  // Only at mount.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
+  useEffect(() => {
+    const { changed, next } = normalizeCondition(value);
+    if (changed) {
+      saved.current = JSON.stringify(next ?? null);
+      onChangeRef.current(next);
+    }
+  }, []);
+
+  const setRow = (id: string, row: Row) =>
+    apply((old) => ({ ...old, rows: old.rows.map((r) => (r.id === id ? row : r)) }));
+  const edit = (row: CompareRow, patch: Partial<CompareRow>) =>
+    setRow(row.id, { ...row, ...patch, source: undefined });
+  const combine = (
+    <Select
+      value={state.combinator}
+      items={[
+        { value: "and", label: m.field_and() },
+        { value: "or", label: m.field_or() },
+      ]}
+      onValueChange={(next) =>
+        apply((old) => ({ ...old, combinator: next === "or" ? "or" : "and" }))
+      }
+    >
+      <SelectTrigger aria-label={m.field_combine_with()} className="w-20">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="and">{m.field_and()}</SelectItem>
+        <SelectItem value="or">{m.field_or()}</SelectItem>
+      </SelectContent>
+    </Select>
+  );
   return (
-    <div className="flex flex-col divide-y overflow-hidden rounded-md border bg-card">
-      <ExpressionInput
-        value={state.left}
-        placeholder="value"
-        className={plain}
-        onChange={(left) => emit({ ...state, left })}
-      />
-      <Select
-        value={state.op}
-        items={COMPARE.map((o) => ({ value: o.value, label: msg(o.labelKey) }))}
-        onValueChange={(op) => op && emit({ ...state, op })}
-      >
-        <SelectTrigger aria-label={m.field_operator()} className={plainSelect}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {COMPARE.map((op) => (
-            <SelectItem key={op.value} value={op.value}>
-              {msg(op.labelKey)}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <ExpressionInput
-        value={state.right}
-        placeholder="value"
-        className={plain}
-        onChange={(right) => emit({ ...state, right })}
+    <div className="flex flex-col gap-2">
+      {state.rows.map((row, index) => (
+        <div key={row.id} className="flex flex-col gap-2">
+          {index === 1 && combine}
+          {index > 1 && (
+            <span className="text-muted-foreground">
+              {state.combinator === "or" ? m.field_or() : m.field_and()}
+            </span>
+          )}
+          <div className="flex items-start gap-2">
+            <div className="flex min-w-0 flex-1 flex-col divide-y overflow-hidden rounded-md border bg-card">
+              {row.kind === "raw" ? (
+                <ExpressionInput
+                  value={row.text}
+                  placeholder="value"
+                  className={plain}
+                  onChange={(text) => setRow(row.id, { ...row, text })}
+                />
+              ) : (
+                <>
+                  <ExpressionInput
+                    value={row.left}
+                    placeholder="value"
+                    className={plain}
+                    onChange={(left) => edit(row, { left })}
+                  />
+                  <Select
+                    value={row.op}
+                    items={COMPARE.map((o) => ({ value: o.value, label: msg(o.labelKey) }))}
+                    onValueChange={(op) => op && edit(row, { op })}
+                  >
+                    <SelectTrigger aria-label={m.field_operator()} className={plainSelect}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {COMPARE.map((op) => (
+                        <SelectItem key={op.value} value={op.value}>
+                          {msg(op.labelKey)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <ExpressionInput
+                    value={row.right}
+                    placeholder="value"
+                    className={plain}
+                    // Typed text is a new value: numbers and keywords are not quoted.
+                    onChange={(right) => edit(row, { right })}
+                  />
+                </>
+              )}
+            </div>
+            {state.rows.length > 1 && (
+              <RemoveButton
+                label={m.field_remove_condition()}
+                onClick={() =>
+                  apply((old) => ({ ...old, rows: old.rows.filter((r) => r.id !== row.id) }))
+                }
+              />
+            )}
+          </div>
+        </div>
+      ))}
+      <AddZone
+        label={m.field_add_condition()}
+        onClick={() => apply((old) => ({ ...old, rows: [...old.rows, blankRow()] }))}
       />
     </div>
   );

@@ -149,7 +149,7 @@ describe("convertExternalWorkflow", () => {
     assert.deepEqual(http?.retry, { max: 4, backoffMs: 1000 });
     assert.equal(
       byName.get("Big?")?.config.condition,
-      '{{ ($input.total) > 100 && ($node["Get orders"].data.status) == "paid" }}',
+      '{{ (($input.total) > 100) && (($node["Get orders"].data.status) == "paid") }}',
     );
     assert.deepEqual(byName.get("Mark")?.config, {
       fields: { big: true, id: "{{ $input.id }}" },
@@ -232,6 +232,62 @@ describe("convertExternalWorkflow", () => {
       ["a>input1", "b>input2"],
     );
     if (registry.get("logic.switch")) assert.deepEqual(validateGraphNodes(result.graph), []);
+  });
+
+  it("maps an if with many conditions to one expression", () => {
+    const cond = (value: string) => ({
+      leftValue: "={{ $json.kind }}",
+      rightValue: value,
+      operator: { operation: "equals" },
+    });
+    const ifWith = (combinator: string, values: string[]) =>
+      convertExternalWorkflow({
+        nodes: [
+          {
+            name: "Check",
+            type: "acme.if",
+            typeVersion: 2,
+            parameters: { conditions: { combinator, conditions: values.map(cond) } },
+          },
+        ],
+        connections: {},
+      });
+    assert.deepEqual(ifWith("and", ["a"])?.graph.nodes[0]?.config, {
+      condition: '{{ ($input.kind) == "a" }}',
+    });
+    assert.deepEqual(ifWith("or", ["a", "b"])?.graph.nodes[0]?.config, {
+      condition: '{{ (($input.kind) == "a") || (($input.kind) == "b") }}',
+    });
+  });
+
+  it("keeps an or group false for a condition with no operator, and maps startsWith", () => {
+    const result = convertExternalWorkflow({
+      nodes: [
+        {
+          name: "Check",
+          type: "acme.if",
+          typeVersion: 2,
+          parameters: {
+            conditions: {
+              combinator: "or",
+              conditions: [
+                { leftValue: "={{ $json.k }}", rightValue: "a", operator: { operation: "regex" } },
+                {
+                  leftValue: "={{ $json.k }}",
+                  rightValue: "b",
+                  operator: { operation: "startsWith" },
+                },
+              ],
+            },
+          },
+        },
+      ],
+      connections: {},
+    });
+    assert.deepEqual(result?.graph.nodes[0]?.config, {
+      condition: '{{ (false) || (($input.k).startsWith("b")) }}',
+    });
+    assert.ok(result?.graph.nodes[0]?.notes || JSON.stringify(result).includes("operator"));
   });
 
   it("flags an expression that zerodot cannot read", () => {

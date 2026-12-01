@@ -52,6 +52,8 @@ function isJsonString(text: string): boolean {
   }
 }
 
+/** `$input.a`, `$node["A b"].x`, `$vars.k[0]` */
+const PATH = /^\$[\w$]*(?:\.[\w$]+|\[[^\]]+\])*$/;
 const NUMBER_OR_KEYWORD = /^(-?\d+(\.\d+)?|true|false|null)$/;
 
 /** A path or any expression shows as `{{ x }}`, the same as a dragged field. */
@@ -64,7 +66,7 @@ function wrap(text: string): string {
 /** A number, a keyword, a path or a quoted string stays bare. Other text gets quotes. */
 function quote(right: string): string {
   const text = right.trim();
-  if (text === "" || NUMBER_OR_KEYWORD.test(text) || /^\$[\w.[\]]+$/.test(text)) return text;
+  if (text === "" || NUMBER_OR_KEYWORD.test(text) || PATH.test(text)) return text;
   return isJsonString(text) ? text : JSON.stringify(text);
 }
 
