@@ -1708,8 +1708,8 @@ else
   PROXY="$PROXY_ARG"
   if [[ -z "$PROXY" ]]; then
     PROXY=$(default_proxy)
-    opts=(caddy "Caddy - $([[ $SCHEME == https ]] && echo 'automatic HTTPS. ' )Installed if missing$( ((IS_MAC)) && echo ' (Homebrew)')")
-    ((IS_MAC)) || opts+=(nginx "nginx - a site in nginx$([[ $SCHEME == https ]] && echo ', HTTPS from certbot')")
+    opts=(caddy "Caddy - $([[ $SCHEME == https ]] && echo 'automatic HTTPS. ' || true)Installed if missing$( ((IS_MAC)) && echo ' (Homebrew)' || true)")
+    ((IS_MAC)) || opts+=(nginx "nginx - a site in nginx$([[ $SCHEME == https ]] && echo ', HTTPS from certbot' || true)")
     [[ "$ADDR" == domain ]] && opts+=(cloudflared "Cloudflare Tunnel - no open ports, HTTPS from Cloudflare")
     opts+=(none "None - change no proxy; print the upstream for yours")
     choose "Proxy" "Who receives the web traffic? Ports 80 and 443: ${PORT_OWNER:-free}." "$PROXY" "${opts[@]}"
