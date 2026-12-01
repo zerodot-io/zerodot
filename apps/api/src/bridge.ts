@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { Readable } from "node:stream";
+import { CLIENT_IP_HEADER, trustedClientIp } from "@zerodot/server/client-ip";
 import type { FastifyReply, FastifyRequest } from "fastify";
 
 const BODYLESS = new Set(["GET", "HEAD"]);
@@ -11,6 +12,14 @@ export function toRequest(req: FastifyRequest, signal: AbortSignal): Request {
     if (Array.isArray(value)) for (const v of value) headers.append(name, v);
     else if (value !== undefined) headers.set(name, value);
   }
+  // A caller must not choose its own address. Drop the header, then set it from what we trust.
+  headers.delete(CLIENT_IP_HEADER);
+  const clientIp = trustedClientIp(
+    headers.get("x-forwarded-for"),
+    req.socket.remoteAddress,
+    process.env.ZERODOT_TRUST_PROXY === "true",
+  );
+  if (clientIp) headers.set(CLIENT_IP_HEADER, clientIp);
   const url = `${req.protocol}://${req.headers.host ?? "localhost"}${req.url}`;
   const body = BODYLESS.has(req.method) ? undefined : (req.body as Readable | undefined);
   return new Request(url, {

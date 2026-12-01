@@ -3,7 +3,7 @@
 import { FingerPrintIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { authClient } from "@zerodot/auth/client";
+import { authClient, MIN_PASSWORD_LENGTH } from "@zerodot/auth/client";
 import { Button, Card, Field, FieldGroup, FieldLabel, Input, Logo } from "@zerodot/ui";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { m } from "../lib/i18n";
@@ -31,6 +31,9 @@ export function AuthForm({
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  /** True after the password was right and the account asks for a second code. */
+  const [needsCode, setNeedsCode] = useState(false);
+  const [useBackup, setUseBackup] = useState(false);
   const isSignUp = mode === "sign-up";
   const search = redirectTo ? { redirect: redirectTo } : undefined;
 
@@ -68,6 +71,43 @@ export function AuthForm({
       setError(result.error.message ?? m.common_error_generic());
       return;
     }
+    if (result.data && "twoFactorRedirect" in result.data && result.data.twoFactorRedirect) {
+      setNeedsCode(true);
+      return;
+    }
+    await done();
+  }
+
+  async function onCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    setPending(true);
+    const code = String(new FormData(event.currentTarget).get("code")).trim();
+    const result = useBackup
+      ? await authClient.twoFactor.verifyBackupCode({ code })
+      : await authClient.twoFactor.verifyTotp({ code });
+    setPending(false);
+    if (result.error) {
+      const { code: errorCode, status } = result.error;
+      if (
+        errorCode === "TOO_MANY_ATTEMPTS_REQUEST_NEW_CODE" ||
+        errorCode === "INVALID_TWO_FACTOR_COOKIE"
+      ) {
+        // The code step is over. Go back to the password step.
+        setNeedsCode(false);
+        setUseBackup(false);
+        setError(
+          errorCode === "INVALID_TWO_FACTOR_COOKIE" ? m.twofa_expired() : m.twofa_too_many_codes(),
+        );
+      } else if (errorCode === "ACCOUNT_TEMPORARILY_LOCKED") {
+        setError(m.twofa_locked());
+      } else if (status === 429) {
+        setError(m.twofa_rate_limited());
+      } else {
+        setError(m.twofa_invalid_code());
+      }
+      return;
+    }
     await done();
   }
 
@@ -90,72 +130,127 @@ export function AuthForm({
         <LanguageButton />
       </div>
       <Card className="w-full max-w-sm p-6">
-        <form onSubmit={onSubmit} className="flex flex-col gap-4">
-          <Logo className="text-lg" />
-          <h1 className="font-semibold">
-            {isSignUp ? m.auth_title_sign_up() : m.auth_title_sign_in()}
-          </h1>
-          <FieldGroup>
-            {isSignUp && (
-              <Field>
-                <FieldLabel htmlFor="name">{m.common_name()}</FieldLabel>
-                <Input id="name" name="name" autoComplete="name" required />
-              </Field>
-            )}
-            <Field>
-              <FieldLabel htmlFor="email">{m.common_email()}</FieldLabel>
-              <Input
-                id="email"
-                name="email"
-                type="email"
-                autoComplete={isSignUp ? "email" : "email webauthn"}
-                required
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="password">{m.common_password()}</FieldLabel>
-              <Input
-                id="password"
-                name="password"
-                type="password"
-                autoComplete={isSignUp ? "new-password" : "current-password webauthn"}
-                minLength={8}
-                required
-              />
-            </Field>
-          </FieldGroup>
-          {error && (
-            <p role="alert" className="text-destructive">
-              {error}
+        {needsCode ? (
+          <form onSubmit={onCode} className="flex flex-col gap-4">
+            <Logo className="text-lg" />
+            <h1 className="font-semibold">{m.twofa_title()}</h1>
+            <p className="text-muted-foreground">
+              {useBackup ? m.twofa_sign_in_backup() : m.twofa_sign_in_app()}
             </p>
-          )}
-          <Button type="submit" disabled={pending}>
-            {isSignUp ? m.auth_title_sign_up() : m.auth_title_sign_in()}
-          </Button>
-          {!isSignUp && (
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="code">
+                  {useBackup ? m.twofa_backup_code() : m.twofa_code()}
+                </FieldLabel>
+                <Input
+                  key={useBackup ? "backup" : "totp"}
+                  id="code"
+                  name="code"
+                  autoComplete={useBackup ? "off" : "one-time-code"}
+                  inputMode={useBackup ? "text" : "numeric"}
+                  autoFocus
+                  required
+                />
+              </Field>
+            </FieldGroup>
+            {error && (
+              <p role="alert" className="text-destructive">
+                {error}
+              </p>
+            )}
+            <Button type="submit" disabled={pending}>
+              {m.twofa_verify()}
+            </Button>
             <Button
               type="button"
-              variant="outline"
-              disabled={pending}
-              onClick={() => void onPasskey()}
+              variant="ghost"
+              onClick={() => {
+                setError(null);
+                setUseBackup(!useBackup);
+              }}
             >
-              <HugeiconsIcon icon={FingerPrintIcon} className="size-4" />
-              {m.auth_passkey()}
+              {useBackup ? m.twofa_use_app() : m.twofa_use_backup()}
             </Button>
-          )}
-          {(isSignUp || signupOpen) && (
-            <p className="text-muted-foreground">
-              {isSignUp ? m.auth_have_account() : m.auth_no_account()}{" "}
-              <Link
-                to={isSignUp ? "/sign-in" : "/sign-up"}
-                search={search}
-                className="font-medium text-foreground"
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setError(null);
+                setNeedsCode(false);
+                setUseBackup(false);
+              }}
+            >
+              {m.twofa_back()}
+            </Button>
+          </form>
+        ) : (
+          <form onSubmit={onSubmit} className="flex flex-col gap-4">
+            <Logo className="text-lg" />
+            <h1 className="font-semibold">
+              {isSignUp ? m.auth_title_sign_up() : m.auth_title_sign_in()}
+            </h1>
+            <FieldGroup>
+              {isSignUp && (
+                <Field>
+                  <FieldLabel htmlFor="name">{m.common_name()}</FieldLabel>
+                  <Input id="name" name="name" autoComplete="name" required />
+                </Field>
+              )}
+              <Field>
+                <FieldLabel htmlFor="email">{m.common_email()}</FieldLabel>
+                <Input
+                  id="email"
+                  name="email"
+                  type="email"
+                  autoComplete={isSignUp ? "email" : "email webauthn"}
+                  required
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="password">{m.common_password()}</FieldLabel>
+                <Input
+                  id="password"
+                  name="password"
+                  type="password"
+                  autoComplete={isSignUp ? "new-password" : "current-password webauthn"}
+                  minLength={MIN_PASSWORD_LENGTH}
+                  required
+                />
+              </Field>
+            </FieldGroup>
+            {error && (
+              <p role="alert" className="text-destructive">
+                {error}
+              </p>
+            )}
+            <Button type="submit" disabled={pending}>
+              {isSignUp ? m.auth_title_sign_up() : m.auth_title_sign_in()}
+            </Button>
+            {!isSignUp && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pending}
+                onClick={() => void onPasskey()}
               >
-                {isSignUp ? m.auth_page_sign_in() : m.auth_page_sign_up()}
-              </Link>
-            </p>
-          )}
-        </form>
+                <HugeiconsIcon icon={FingerPrintIcon} className="size-4" />
+                {m.auth_passkey()}
+              </Button>
+            )}
+            {(isSignUp || signupOpen) && (
+              <p className="text-muted-foreground">
+                {isSignUp ? m.auth_have_account() : m.auth_no_account()}{" "}
+                <Link
+                  to={isSignUp ? "/sign-in" : "/sign-up"}
+                  search={search}
+                  className="font-medium text-foreground"
+                >
+                  {isSignUp ? m.auth_page_sign_in() : m.auth_page_sign_up()}
+                </Link>
+              </p>
+            )}
+          </form>
+        )}
       </Card>
     </main>
   );

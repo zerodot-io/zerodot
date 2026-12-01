@@ -183,6 +183,13 @@
       "when": 1796024504151,
       "tag": "0025_ai_chat_threads",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796118362256,
+      "tag": "0026_two_factor",
+      "breakpoints": true
     }
   ]
 }

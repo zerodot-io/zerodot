@@ -16,6 +16,8 @@ import {
 } from "@zerodot/queue";
 import { z } from "zod";
 import { adminConfig } from "./admin-config";
+import { valkeyRateLimitStorage } from "./auth-rate-limit";
+import { CLIENT_IP_HEADER } from "./client-ip";
 import { createHeldLimiter } from "./held-limit";
 
 const int = (fallback: number) => z.coerce.number().int().positive().default(fallback);
@@ -87,6 +89,7 @@ async function init() {
       JSON.stringify({ level: "error", msg: "blobs.not_writable", error: String(error) }),
     ),
   );
+  const redis = createConnection(config.VALKEY_URL);
   const auth = createAuth({
     db: handle.db,
     baseURL: config.ZERODOT_BASE_URL,
@@ -96,8 +99,10 @@ async function init() {
     signupDisabled: async () =>
       config.ZERODOT_SIGNUP_DISABLED || (await getSignupDisabled(handle.db)),
     signupAllowEmails: adminConfig().emails,
+    // The counters live in Valkey, so every process shares them. The API app sets the header.
+    rateLimitStorage: valkeyRateLimitStorage(redis),
+    clientIpHeader: CLIENT_IP_HEADER,
   });
-  const redis = createConnection(config.VALKEY_URL);
   // Node packages load once Valkey is there, so an install in another process reaches this one.
   const { startNodePackages } = await import("./node-packages.server");
   await startNodePackages(handle.db, createConnection(config.VALKEY_URL), (level, msg, fields) =>

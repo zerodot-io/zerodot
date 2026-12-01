@@ -8,3 +8,4 @@
 - [Editor](editor.md): Loops, test runs, import and export.
 - [Scale and high availability](scaling.md): Queues, fair share, blobs, Valkey modes.
 - [Operations](operations.md): System page and data retention.
+- [Sign-in security](security.md): Two-factor authentication, brute-force limits.
