@@ -4,6 +4,7 @@ import { Delete02Icon, PlusSignIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@zerodot/ui";
 import { useEffect, useRef, useState } from "react";
+import { type Comparison, readComparison, serialize } from "../lib/condition";
 import { m, msg } from "../lib/i18n";
 import { ExpressionInput } from "./expression-input";
 
@@ -552,32 +553,6 @@ const COMPARE = [
   { value: "<=", labelKey: "op_is_less_or_equal" },
 ];
 
-const COMPARISON = /^\{\{\s*(.+?)\s*(==|!=|>=|<=|>|<)\s*(.+?)\s*\}\}$/;
-
-type Comparison = { left: string; op: string; right: string };
-
-function readComparison(value: unknown): Comparison | null {
-  if (typeof value !== "string") return null;
-  const match = COMPARISON.exec(value);
-  if (!match) return null;
-  const [, left = "", op = "==", right = ""] = match;
-  // A quoted string shows without quotes.
-  try {
-    const parsed: unknown = JSON.parse(right);
-    if (typeof parsed === "string") return { left, op, right: parsed };
-  } catch {
-    // Not JSON: a number, a $input path or an expression part. Show it as it is.
-  }
-  return { left, op, right };
-}
-
-/** A number, a keyword or a path stays bare. Other text gets quotes. */
-function quote(right: string): string {
-  const text = right.trim();
-  if (text === "" || /^(-?\d+(\.\d+)?|true|false|null|\$[\w.[\]]+|".*")$/.test(text)) return text;
-  return JSON.stringify(text);
-}
-
 export function isComparison(value: unknown): boolean {
   return value === undefined || value === "" || readComparison(value) !== null;
 }
@@ -592,13 +567,17 @@ export function ConditionEditor({
   const [state, setState] = useState<Comparison>(
     () => readComparison(value) ?? { left: "", op: "==", right: "" },
   );
+  const normalized = useRef(false);
+  // A value saved by an older editor can hold `{{` inside `{{ }}`. Save the fixed form once.
+  useEffect(() => {
+    if (normalized.current) return;
+    normalized.current = true;
+    const read = readComparison(value);
+    if (read && serialize(read) !== value) onChange(serialize(read));
+  }, [value, onChange]);
   const emit = (next: Comparison) => {
     setState(next);
-    onChange(
-      next.left.trim() === ""
-        ? undefined
-        : `{{ ${next.left.trim()} ${next.op} ${quote(next.right) || '""'} }}`,
-    );
+    onChange(serialize(next));
   };
   return (
     <div className="flex flex-col divide-y overflow-hidden rounded-md border bg-card">
