@@ -556,6 +556,17 @@ const COMPARISON = /^\{\{\s*(.+?)\s*(==|!=|>=|<=|>|<)\s*(.+?)\s*\}\}$/;
 
 type Comparison = { left: string; op: string; right: string };
 
+const WRAPPED = /^\{\{\s*([\s\S]+?)\s*\}\}$/;
+
+/** `{{ x }}` becomes `x`. A comparison is one expression, so it cannot hold `{{` inside. */
+function unwrap(text: string): string {
+  const trimmed = text.trim();
+  return WRAPPED.exec(trimmed)?.[1] ?? trimmed;
+}
+
+/** A path shows as `{{ x }}`, the same as a field dragged from the input. */
+const wrap = (text: string) => (text.startsWith("$") ? `{{ ${text} }}` : text);
+
 function readComparison(value: unknown): Comparison | null {
   if (typeof value !== "string") return null;
   const match = COMPARISON.exec(value);
@@ -564,11 +575,11 @@ function readComparison(value: unknown): Comparison | null {
   // A quoted string shows without quotes.
   try {
     const parsed: unknown = JSON.parse(right);
-    if (typeof parsed === "string") return { left, op, right: parsed };
+    if (typeof parsed === "string") return { left: wrap(left), op, right: parsed };
   } catch {
     // Not JSON: a number, a $input path or an expression part. Show it as it is.
   }
-  return { left, op, right };
+  return { left: wrap(left), op, right: wrap(right) };
 }
 
 /** A number, a keyword or a path stays bare. Other text gets quotes. */
@@ -577,6 +588,9 @@ function quote(right: string): string {
   if (text === "" || /^(-?\d+(\.\d+)?|true|false|null|\$[\w.[\]]+|".*")$/.test(text)) return text;
   return JSON.stringify(text);
 }
+
+/** `{{ x }}` on the right is an expression, so it gets no quotes. */
+const right = (text: string) => (WRAPPED.test(text.trim()) ? unwrap(text) : quote(text));
 
 export function isComparison(value: unknown): boolean {
   return value === undefined || value === "" || readComparison(value) !== null;
@@ -597,7 +611,7 @@ export function ConditionEditor({
     onChange(
       next.left.trim() === ""
         ? undefined
-        : `{{ ${next.left.trim()} ${next.op} ${quote(next.right) || '""'} }}`,
+        : `{{ ${unwrap(next.left)} ${next.op} ${right(next.right) || '""'} }}`,
     );
   };
   return (
