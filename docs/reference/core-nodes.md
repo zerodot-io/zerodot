@@ -17,6 +17,7 @@
 - Each condition has two values and an operator. Click **Add Condition** to add more conditions.
 - Choose **And** or **Or** to join the conditions. **And**: all conditions must be true. **Or**: one true condition is enough. The choice applies to all conditions.
 - With no conditions, the node uses the `false` output.
+- Every row is evaluated. To guard a field that can be missing, put both checks in one row, for example `{{ $input.a != null && $input.a.b > 1 }}`.
 - In the saved workflow, one condition is an expression, for example `{{ $input.status == 200 }}`. Many conditions are `{ "combinator": "and" | "or", "conditions": ["{{ ... }}", ...] }`.
 - An n8n `If` node with many conditions imports as many conditions with the same join.
 

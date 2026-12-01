@@ -24,7 +24,11 @@ const edge = (from: string, fromPort: string, to: string) => ({
 });
 
 /** trigger -> if; true -> yes; false -> no. Returns the ids of the nodes that ran. */
-async function ran(condition: unknown, triggerInput: unknown) {
+async function ran(
+  condition: unknown,
+  triggerInput: unknown,
+  extra: { env?: Record<string, string>; variables?: Record<string, unknown> } = {},
+) {
   const graph: Graph = {
     schema: 1,
     nodes: [
@@ -42,6 +46,7 @@ async function ran(condition: unknown, triggerInput: unknown) {
     triggerInput,
     mode: "production",
     signal: new AbortController().signal,
+    ...extra,
     hooks: [{ afterNode: (e) => void (e.status === "succeeded" && ids.push(e.node.id)) }],
   });
   return { result, ids };
@@ -68,24 +73,25 @@ describe("logic.if through the engine", () => {
     assert.ok((await ran(group, { a: 2, b: 3 })).ids.includes("no"));
   });
 
-  it("stops at the first false condition of an and group", async () => {
+  it("reads $env and $vars in a legacy string and in a group", async () => {
+    const extra = { env: { FOO: "x" }, variables: { limit: 5 } };
+    assert.ok((await ran('{{ $env.FOO == "x" }}', {}, extra)).ids.includes("yes"));
+    const group = {
+      combinator: "and",
+      conditions: ['{{ $env.FOO == "x" }}', "{{ $vars.limit == 5 }}"],
+    };
+    assert.ok((await ran(group, {}, extra)).ids.includes("yes"));
+    assert.ok((await ran(group, {}, { ...extra, env: { FOO: "y" } })).ids.includes("no"));
+  });
+
+  it("evaluates every row, so a row can fail", async () => {
     const group = {
       combinator: "and",
       conditions: ["{{ $input.a != null }}", "{{ $input.a.b > 1 }}"],
     };
-    const { result, ids } = await ran(group, { a: null });
-    assert.equal(result.status, "succeeded");
-    assert.ok(ids.includes("no"));
-  });
-
-  it("stops at the first true condition of an or group", async () => {
-    const group = {
-      combinator: "or",
-      conditions: ["{{ $input.a == null }}", "{{ $input.a.b > 1 }}"],
-    };
-    const { result, ids } = await ran(group, { a: null });
-    assert.equal(result.status, "succeeded");
-    assert.ok(ids.includes("yes"));
+    assert.equal((await ran(group, { a: null })).result.status, "failed");
+    const guarded = "{{ $input.a != null && $input.a.b > 1 }}";
+    assert.ok((await ran(guarded, { a: null })).ids.includes("no"));
   });
 
   it("fails on the bad condition", async () => {
@@ -96,40 +102,30 @@ describe("logic.if through the engine", () => {
   });
 
   it("fails on a group that is not valid", async () => {
-    const { result } = await ran({ combinator: "xor", conditions: ["{{ true }}"] }, {});
+    const { result } = await ran({ combinator: "xor", conditions: [true] }, {});
     assert.equal(result.status, "failed");
     assert.match(result.error?.message ?? "", /not valid/);
   });
 });
 
 describe("evaluateCondition", () => {
-  const scope = {};
   it("is false with no conditions and skips blank items", () => {
-    assert.equal(evaluateCondition({ combinator: "and", conditions: [] }, scope), false);
-    assert.equal(evaluateCondition({ combinator: "or", conditions: [""] }, scope), false);
-    assert.equal(
-      evaluateCondition({ combinator: "and", conditions: ["", "{{ true }}"] }, scope),
-      true,
-    );
-    assert.equal(
-      evaluateCondition({ combinator: "or", conditions: ["  ", "{{ false }}"] }, scope),
-      false,
-    );
+    assert.equal(evaluateCondition({ combinator: "and", conditions: [] }), false);
+    assert.equal(evaluateCondition({ combinator: "or", conditions: [""] }), false);
+    assert.equal(evaluateCondition({ combinator: "and", conditions: ["", true] }), true);
+    assert.equal(evaluateCondition({ combinator: "or", conditions: ["  ", false] }), false);
   });
 
   it("keeps the old shapes", () => {
-    assert.equal(evaluateCondition(undefined, scope), false);
-    assert.equal(evaluateCondition(true, scope), true);
-    assert.equal(evaluateCondition("{{ 1 == 1 }}", scope), true);
-    assert.equal(evaluateCondition("", scope), false);
+    assert.equal(evaluateCondition(undefined), false);
+    assert.equal(evaluateCondition(true), true);
+    assert.equal(evaluateCondition("yes"), true);
+    assert.equal(evaluateCondition(""), false);
   });
 
   it("throws for an object that is not a group", () => {
-    assert.throws(() => evaluateCondition({ conditions: [true] }, scope), /not valid/);
-    assert.throws(
-      () => evaluateCondition({ combinator: "xor", conditions: [] }, scope),
-      /not valid/,
-    );
-    assert.throws(() => evaluateCondition([true], scope), /not valid/);
+    assert.throws(() => evaluateCondition({ conditions: [true] }), /not valid/);
+    assert.throws(() => evaluateCondition({ combinator: "xor", conditions: [] }), /not valid/);
+    assert.throws(() => evaluateCondition([true]), /not valid/);
   });
 });

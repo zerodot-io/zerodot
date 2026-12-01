@@ -147,13 +147,10 @@ describe("convertExternalWorkflow", () => {
     assert.deepEqual(http?.config.headers, { "x-key": "abc" });
     assert.deepEqual(http?.config.body, { limit: 10 });
     assert.deepEqual(http?.retry, { max: 4, backoffMs: 1000 });
-    assert.deepEqual(byName.get("Big?")?.config.condition, {
-      combinator: "and",
-      conditions: [
-        "{{ ($input.total) > 100 }}",
-        '{{ ($node["Get orders"].data.status) == "paid" }}',
-      ],
-    });
+    assert.equal(
+      byName.get("Big?")?.config.condition,
+      '{{ (($input.total) > 100) && (($node["Get orders"].data.status) == "paid") }}',
+    );
     assert.deepEqual(byName.get("Mark")?.config, {
       fields: { big: true, id: "{{ $input.id }}" },
       keepInput: true,
@@ -237,7 +234,7 @@ describe("convertExternalWorkflow", () => {
     if (registry.get("logic.switch")) assert.deepEqual(validateGraphNodes(result.graph), []);
   });
 
-  it("maps an if with one condition to an expression and with an or to a group", () => {
+  it("maps an if with many conditions to one expression", () => {
     const cond = (value: string) => ({
       leftValue: "={{ $json.kind }}",
       rightValue: value,
@@ -259,10 +256,7 @@ describe("convertExternalWorkflow", () => {
       condition: '{{ ($input.kind) == "a" }}',
     });
     assert.deepEqual(ifWith("or", ["a", "b"])?.graph.nodes[0]?.config, {
-      condition: {
-        combinator: "or",
-        conditions: ['{{ ($input.kind) == "a" }}', '{{ ($input.kind) == "b" }}'],
-      },
+      condition: '{{ (($input.kind) == "a") || (($input.kind) == "b") }}',
     });
   });
 
@@ -291,10 +285,7 @@ describe("convertExternalWorkflow", () => {
       connections: {},
     });
     assert.deepEqual(result?.graph.nodes[0]?.config, {
-      condition: {
-        combinator: "or",
-        conditions: ["{{ false }}", '{{ ($input.k).startsWith("b") }}'],
-      },
+      condition: '{{ (false) || (($input.k).startsWith("b")) }}',
     });
     assert.ok(result?.graph.nodes[0]?.notes || JSON.stringify(result).includes("operator"));
   });

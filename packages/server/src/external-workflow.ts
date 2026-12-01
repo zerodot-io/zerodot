@@ -444,17 +444,14 @@ const ifNode: Mapper = ({ params, issues }) => {
   const conditions = readConditions(params);
   const { parts, ok: partsOk } = conditionParts(conditions, "$input", issues);
   const ok = partsOk && parts.length > 0;
-  // One condition is an expression. Many conditions are a group, the same as in the editor.
-  const condition =
+  // One expression. With many conditions each one is in parentheses.
+  const body =
     parts.length > 1
-      ? {
-          combinator: conditions.joiner === "||" ? "or" : "and",
-          conditions: parts.map((part) => `{{ ${part} }}`),
-        }
-      : `{{ ${parts[0] ?? "true"} }}`;
+      ? parts.map((part) => `(${part})`).join(` ${conditions.joiner} `)
+      : (parts[0] ?? "true");
   return {
     type: "logic.if",
-    config: { condition },
+    config: { condition: `{{ ${body} }}` },
     out: (index) => (index === 1 ? "false" : "true"),
     checks: ok ? [] : ["A condition has no zerodot operator. Write it again."],
   };
