@@ -31,6 +31,7 @@ import { AiProvidersSection } from "../components/ai-providers-section";
 import { AccountForm, PasskeyList, PasswordForm } from "../components/auth-settings";
 import { ConfirmDialog } from "../components/confirm-dialog";
 import { SYSTEM_TABS, SystemHeader, type SystemTab } from "../components/system-header";
+import { TwoFactorSettings } from "../components/two-factor";
 import { formatAge, isStaleWorker } from "../lib/admin-format";
 import { m, msg } from "../lib/i18n";
 import type { Json } from "../lib/json";
@@ -1118,6 +1119,9 @@ function System() {
           </Section>
           <Section title={m.sys_password()}>
             <PasswordForm />
+          </Section>
+          <Section title={m.twofa_title()}>
+            <TwoFactorSettings />
           </Section>
           <Section title={m.sys_passkeys()}>
             <PasskeyList />
