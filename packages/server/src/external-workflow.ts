@@ -364,8 +364,8 @@ function cronOfOldTrigger(params: Params, checks: string[]): string {
   }
 }
 
-const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
-const WEBHOOK_METHODS = [...HTTP_METHODS, "HEAD"];
+const HTTP_METHODS = ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"];
+const WEBHOOK_METHODS = [...HTTP_METHODS];
 
 const httpRequest: Mapper = ({ params, issues }) => {
   const checks: string[] = [];
@@ -376,15 +376,48 @@ const httpRequest: Mapper = ({ params, issues }) => {
     Object.fromEntries(list.map((item) => [item.name, convertValue(item.value, "$input", issues)]));
   const query = record(pairs(params.queryParameters));
   const headers = record(pairs(params.headerParameters));
-  let body: unknown;
-  if (params.specifyBody === "json" || typeof params.jsonBody === "string") {
-    body = jsonOrText(String(convertValue(str(params.jsonBody), "$input", issues)));
-  } else if (params.contentType === "raw" && typeof params.body === "string") {
-    body = convertValue(params.body, "$input", issues);
-  } else {
+
+  // Body handling — map contentType to our config shape
+  const contentType = str(params.contentType, "json");
+  let bodyConfig: Record<string, unknown> = {};
+  if (contentType === "json") {
+    if (params.specifyBody === "json" || typeof params.jsonBody === "string") {
+      // For imports, parse the JSON into `body` so expressions resolve properly
+      const parsed = jsonOrText(String(convertValue(str(params.jsonBody), "$input", issues)));
+      bodyConfig = { contentType: "json", body: parsed };
+    } else {
+      const fields = pairs(params.bodyParameters);
+      if (fields.length > 0) {
+        bodyConfig = { contentType: "json", body: record(fields) };
+      }
+    }
+  } else if (contentType === "form-urlencoded") {
     const fields = pairs(params.bodyParameters);
-    if (fields.length > 0) body = record(fields);
+    bodyConfig = {
+      contentType: "form-urlencoded",
+      specifyFormBody: "fields",
+      formBody: record(fields),
+    };
+  } else if (contentType === "multipart-form-data") {
+    const fields = pairs(params.bodyParameters);
+    bodyConfig = {
+      contentType: "multipart-form-data",
+      multipartBody: fields.map((f) => ({ name: f.name, value: String(f.value) })),
+    };
+  } else if (contentType === "raw") {
+    bodyConfig = {
+      contentType: "raw",
+      rawBody:
+        typeof params.body === "string" ? String(convertValue(params.body, "$input", issues)) : "",
+      rawContentType: str(params.rawContentType, ""),
+    };
+  } else if (contentType === "binaryData") {
+    bodyConfig = {
+      contentType: "binaryData",
+      inputDataFieldName: str(params.inputDataFieldName, ""),
+    };
   }
+
   if (typeof params.jsonQuery === "string" && params.specifyQuery === "json") {
     checks.push("The query parameters were JSON. Add them as fields.");
   }
@@ -396,6 +429,17 @@ const httpRequest: Mapper = ({ params, issues }) => {
     isRecord(options.response) && isRecord(options.response.response)
       ? options.response.response
       : {};
+  const redirect =
+    isRecord(options.redirect) && isRecord(options.redirect.redirect)
+      ? options.redirect.redirect
+      : {};
+  const pagination =
+    isRecord(options.pagination) && isRecord(options.pagination.pagination)
+      ? options.pagination.pagination
+      : {};
+  const batching =
+    isRecord(options.batching) && isRecord(options.batching.batch) ? options.batching.batch : {};
+
   return {
     type: "http.request",
     config: {
@@ -405,10 +449,37 @@ const httpRequest: Mapper = ({ params, issues }) => {
       ...(Object.keys(query).length > 0 ? { query } : {}),
       sendHeaders: Object.keys(headers).length > 0,
       ...(Object.keys(headers).length > 0 ? { headers } : {}),
-      sendBody: body !== undefined,
-      ...(body !== undefined ? { body } : {}),
+      ...(Object.keys(bodyConfig).length > 0 ? { sendBody: true, ...bodyConfig } : {}),
       timeoutMs: Math.min(300_000, Math.max(1, num(options.timeout, 30_000))),
       fullResponse: response.fullResponse === true,
+      neverError: response.neverError === true ? true : undefined,
+      responseFormat:
+        str(response.responseFormat, "autodetect") !== "autodetect"
+          ? str(response.responseFormat, "autodetect")
+          : undefined,
+      ...(redirect.followRedirects !== undefined
+        ? { followRedirects: redirect.followRedirects === true }
+        : {}),
+      ...(redirect.maxRedirects !== undefined
+        ? { maxRedirects: num(redirect.maxRedirects, 21) }
+        : {}),
+      ...(typeof options.ignoreSSL === "boolean" ? { ignoreSSL: options.ignoreSSL } : {}),
+      ...(typeof options.proxy === "string" && options.proxy !== ""
+        ? { proxy: options.proxy }
+        : {}),
+      ...(pagination.paginationMode && pagination.paginationMode !== "off"
+        ? {
+            paginationMode: pagination.paginationMode,
+            ...(typeof pagination.nextURL === "string" ? { nextURL: pagination.nextURL } : {}),
+            ...(pagination.limitPagesFetched === true
+              ? { limitPagesFetched: true, maxPages: num(pagination.maxRequests, 100) }
+              : {}),
+          }
+        : {}),
+      ...(typeof batching.batchSize === "number" ? { batchSize: batching.batchSize } : {}),
+      ...(typeof batching.batchInterval === "number"
+        ? { batchInterval: batching.batchInterval }
+        : {}),
     },
     checks,
   };
