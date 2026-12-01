@@ -3,6 +3,7 @@
 #
 # Install or update Zerodot on a Linux server: Ubuntu, Debian, Fedora, RHEL (Rocky, Alma) or Arch.
 # HTTPS comes from Caddy (default), nginx with certbot, or a Cloudflare Tunnel.
+# macOS 13+: Docker mode only (Docker Desktop or OrbStack). Run it without sudo.
 #
 #   sudo bash install.sh zerodot.example.com                      # asks what it needs to ask
 #   sudo bash install.sh --check                                  # looks at the server, changes nothing
@@ -15,9 +16,53 @@
 # Run `bash install.sh --help` for all options.
 set -euo pipefail
 
+# Windows (Git Bash, MSYS2, Cygwin): hand over to install.ps1. WSL is Linux and stays here.
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*)
+    ps1="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/install.ps1"
+    [[ -f "$ps1" ]] || { echo "error: on Windows, run scripts/install.ps1 in PowerShell (not found next to this script)." >&2; exit 1; }
+    # install.ps1 takes PowerShell options: map the ones that mean the same.
+    args=()
+    while (($#)); do
+      case "$1" in
+        --check) args+=(-Check) ;;
+        --update) args+=(-Update) ;;
+        -y | --yes) args+=(-Yes) ;;
+        --name) args+=(-Name "${2:-}"); shift ;;
+        --dir) args+=(-Dir "${2:-}"); shift ;;
+        --proxy) args+=(-Proxy "${2:-}"); shift ;;
+        --no-proxy) args+=(-Proxy none) ;;
+        --local) ;;
+        -*) echo "error: $1 is not available on Windows. See: install.ps1 (Docker mode, localhost or Cloudflare Tunnel)." >&2; exit 1 ;;
+        *) args+=(-Domain "$1") ;;
+      esac
+      shift
+    done
+    command -v cygpath >/dev/null && ps1=$(cygpath -w "$ps1")
+    exec powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$ps1" "${args[@]}"
+    ;;
+esac
+
+# macOS has bash 3.2 in /bin. The script needs bash 4.4 or newer: use the Homebrew bash.
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
+  for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do
+    [[ -x "$b" ]] && exec "$b" "$0" "$@"
+  done
+  echo "error: bash ${BASH_VERSION} is too old. Install a newer bash (macOS: brew install bash), then run again." >&2
+  exit 1
+fi
+
+IS_MAC=0
+case "$(uname -s)" in
+  Linux) ;;
+  Darwin) IS_MAC=1 ;;
+  *) echo "error: install.sh runs on Linux or macOS only. On Windows, use scripts/install.ps1." >&2; exit 1 ;;
+esac
+
 ZERODOT_REPO="${ZERODOT_REPO:-https://github.com/zerodot-io/zerodot.git}"
 ZERODOT_BRANCH="${ZERODOT_BRANCH:-}"
 CADDYFILE="/etc/caddy/Caddyfile"
+((IS_MAC == 0)) || CADDYFILE="$(brew --prefix 2>/dev/null || echo /opt/homebrew)/etc/Caddyfile"
 STATE_FILE=".zerodot-install"
 
 DOMAIN=""
@@ -48,14 +93,16 @@ Usage: install.sh [domain] [options]
 
   --no-domain     No domain: use <server-ip>.sslip.io, with HTTPS (needs ports 80 and 443).
   --ip            No domain: use the server IP over plain HTTP. For tests or a private network only.
+  --local         Only on this computer: http://localhost:PORT, no proxy. Default on macOS.
 
   --docker        Run with Docker Compose (default).
-  --native        Run without Docker: systemd services, host Postgres and Valkey.
+  --native        Run without Docker: systemd services, host Postgres and Valkey. Linux only.
   --update        Update an install that exists. Skips the question.
   --new           Set up another instance. Skips the question.
   --name NAME     Name of the instance (default: zerodot). Used for the folder, services and database.
-  --dir PATH      Folder for the code (default: /var/www/NAME).
+  --dir PATH      Folder for the code (default: /var/www/NAME; macOS: ~/NAME).
   --proxy KIND    Who receives the web traffic: caddy (default), nginx, cloudflared or none.
+                  macOS: caddy (Homebrew), cloudflared or none.
                   none: the script changes no proxy and prints the upstream.
   --no-proxy      Same as --proxy none.
   --postgres WHERE  docker (own container; Docker mode only) or host (Postgres on this server).
@@ -101,6 +148,7 @@ while (($#)); do
     --allow-host-changes) ALLOW_HOST_CHANGES=1 ;;
     --no-domain) ADDR=sslip ;;
     --ip) ADDR=ip; SCHEME=http ;;
+    --local) ADDR=local; SCHEME=http; PROXY_ARG=none ;;
     --swap) DO_SWAP=1 ;;
     --no-swap) DO_SWAP=0 ;;
     --firewall) DO_FIREWALL=1 ;;
@@ -289,6 +337,11 @@ to_docker_host() { printf '%s' "$1" | sed -E 's#^([a-z]+://([^@/]*@)?)(localhost
 ver_ge() { [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" == "$2" ]]; }
 # Do not write `cmd | grep -q`: grep exits early, cmd gets SIGPIPE, and pipefail reports a failure.
 port_in_use() {
+  # macOS: netstat shows the listeners of all users. The address ends in .PORT (*.443, 127.0.0.1.3000).
+  if ((IS_MAC)); then
+    [[ -n "$(netstat -an -p tcp 2>/dev/null | awk -v p=".$1" '$NF == "LISTEN" && substr($4, length($4) - length(p) + 1) == p' || true)" ]]
+    return
+  fi
   if command -v ss >/dev/null; then [[ -n "$(ss -ltnH "sport = :$1" 2>/dev/null || true)" ]]; return; fi
   # No ss: read the kernel table. State 0A = LISTEN. The port is hex.
   local hex
@@ -297,7 +350,10 @@ port_in_use() {
 }
 unit_exists() { local out; out=$(systemctl list-unit-files "$1" 2>/dev/null || true); [[ "$out" == *"$1"* ]]; }
 ufw_active() { command -v ufw >/dev/null && [[ "$(ufw status 2>/dev/null || true)" == *"Status: active"* ]]; }
-listener() { ss -ltnpH "sport = :$1" 2>/dev/null | grep -o 'users:(("[^"]*"' | head -1 | cut -d'"' -f2 || true; }
+listener() {
+  # macOS: lsof sees only the processes of this user. Unknown is the result for the others.
+  if ((IS_MAC)); then lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR == 2 {print $1}' || true; return; fi
+  ss -ltnpH "sport = :$1" 2>/dev/null | grep -o 'users:(("[^"]*"' | head -1 | cut -d'"' -f2 || true; }
 
 RESERVED=""
 FREE_PORT=""
@@ -313,13 +369,16 @@ free_port() {
 # What the script changed. If it stops, it prints the list, so you know the state.
 # ---------------------------------------------------------------------------
 CHANGES=()
+LOCK_DIR=""   # macOS: a lock folder (no flock there)
 LOG_FILE=/var/log/zerodot-install.log
+((IS_MAC == 0)) || LOG_FILE="$HOME/Library/Logs/zerodot-install.log"
 changed() {
   CHANGES+=("$*")
   { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG_FILE"; } 2>/dev/null || true
 }
 on_exit() {
   local status=$?
+  [[ -z "$LOCK_DIR" ]] || rmdir "$LOCK_DIR" 2>/dev/null || true
   if ((status != 0 && ${#CHANGES[@]} > 0)); then
     printf '\n%sThe script stopped. Before it stopped, it changed:%s\n' "$Y" "$N" >&2
     printf '  - %s\n' "${CHANGES[@]}" >&2
@@ -340,9 +399,18 @@ backup() {
   changed "Copy of $1 in $BACKUP"
 }
 
-svc_active() { systemctl is-active --quiet "$1" 2>/dev/null; }
+# macOS: Homebrew services (launchd) take the place of systemd.
+brew_svc_status() { brew services list 2>/dev/null | awk -v s="$1" '$1 == s {print $2}' || true; }
+svc_active() {
+  if ((IS_MAC)); then [[ "$(brew_svc_status "$1")" == started ]]; return; fi
+  systemctl is-active --quiet "$1" 2>/dev/null
+}
 # svc_start UNIT: start and enable a service that the script installed.
 svc_start() {
+  if ((IS_MAC)); then
+    if svc_active "$1"; then brew services restart "$1" >/dev/null; else brew services start "$1" >/dev/null; fi
+    return
+  fi
   systemctl enable "$1" >/dev/null 2>&1 || true
   if svc_active "$1"; then systemctl reload "$1" 2>/dev/null || systemctl restart "$1"; else systemctl start "$1"; fi
 }
@@ -564,7 +632,23 @@ HAS_DOCKER=0; DOCKER_OK=0
 PG_STATE=none; PG_VERNUM=0; PG_PORT=5432
 RD_STATE=none; RD_CLI=""; RD_VERSION=""; RD_POLICY=""; RD_AUTH=0
 
+check_os_mac() {
+  OS_ID=macos
+  OS_VER=$(sw_vers -productVersion 2>/dev/null || echo 0)
+  if ver_ge "$OS_VER" 13; then ok "macOS $OS_VER"; else bad "macOS $OS_VER is too old. Use 13 or newer."; fi
+  ARCH=$(uname -m)
+  case "$ARCH" in
+    x86_64 | arm64) ok "CPU type $ARCH" ;;
+    *) bad "CPU type $ARCH is not supported." ;;
+  esac
+  command -v git >/dev/null || bad "No git. Install the command line tools: xcode-select --install"
+  if command -v brew >/dev/null; then ok "Homebrew $(brew --version 2>/dev/null | awk 'NR == 1 {print $2}')"
+  else note "No Homebrew. --proxy caddy needs it (https://brew.sh). --proxy none and cloudflared do not."; fi
+  ok "Docker mode only on macOS (no systemd)"
+}
+
 check_os() {
+  ((IS_MAC == 0)) || { check_os_mac; return 0; }
   local id like
   # Read it in a subshell: the file sets NAME, which is also the name of the instance.
   if [[ -r /etc/os-release ]]; then
@@ -619,10 +703,18 @@ check_network() {
 }
 
 check_resources() {
-  MEM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
-  SWAP_MB=$(awk '/SwapTotal/ {print int($2/1024)}' /proc/meminfo)
-  local cpus free_gb
-  cpus=$(nproc)
+  local cpus free_gb disk=/var
+  if ((IS_MAC)); then
+    # macOS adds swap by itself. The Docker VM has its own memory limit (see check_docker).
+    MEM_MB=$(($(sysctl -n hw.memsize) / 1024 / 1024))
+    SWAP_MB=$MEM_MB
+    cpus=$(sysctl -n hw.ncpu)
+    disk="$HOME"
+  else
+    MEM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+    SWAP_MB=$(awk '/SwapTotal/ {print int($2/1024)}' /proc/meminfo)
+    cpus=$(nproc)
+  fi
   if ((MEM_MB < 1024)); then
     bad "RAM ${MEM_MB} MB. Zerodot needs 2 GB or more (swap can help)."
   elif ((MEM_MB < 2048)); then
@@ -631,10 +723,10 @@ check_resources() {
     ok "RAM ${MEM_MB} MB, ${cpus} CPU"
   fi
   if ((MEM_MB < 3900 && SWAP_MB == 0)); then tip "Add swap before building (the script does this for you)."; fi
-  free_gb=$(df -Pk /var 2>/dev/null | awk 'NR==2 {print int($4/1024/1024)}')
-  if ((free_gb < 4)); then bad "Disk: ${free_gb} GB free on /var. Need 8 GB or more."
-  elif ((free_gb < 8)); then note "Disk: ${free_gb} GB free on /var. Docker images and data use about 6 GB."
-  else ok "Disk: ${free_gb} GB free on /var"; fi
+  free_gb=$(df -Pk "$disk" 2>/dev/null | awk 'NR==2 {print int($4/1024/1024)}')
+  if ((free_gb < 4)); then bad "Disk: ${free_gb} GB free on $disk. Need 8 GB or more."
+  elif ((free_gb < 8)); then note "Disk: ${free_gb} GB free on $disk. Docker images and data use about 6 GB."
+  else ok "Disk: ${free_gb} GB free on $disk"; fi
   if [[ "$VIRT" == "openvz" || "$VIRT" == "lxc" ]]; then
     note "This server is a container ($VIRT). Docker may not work here."
     tip "Container VPS ($VIRT): use --native."
@@ -671,7 +763,8 @@ check_ports() {
 
 check_docker() {
   if ! command -v docker >/dev/null 2>&1; then
-    note "Docker is not installed (the script can install it)."
+    if ((IS_MAC)); then bad "Docker is not installed. Install Docker Desktop or OrbStack, start it, and run again."
+    else note "Docker is not installed (the script can install it)."; fi
     return
   fi
   HAS_DOCKER=1
@@ -682,9 +775,19 @@ check_docker() {
   fi
   dv=$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)
   if [[ -z "$dv" ]]; then
+    if ((IS_MAC)); then bad "Docker is installed but does not answer. Start Docker Desktop or OrbStack, and run again."; return; fi
     note "Docker is installed but the service does not answer."
     tip "Start Docker (systemctl start docker) and run again. The script does not start it: that also starts your other containers."
     return
+  fi
+  if ((IS_MAC)); then
+    # The containers run in a VM with its own memory limit.
+    local vm_mb
+    vm_mb=$(($(docker info --format '{{.MemTotal}}' 2>/dev/null || echo 0) / 1024 / 1024))
+    if ((vm_mb > 0 && vm_mb < 3500)); then
+      note "The Docker VM has ${vm_mb} MB RAM. Zerodot needs about 4 GB."
+      tip "Give the Docker VM 4 GB or more (Docker Desktop: Settings > Resources)."
+    fi
   fi
   cv=$(docker compose version --short 2>/dev/null | sed 's/^v//' || true)
   if [[ -z "$cv" ]]; then
@@ -729,7 +832,8 @@ report_postgres() {
         tip "Postgres is too old for native mode. Use Docker mode (it brings Postgres 17)."
       else
         note "Postgres is running but this script cannot log in as the postgres user."
-        tip "Native mode needs root access to Postgres. Set DATABASE_URL to use your own database."
+        if ((IS_MAC)); then tip "To use the Postgres on this Mac, set DATABASE_URL=postgres://USER:PASS@localhost:5432/DB (else Docker brings one)."
+        else tip "Native mode needs root access to Postgres. Set DATABASE_URL to use your own database."; fi
       fi
       ;;
     installed)
@@ -775,7 +879,8 @@ report_redis() {
           note "It uses maxmemory-policy '$RD_POLICY'. The job queue needs 'noeviction' or jobs can vanish under memory pressure."
           tip "Set 'maxmemory-policy noeviction' in your Redis/Valkey config before native mode shares it."
         }
-        tip "Native mode can share this Valkey/Redis, in its own database number."
+        if ((IS_MAC)); then tip "Docker mode can share this Valkey/Redis: --valkey host (own database number)."
+        else tip "Native mode can share this Valkey/Redis, in its own database number."; fi
       fi
       ;;
     installed)
@@ -794,10 +899,13 @@ check_other() {
     ufw) ok "Firewall (ufw) is on: for Caddy or nginx the script allows 80 and 443" ;;
     firewalld) ok "Firewall (firewalld) is on: for Caddy or nginx the script allows http and https" ;;
     *)
-      note "No active firewall (ufw or firewalld)."
-      tip "Turn on a firewall. Allow SSH first, then 80 and 443."
+      if ((IS_MAC == 0)); then
+        note "No active firewall (ufw or firewalld)."
+        tip "Turn on a firewall. Allow SSH first, then 80 and 443."
+      fi
       ;;
   esac
+  ((IS_MAC)) && return 0
   if command -v node >/dev/null; then ok "Node $(node -v) found (native mode may use a private Node if it does not fit)"; fi
 }
 
@@ -815,6 +923,11 @@ preflight() {
 
 # The proxy to use when nobody says: the one that already has the ports, else Caddy.
 default_proxy() {
+  # macOS: Caddy comes from Homebrew. No Homebrew, or nginx on the ports: change no proxy.
+  if ((IS_MAC)); then
+    [[ "$ADDR" != local ]] && command -v brew >/dev/null && [[ -z "$PORT_OWNER" || "$PORT_OWNER" == caddy ]] && { echo caddy; return; }
+    echo none; return
+  fi
   case "$PORT_OWNER" in
     "" | caddy) echo caddy ;;
     nginx) echo nginx ;;
@@ -825,7 +938,13 @@ default_proxy() {
 # ---------------------------------------------------------------------------
 # Main flow: step 1, look around
 # ---------------------------------------------------------------------------
-if ((CHECK == 0)); then
+if ((IS_MAC)); then
+  # Docker Desktop and Homebrew belong to the user, and Homebrew refuses root.
+  [[ $EUID -ne 0 ]] || die "On macOS, run without sudo: bash install.sh"
+  [[ "$MODE" != native ]] || die "--native is for Linux only. On macOS, the script uses Docker."
+  [[ "$PROXY_ARG" != nginx ]] || die "--proxy nginx is for Linux only. On macOS, use caddy, cloudflared or none."
+  MODE=docker
+elif ((CHECK == 0)); then
   [[ $EUID -eq 0 ]] || die "Run as root (use sudo)."
 fi
 # check_domain: lower case, no scheme, no trailing dot. An IP address gets a hint.
@@ -836,6 +955,8 @@ check_domain() {
     SERVER_IP="$DOMAIN"; DOMAIN=""; ADDR="${ADDR:-nodomain}"
     return 0
   fi
+  # --local installs are named by their port: localhost:3000.
+  [[ "$DOMAIN" =~ ^localhost:[0-9]+$ ]] && return 0
   [[ "$DOMAIN" == *:* ]] && die "Give the domain without a port: ${DOMAIN%%:*}"
   [[ "$DOMAIN" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z][a-z0-9-]*[a-z0-9]$ ]] \
     || die "'$DOMAIN' is not a domain name. Example: zerodot.example.com"
@@ -843,9 +964,15 @@ check_domain() {
 SERVER_IP=""
 [[ -z "$DOMAIN" ]] || check_domain
 if ((CHECK == 0)); then
-  # One run at a time.
-  exec 9>/run/zerodot-install.lock
-  flock -n 9 || die "Another run of install.sh is active. Wait for it to finish."
+  # One run at a time. macOS has no flock: mkdir is atomic, so a folder is the lock.
+  if ((IS_MAC)); then
+    mkdir "${TMPDIR:-/tmp}/zerodot-install.lock" 2>/dev/null \
+      || die "Another run of install.sh is active. Wait for it to finish. (If none runs, remove ${TMPDIR:-/tmp}/zerodot-install.lock.)"
+    LOCK_DIR="${TMPDIR:-/tmp}/zerodot-install.lock"
+  else
+    exec 9>/run/zerodot-install.lock
+    flock -n 9 || die "Another run of install.sh is active. Wait for it to finish."
+  fi
   trap on_exit EXIT
   # A command that fails without a message: say which one.
   set -E
@@ -871,7 +998,9 @@ fi
 # What would we recommend?
 RECOMMEND=docker
 RECOMMEND_WHY="Docker keeps Zerodot, Postgres and Valkey in their own containers. Simplest and the easiest to move."
-if [[ "$VIRT" == "openvz" || "$VIRT" == "lxc" ]] && ((HAS_DOCKER == 0)); then
+if ((IS_MAC)); then
+  RECOMMEND_WHY="macOS runs Zerodot in Docker (Docker Desktop or OrbStack)."
+elif [[ "$VIRT" == "openvz" || "$VIRT" == "lxc" ]] && ((HAS_DOCKER == 0)); then
   RECOMMEND=native
   RECOMMEND_WHY="This server is a container ($VIRT); Docker often does not work in one."
 elif ((MEM_MB < 2048)); then
@@ -982,8 +1111,14 @@ else
   else
     if [[ -z "$ADDR" || "$ADDR" == nodomain ]]; then
       def=domain; [[ "$ADDR" == nodomain ]] && def=sslip
-      ((YES)) && [[ -z "$ADDR" ]] && die "Give a domain, or --no-domain (sslip.io with HTTPS), or --ip (plain HTTP)."
-      choose "Address" "How do people open this instance?" "$def" \
+      opts=()
+      # macOS: most installs are for this computer only.
+      if ((IS_MAC)); then
+        [[ "$ADDR" == nodomain ]] || def=local
+        opts+=(local "Only this computer: http://localhost. No proxy, nothing open to the network.")
+      fi
+      ((YES)) && [[ -z "$ADDR" ]] && ((IS_MAC == 0)) && die "Give a domain, or --no-domain (sslip.io with HTTPS), or --ip (plain HTTP)."
+      choose "Address" "How do people open this instance?" "$def" "${opts[@]}" \
         domain "My domain (example: zerodot.example.com). HTTPS." \
         sslip "No domain: <server-ip>.sslip.io. HTTPS, works at once." \
         ip "No domain: the server IP over plain HTTP. Tests only, not secure."
@@ -1010,6 +1145,10 @@ else
         [[ "$SERVER_IP" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || die "Cannot find the public IPv4 address. Give it: install.sh <ip> --ip"
         if [[ "$ADDR" == sslip ]]; then DOMAIN="${SERVER_IP//./-}.sslip.io"; else DOMAIN="$SERVER_IP"; SCHEME=http; fi
         ;;
+      local)
+        # The port comes later (docker_mode). Then DOMAIN becomes localhost:PORT.
+        DOMAIN=localhost; SCHEME=http; PROXY_ARG=none
+        ;;
       *) die "Unknown address choice '$ADDR'." ;;
     esac
   fi
@@ -1019,7 +1158,9 @@ else
 
   # 2. Name.
   if [[ -z "$NAME" ]]; then
-    if ((${#INSTALLS[@]} == 0)); then NAME=zerodot; else NAME="zerodot-${DOMAIN%%.*}"; NAME="${NAME//[^a-z0-9-]/-}"; fi
+    if ((${#INSTALLS[@]} == 0)); then NAME=zerodot
+    elif [[ "$ADDR" == local ]]; then NAME=zerodot-local
+    else NAME="zerodot-${DOMAIN%%.*}"; NAME="${NAME//[^a-z0-9-]/-}"; fi
     if ((TUI)); then
       ((YES)) || tui_input "Instance name" "Used for the folder, the services and the database.\nLower-case letters, digits and '-'." "$NAME"
       ((YES)) || NAME="$REPLY"
@@ -1029,7 +1170,7 @@ else
     fi
   fi
   [[ "$NAME" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || die "Name '$NAME' is not valid. Use lower-case letters, digits and '-'."
-  DIR="${DIR_ARG:-/var/www/$NAME}"
+  if ((IS_MAC)); then DIR="${DIR_ARG:-$HOME/$NAME}"; else DIR="${DIR_ARG:-/var/www/$NAME}"; fi
   if [[ -e "$DIR" ]]; then
     is_zerodot_dir "$DIR" && die "$DIR is already a Zerodot install. Use --update, or pick another --name."
     [[ -z "$(ls -A "$DIR" 2>/dev/null)" ]] || die "$DIR exists and is not empty."
@@ -1043,13 +1184,14 @@ else
     choose "How do you want to run Zerodot?" "$RECOMMEND_WHY" "$RECOMMEND" docker "$d_label" native "$n_label"
     MODE="$REPLY"
   fi
+  [[ "$ADDR" != local || "$MODE" == docker ]] || die "--local is for Docker mode."
 
   # 4. Proxy. A tunnel needs a domain in your Cloudflare account.
   PROXY="$PROXY_ARG"
   if [[ -z "$PROXY" ]]; then
     PROXY=$(default_proxy)
-    opts=(caddy "Caddy - $([[ $SCHEME == https ]] && echo 'automatic HTTPS. ' )Installed if missing"
-      nginx "nginx - a site in nginx$([[ $SCHEME == https ]] && echo ', HTTPS from certbot')")
+    opts=(caddy "Caddy - $([[ $SCHEME == https ]] && echo 'automatic HTTPS. ' )Installed if missing$( ((IS_MAC)) && echo ' (Homebrew)')")
+    ((IS_MAC)) || opts+=(nginx "nginx - a site in nginx$([[ $SCHEME == https ]] && echo ', HTTPS from certbot')")
     [[ "$ADDR" == domain ]] && opts+=(cloudflared "Cloudflare Tunnel - no open ports, HTTPS from Cloudflare")
     opts+=(none "None - change no proxy; print the upstream for yours")
     choose "Proxy" "Who receives the web traffic? Ports 80 and 443: ${PORT_OWNER:-free}." "$PROXY" "${opts[@]}"
@@ -1230,9 +1372,11 @@ fi
 # ---------------------------------------------------------------------------
 # Step 4: base packages, swap, firewall
 # ---------------------------------------------------------------------------
-say "Installing base packages"
-# shellcheck disable=SC2046
-pkg_install $(pkgs_base)
+if ((IS_MAC == 0)); then
+  say "Installing base packages"
+  # shellcheck disable=SC2046
+  pkg_install $(pkgs_base)
+fi
 
 # Swap. Never touches a swap file that exists. Failure is only a warning.
 add_swap() {
@@ -1269,9 +1413,11 @@ if [[ -d "$DIR/.git" ]]; then
   # Local changes stay. A pull that cannot fast-forward stops here and changes nothing.
   # Native mode: the service user owns the folder. Git as root then stops ("dubious ownership"),
   # so run it as the owner.
-  owner=$(stat -c %U "$DIR")
   as_owner=()
-  [[ "$owner" == root ]] || as_owner=(runuser -u "$owner" -- env HOME="$DIR")
+  if ((IS_MAC == 0)); then
+    owner=$(stat -c %U "$DIR")
+    [[ "$owner" == root ]] || as_owner=(runuser -u "$owner" -- env HOME="$DIR")
+  fi
   GIT_TERMINAL_PROMPT=0 "${as_owner[@]}" git -C "$DIR" pull --ff-only \
     || die "git pull failed in $DIR. Local changes or another branch? See: git -C $DIR status"
 else
@@ -1299,7 +1445,8 @@ chmod 600 .env
 set_env() {
   local key="$1" value="$2" escaped
   escaped=$(printf '%s' "$value" | sed 's/[|&\\]/\\&/g')
-  if grep -q "^${key}=" .env; then sed -i "s|^${key}=.*|${key}=${escaped}|" .env; else echo "${key}=${value}" >> .env; fi
+  # BSD sed (macOS) needs an argument after -i.
+  if grep -q "^${key}=" .env; then sed -i.zerodot-tmp "s|^${key}=.*|${key}=${escaped}|" .env && rm -f .env.zerodot-tmp; else echo "${key}=${value}" >> .env; fi
 }
 set_env_once() { grep -Eq "^${1}=.+" .env || set_env "$1" "$2"; }
 get_env() { grep -m1 "^${1}=" .env | cut -d= -f2- || true; }
@@ -1348,6 +1495,12 @@ docker_mode() {
     free_port 3000
     PORT="$FREE_PORT"
   fi
+  # --local: the address is the port on this computer.
+  if [[ "$DOMAIN" == localhost ]]; then
+    DOMAIN="localhost:${PORT}"
+    set_env ZERODOT_BASE_URL "http://${DOMAIN}"
+    write_state
+  fi
 
   docker_database
   docker_queue
@@ -1374,7 +1527,9 @@ docker_mode() {
       changed "Stopped the old $svc container of ${project} (its volume ${project}_${svc}-data stays)"
     fi
   done
-  if [[ "$PG_MODE" == host || "$RD_MODE" == host ]]; then
+  # Docker Desktop and OrbStack send host.docker.internal to the localhost of the Mac,
+  # so Postgres and Valkey need no change there.
+  if [[ "$PG_MODE" == host || "$RD_MODE" == host ]] && ((IS_MAC == 0)); then
     docker_host_access
   fi
   [[ "$PG_MODE" == docker ]] || docker_reach postgres "$(get_env DATABASE_URL)" 5432
@@ -1394,6 +1549,7 @@ docker_mode() {
 }
 
 install_docker() {
+  ((IS_MAC == 0)) || die "Docker is not installed. Install Docker Desktop or OrbStack, start it, and run again."
   say "Installing Docker"
   case "$OS_FAMILY" in
     debian) curl -fsSL https://get.docker.com | sh ;;
@@ -2147,7 +2303,7 @@ setup_caddy() {
 $block"
   fi
   say "Adding ${DOMAIN} to $CADDYFILE"
-  mkdir -p /etc/caddy
+  mkdir -p "$(dirname "$CADDYFILE")"
   backup "$CADDYFILE"
   printf '\n%s\n' "$block" >> "$CADDYFILE"
   if caddy validate --config "$CADDYFILE" >/dev/null 2>&1 && svc_start caddy; then
@@ -2156,7 +2312,8 @@ $block"
   else
     # Put the old file back so the other sites keep working.
     if [[ -n "$BACKUP" ]]; then cp -p "$BACKUP" "$CADDYFILE"; else : > "$CADDYFILE"; fi
-    systemctl reload caddy 2>/dev/null || true
+    if ((IS_MAC)); then svc_active caddy && brew services restart caddy >/dev/null 2>&1 || true
+    else systemctl reload caddy 2>/dev/null || true; fi
     die "Caddy rejected the new block. Old Caddyfile restored. Add this block by hand:
 $block"
   fi
@@ -2164,6 +2321,12 @@ $block"
 
 install_caddy() {
   say "Installing Caddy"
+  if ((IS_MAC)); then
+    command -v brew >/dev/null || die "Caddy on macOS comes from Homebrew (https://brew.sh). Install it, or use --proxy none."
+    brew install caddy || die "brew install caddy failed."
+    changed "Installed Caddy (Homebrew)"
+    return
+  fi
   case "$OS_FAMILY" in
     debian)
       pkg_install debian-keyring debian-archive-keyring apt-transport-https gnupg
@@ -2362,6 +2525,7 @@ case "$PROXY" in
   cloudflared) setup_cloudflared ;;
   none)
     say "Proxy: not changed"
+    if [[ "$DOMAIN" == localhost:* ]]; then ok "Only this computer: no proxy needed"; else
     cat <<EOM
 Send all traffic for ${DOMAIN} to http://127.0.0.1:${UPSTREAM_PORT}
   - Keep the Host header, set X-Forwarded-For and X-Forwarded-Proto.
@@ -2374,6 +2538,7 @@ Caddy example:
 $(caddy_block)
 
 EOM
+    fi
     ;;
 esac
 
@@ -2383,7 +2548,11 @@ esac
 # ---------------------------------------------------------------------------
 if [[ "$PROXY" == caddy || "$PROXY" == nginx ]] && [[ "$SCHEME" == https ]]; then
   server_ip=$(curl -s4 --max-time 5 https://ifconfig.me || true)
-  dns_ip=$(getent ahostsv4 "$DOMAIN" | awk 'NR==1 {print $1}' || true)
+  if ((IS_MAC)); then
+    dns_ip=$(dscacheutil -q host -a name "$DOMAIN" 2>/dev/null | awk '/^ip_address:/ {print $2; exit}' || true)
+  else
+    dns_ip=$(getent ahostsv4 "$DOMAIN" | awk 'NR==1 {print $1}' || true)
+  fi
   if [[ -z "$dns_ip" ]]; then
     note "${DOMAIN} has no IPv4 DNS record yet. Add: A ${DOMAIN} ${server_ip:-<this server IP>}"
   elif [[ -n "$server_ip" && "$dns_ip" != "$server_ip" ]]; then
@@ -2392,6 +2561,10 @@ if [[ "$PROXY" == caddy || "$PROXY" == nginx ]] && [[ "$SCHEME" == https ]]; the
 fi
 
 say "Done"
+# A Mac at home is behind a router: Caddy gets a certificate only when 80 and 443 reach it.
+if ((IS_MAC)) && [[ "$PROXY" == caddy && "$SCHEME" == https ]]; then
+  note "Forward ports 80 and 443 on your router to this Mac. Else Caddy gets no certificate. --proxy cloudflared needs no open ports."
+fi
 if [[ "$MODE" == native ]]; then
   manage="systemctl restart ${NAME}-web ${NAME}-api ${NAME}-worker ${NAME}-sandbox    (logs: journalctl -u ${NAME}-api -f)"
 else
@@ -2413,12 +2586,16 @@ cat <<EOM
   Save this key somewhere safe. If you lose it, saved credentials cannot be opened:
     ZERODOT_SECRET_KEY in ${DIR}/.env
 
-  Update later:  sudo bash ${DIR}/scripts/install.sh ${DOMAIN}
+  Update later:  $( ((IS_MAC)) || echo "sudo ")bash ${DIR}/scripts/install.sh ${DOMAIN}
   Manage:        ${manage}
   Back up:       ${backup}
 EOM
 [[ "$PROXY" != cloudflared ]] || echo "  The address works after you add the public hostname in Cloudflare (see above)."
-[[ "$PROXY" != none ]] || echo "  The address works after you add the rule to your proxy (see above)."
+[[ "$PROXY" != none || "$DOMAIN" == localhost:* ]] || echo "  The address works after you add the rule to your proxy (see above)."
+if ((IS_MAC)); then
+  echo "  Keep it running: start Docker Desktop (or OrbStack) at login, and stop the Mac from sleeping."
+  echo "  The containers start again with Docker."
+fi
 cat <<EOM
 
 EOM
