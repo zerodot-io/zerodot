@@ -2708,7 +2708,8 @@ export function Editor({
     [fit, arrangeAndFit],
   );
 
-  const nodeOpen = openId !== null;
+  // `selected` is null when the open node is gone from the graph, for example after an agent edit.
+  const nodeOpen = selected !== null;
   // The add and run buttons over the canvas.
   const canvasOverlay = useMemo(
     () => (
