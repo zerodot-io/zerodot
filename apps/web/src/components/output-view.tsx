@@ -17,6 +17,11 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import {
   Button,
   cn,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
@@ -29,11 +34,12 @@ import {
   TabsIndicator,
   TabsList,
   TabsTrigger,
+  toast,
 } from "@zerodot/ui";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { m } from "../lib/i18n";
 import { extend, startDrag } from "./drag-path";
-import { JsonView } from "./json-view";
+import { type JsonSelection, JsonView, SELECT_ROOT } from "./json-view";
 import { Marked, SearchContext } from "./search-highlight";
 
 type Mode = "schema" | "table" | "json";
@@ -290,14 +296,21 @@ export function OutputView({
   value,
   actions,
   dragRoot,
+  nodeName,
+  itemRoot,
 }: {
   value: unknown;
   actions?: ReactNode;
   /** When set, keys can be dragged out as expressions that start with this root, e.g. "$input". */
   dragRoot?: string;
+  /** The name of the node that owns the data. Paths copy as `$node["name"].data` paths. Without it they start at `$input`. */
+  nodeName?: string;
+  /** The expression for the whole value, e.g. one port of a join node. Replaces `$input`. */
+  itemRoot?: string;
 }) {
   const [mode, setMode] = useState<Mode>("json");
   const [copied, setCopied] = useState(false);
+  const [selection, setSelection] = useState<JsonSelection>();
   const all = useMemo(() => (Array.isArray(value) ? value : [value]), [value]);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
@@ -326,12 +339,53 @@ export function OutputView({
   const indexes = useMemo(() => shown.map((entry) => entry.index), [shown]);
   const listed = Array.isArray(value);
 
-  const copy = () => {
-    void navigator.clipboard.writeText(JSON.stringify(value, null, 2) ?? "").then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    });
+  // A new value, page or view clears the selected line.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: these values are the reset triggers
+  useEffect(() => setSelection(undefined), [value, mode, current, size, needle]);
+
+  const tick = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimeout(tick.current);
+    };
+  }, []);
+  const copyText = async (text: string, success: string) => {
+    try {
+      if (!navigator.clipboard) throw new Error("Clipboard is not available");
+      await navigator.clipboard.writeText(text);
+    } catch {
+      toast.error(m.output_copy_failed());
+      return;
+    }
+    toast.success(success);
+    if (!mounted.current) return;
+    setCopied(true);
+    clearTimeout(tick.current);
+    tick.current = setTimeout(() => setCopied(false), 1500);
   };
+  const copySelection = () => {
+    const target = selection ? selection.value : value;
+    void copyText(
+      typeof target === "string" ? target : (JSON.stringify(target, null, 2) ?? ""),
+      m.output_copied_selection(),
+    );
+  };
+  // Selected paths start at `$input` and keep the item number, e.g. `$input[7].title`.
+  const picked = selection && mode === "json" ? selection.path : SELECT_ROOT;
+  const rest = picked.slice(SELECT_ROOT.length);
+  // The item path is fixed to one item. In the output panel it names the node.
+  const root =
+    itemRoot ?? (nodeName === undefined ? SELECT_ROOT : `$node[${JSON.stringify(nodeName)}].data`);
+  const itemPath = `${root}${rest}`;
+  // The parameter path is relative to the current item, so the item number goes.
+  const parameterPath =
+    listed && itemRoot === undefined ? `$item${rest.replace(/^\[\d+\]/, "")}` : itemPath;
+  const copyItemPath = () => void copyText(`{{ ${itemPath} }}`, m.output_copied_item_path());
+  const copyParameterPath = () =>
+    void copyText(`{{ ${parameterPath} }}`, m.output_copied_parameter_path());
 
   return (
     <SearchContext.Provider value={needle}>
@@ -365,13 +419,29 @@ export function OutputView({
                 ))}
               </TabsList>
             </Tabs>
-            <Button variant="outline" size="xs" aria-label={m.output_copy()} onClick={copy}>
-              {copied ? (
-                <HugeiconsIcon icon={Tick02Icon} className="size-3.5" />
-              ) : (
-                <HugeiconsIcon icon={Copy01Icon} className="size-3.5" />
-              )}
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={<Button variant="outline" size="xs" aria-label={m.output_copy()} />}
+              >
+                {copied ? (
+                  <HugeiconsIcon icon={Tick02Icon} className="size-3.5" />
+                ) : (
+                  <HugeiconsIcon icon={Copy01Icon} className="size-3.5" />
+                )}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={copySelection}>
+                  {m.output_copy_selection()}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={copyItemPath}>
+                  {m.output_copy_item_path()}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={copyParameterPath}>
+                  {m.output_copy_parameter_path()}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             {actions}
           </div>
         </div>
@@ -397,6 +467,8 @@ export function OutputView({
             value={listed ? items : value}
             indexes={listed ? indexes : undefined}
             root={dragRoot}
+            selected={selection?.path}
+            onSelect={setSelection}
             className="min-h-0 flex-1 bg-transparent p-0"
           />
         )}

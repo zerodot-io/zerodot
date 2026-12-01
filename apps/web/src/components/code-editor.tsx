@@ -5,6 +5,7 @@ import { EditorView } from "@codemirror/view";
 import CodeMirror from "@uiw/react-codemirror";
 import { useContext, useMemo } from "react";
 import { msg } from "../lib/i18n";
+import { useIsDark } from "../lib/theme";
 import { ReadOnlyContext, VariablesContext } from "./expression-input";
 
 const GLOBALS: { label: string; detailKey?: string; detail?: string }[] = [
@@ -23,9 +24,6 @@ const theme = EditorView.theme({
   ".cm-scroller": { fontFamily: "var(--font-mono, ui-monospace, monospace)" },
 });
 
-const isDark = () =>
-  typeof document !== "undefined" && document.documentElement.classList.contains("dark");
-
 /** The code of the Code node: JavaScript with colors and suggestions. */
 export function CodeEditor({
   id,
@@ -38,6 +36,7 @@ export function CodeEditor({
 }) {
   const variables = useContext(VariablesContext);
   const readOnly = useContext(ReadOnlyContext);
+  const dark = useIsDark();
   const extensions = useMemo(
     () => [
       javascript(),
@@ -71,7 +70,7 @@ export function CodeEditor({
       <CodeMirror
         value={value}
         height="16rem"
-        theme={isDark() ? "dark" : "light"}
+        theme={dark ? "dark" : "light"}
         extensions={[
           ...extensions,
           // Added to the suggestions of the JavaScript mode.

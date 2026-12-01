@@ -70,6 +70,7 @@ import { formatAge } from "../lib/admin-format";
 import { deriveThreadTitle, readActiveThreadId, saveActiveThreadId } from "../lib/ai-chat-history";
 import { catalogByType } from "../lib/flow";
 import { m } from "../lib/i18n";
+import { AI_WIDTH_COOKIE, writeCookie } from "../lib/ui-cookies";
 import { createApiKeyFn, getMcpUrlFn } from "../server/api-key-fns";
 import { getWorkflowFn, listWorkflowsFn } from "../server/fns";
 import {
@@ -97,17 +98,19 @@ function clampWidth(value: number): number {
   return Math.max(MIN_AI_WIDTH, Math.min(MAX_AI_WIDTH, Math.round(value)));
 }
 
-function readSavedWidth(): number {
+/** The old localStorage width, or null. Used once to migrate to the cookie. */
+function readStoredWidth(): number | null {
   try {
     const raw = localStorage.getItem(AI_WIDTH_STORAGE);
     const n = raw ? Number.parseInt(raw, 10) : Number.NaN;
-    return Number.isFinite(n) ? clampWidth(n) : DEFAULT_AI_WIDTH;
+    return Number.isFinite(n) ? clampWidth(n) : null;
   } catch {
-    return DEFAULT_AI_WIDTH;
+    return null;
   }
 }
 
 function saveWidth(value: number) {
+  writeCookie(AI_WIDTH_COOKIE, String(value));
   try {
     localStorage.setItem(AI_WIDTH_STORAGE, String(value));
   } catch {
@@ -1171,6 +1174,7 @@ function toMessages(raw: unknown): UIMessage[] {
 
 export function BuildWithAiPanel({
   desktopOpen,
+  animate = true,
   mobileOpen,
   tab,
   focusTick,
@@ -1179,10 +1183,12 @@ export function BuildWithAiPanel({
   canCreateKey,
   instanceAdmin,
   workflowId,
+  initialWidth,
   onClose,
   onKeyCreated,
 }: {
   desktopOpen: boolean;
+  animate?: boolean;
   mobileOpen: boolean;
   tab: BuildWithAiTab;
   focusTick: number;
@@ -1191,16 +1197,25 @@ export function BuildWithAiPanel({
   canCreateKey: boolean;
   instanceAdmin: boolean;
   workflowId?: string;
+  /** Width from the cookie, so the server renders the saved width. Null when no cookie yet. */
+  initialWidth?: number | null;
   onClose: () => void;
   onKeyCreated?: () => void;
 }) {
   const isMobile = useIsMobile();
 
   // Resizable chat pane (desktop only). Drag the left edge; keyboard arrows adjust. Persisted.
-  const [width, setWidth] = useState<number>(readSavedWidth);
+  const [width, setWidth] = useState<number>(initialWidth ?? DEFAULT_AI_WIDTH);
   const [dragging, setDragging] = useState(false);
   const widthRef = useRef(width);
   widthRef.current = width;
+
+  // Migration: no cookie yet. Use the old localStorage width once. It runs before the save effect.
+  useEffect(() => {
+    if (initialWidth != null) return;
+    const stored = readStoredWidth();
+    if (stored !== null) setWidth(stored);
+  }, [initialWidth]);
 
   useEffect(() => {
     if (!dragging) saveWidth(width);
@@ -1582,7 +1597,7 @@ export function BuildWithAiPanel({
       aria-label={m.buildai_title()}
       aria-hidden={!desktopOpen}
       inert={!desktopOpen}
-      className={`relative hidden md:flex md:sticky md:top-0 md:h-svh md:max-w-full md:shrink-0 md:overflow-hidden md:bg-card motion-reduce:transition-none ${dragging ? "" : "md:transition-[width] md:duration-200 md:[transition-timing-function:cubic-bezier(0.23,1,0.32,1)]"} ${desktopOpen ? "md:border-l" : "md:border-l-0"}`}
+      className={`relative hidden md:flex md:sticky md:top-0 md:h-svh md:max-w-full md:shrink-0 md:overflow-hidden md:bg-card motion-reduce:transition-none ${dragging || !animate ? "" : "md:transition-[width] md:duration-200 md:[transition-timing-function:cubic-bezier(0.23,1,0.32,1)]"} ${desktopOpen ? "md:border-l" : "md:border-l-0"}`}
       style={{ width: desktopOpen ? width : 0 }}
     >
       {desktopOpen && !isMobile && (
@@ -1600,7 +1615,7 @@ export function BuildWithAiPanel({
         />
       )}
       <div
-        className={`flex h-full min-h-0 w-full min-w-0 shrink-0 flex-col overflow-hidden transition-opacity duration-150 ease-out motion-reduce:transition-none ${desktopOpen ? "opacity-100" : "opacity-0"}`}
+        className={`flex h-full min-h-0 w-full min-w-0 shrink-0 flex-col overflow-hidden ${animate ? "transition-opacity duration-150 ease-out" : ""} motion-reduce:transition-none ${desktopOpen ? "opacity-100" : "opacity-0"}`}
         style={{ width: desktopOpen ? width : 0 }}
       >
         {body}
