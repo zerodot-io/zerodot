@@ -119,6 +119,8 @@ AUTO_UPDATE_ARG="" # daily | weekly | off
 UNINSTALL=0
 PURGE=""           # with --uninstall: 1 = also remove the data and the folder
 SETUP=""           # recommended | advanced. A new install asks.
+REINSTALL=0        # 1: remove the install (data too), then set it up again
+DONE=1             # 0: the install has not finished yet (a run stopped half-way)
 AUTO=0             # 1: the questions take their default answer (recommended setup)
 ENV_SETS=()        # KEY=VALUE for .env, from the options. The last one for a key wins.
 
@@ -1225,9 +1227,6 @@ if ((IS_MAC)); then
 elif [[ "$VIRT" == "openvz" || "$VIRT" == "lxc" ]] && ((HAS_DOCKER == 0)); then
   RECOMMEND=native
   RECOMMEND_WHY="This server is a container ($VIRT); Docker often does not work in one."
-elif ((MEM_MB < 2048)); then
-  RECOMMEND=native
-  RECOMMEND_WHY="RAM is low (${MEM_MB} MB). Without Docker you save about 400 MB."
 elif ((PG_VERNUM >= 130000)) && [[ "$RD_STATE" == running ]] && ((RD_AUTH == 0)); then
   RECOMMEND_WHY="$RECOMMEND_WHY (Native would also work: Postgres and Valkey already run here.)"
 fi
@@ -1419,7 +1418,7 @@ EOM
   It keeps the folder, .env, the database, the files and the proxy site.
 EOM
   fi
-  if ((YES == 0)) && have_tty; then
+  if ((YES == 0 && DONE == 1)) && have_tty; then
     ask "Type the name of the instance (${NAME}) to continue: " ""
     [[ "$REPLY" == "$NAME" ]] || { echo "Stopped. Nothing was changed."; exit 0; }
   fi
@@ -1464,7 +1463,7 @@ EOM
       else
         note "Cannot remove the Postgres database ${dbname}. Remove it by hand: dropdb ${dbname}; dropuser ${dbname}"
       fi
-    elif [[ "$MODE" == native || "$pg_mode" != docker ]]; then
+    elif [[ -n "$url" ]] && [[ "$MODE" == native || "$pg_mode" != docker ]]; then
       note "The database is not one that the script made. It stays: ${url%%@*}@..."
     fi
     if [[ "$MODE" == native ]]; then
@@ -1485,6 +1484,7 @@ EOM
     say "Done. ${NAME} is removed."
     [[ "$MODE" == docker && "$rd_mode" == docker ]] || echo "  Valkey/Redis outside Docker: the keys of ${NAME} stay in its database."
   fi
+  ((REINSTALL)) && return 0
   case "$proxy" in
     caddy) echo "  Proxy:   remove the ${DOMAIN} block from $CADDYFILE, then reload Caddy" ;;
     nginx) ((PURGE)) || echo "  Proxy:   rm /etc/nginx/sites-*/${NAME}.conf /etc/nginx/conf.d/${NAME}.conf, then: systemctl reload nginx" ;;
@@ -1523,6 +1523,9 @@ more_settings() {
 # Step 2: update an install, or set up a new instance?
 # ---------------------------------------------------------------------------
 TARGET=""
+ASKED=0
+ACTION_ARG="$ACTION"
+MODE_ARG="$MODE"; PG_ARG="$PG_MODE"; RD_ARG="$RD_MODE"
 ((UNINSTALL == 0)) || ACTION=update
 if ((${#INSTALLS[@]} > 0)); then
   if [[ -n "$DOMAIN" && "$ACTION" != new ]]; then
@@ -1531,19 +1534,22 @@ if ((${#INSTALLS[@]} > 0)); then
     done
   fi
   if [[ -z "$ACTION" ]]; then
+    ASKED=1
     if ((YES)) || ! have_tty; then
       if [[ -z "$DOMAIN" && ${#INSTALLS[@]} -eq 1 ]]; then ACTION=update; TARGET="${INSTALLS[0]}"; else ACTION=new; fi
     elif ((TUI)); then
       tui_menu "Zerodot is already installed" "Found ${#INSTALLS[@]} install(s) on this server.\nWhat do you want to do?" \
         u "Update an install that exists" \
+        s "Set up an install again (removes its data; pick Recommended or Advanced)" \
         n "Set up another instance on this server" \
         r "Uninstall an install"
-      case "$REPLY" in u) ACTION=update ;; r) ACTION=update; UNINSTALL=1 ;; *) ACTION=new ;; esac
+      case "$REPLY" in u) ACTION=update ;; s) ACTION=update; REINSTALL=1 ;; r) ACTION=update; UNINSTALL=1 ;; *) ACTION=new ;; esac
     else
-      printf '\nWhat do you want to do?\n  u) Update an install that exists\n  n) Set up another instance on this server\n  r) Uninstall an install\n  q) Quit\n'
-      ask "Choose [u/n/r/q]: " "u"
+      printf '\nWhat do you want to do?\n  u) Update an install that exists\n  s) Set up an install again (removes its data; pick Recommended or Advanced)\n  n) Set up another instance on this server\n  r) Uninstall an install\n  q) Quit\n'
+      ask "Choose [u/s/n/r/q]: " "u"
       case "$REPLY" in
         [Uu]*) ACTION=update ;;
+        [Ss]*) ACTION=update; REINSTALL=1 ;;
         [Nn]*) ACTION=new ;;
         [Rr]*) ACTION=update; UNINSTALL=1 ;;
         *) echo "Stopped. Nothing was changed."; exit 0 ;;
@@ -1564,9 +1570,10 @@ if ((${#INSTALLS[@]} > 0)); then
           i=$((i + 1))
         done
         if ((UNINSTALL)); then tui_menu "Uninstall which install?" "Pick the install to uninstall." "${items[@]}"
+        elif ((REINSTALL)); then tui_menu "Set up which install again?" "Pick the install to remove and set up again." "${items[@]}"
         else tui_menu "Update which install?" "Pick the install to update." "${items[@]}"; fi
       else
-        ask "Which install do you want to $( ((UNINSTALL)) && echo uninstall || echo update)? [1-${#INSTALLS[@]}]: " "$( ((UNINSTALL)) || echo 1)"
+        ask "Which install do you want to $( ((UNINSTALL)) && echo uninstall || { ((REINSTALL)) && echo 'set up again'; } || echo update)? [1-${#INSTALLS[@]}]: " "$( ((UNINSTALL || REINSTALL)) || echo 1)"
       fi
       [[ "$REPLY" =~ ^[0-9]+$ ]] && ((REPLY >= 1 && REPLY <= ${#INSTALLS[@]})) || die "Not a valid choice."
       TARGET="${INSTALLS[$((REPLY - 1))]}"
@@ -1589,7 +1596,48 @@ if [[ "$ACTION" == update ]]; then
   [[ -n "$DOMAIN" ]] || die "Cannot find the domain of $DIR (no ZERODOT_BASE_URL in its .env)."
   # Installs from before these settings used Caddy (or no proxy) and the database containers.
   STORED_PROXY=$(state_get "$DIR" PROXY)
+  # Installs from before this key finished.
+  DONE=$(state_get "$DIR" DONE); DONE="${DONE:-1}"
+  # The domain of an install was given, so no menu yet: update, set up again or uninstall?
+  # --recommended, --advanced or another mode on an install: the person wants to set it up again.
+  def=update
+  [[ -z "$SETUP" && ( -z "$MODE_ARG" || "$MODE_ARG" == "$MODE" ) ]] || def=again
+  if [[ $def == again ]] && { ((YES)) || ! have_tty; }; then
+    die "$DIR is a $MODE install. To set it up again (this removes its data), run the script on a terminal and pick 'Set up again'. To update it, leave out --recommended, --advanced, --docker and --native."
+  fi
+  if ((ASKED == 0 && UNINSTALL == 0)) && [[ -z "$ACTION_ARG" ]] && ((YES == 0)) && have_tty; then
+    if ((DONE)); then
+      choose "$NAME is installed" "$DIR ($DOMAIN, $MODE, $(install_status "$DIR")). What do you want to do?" "$def" \
+        update "Update - keep the settings and the data" \
+        again "Set up again - remove it (data too), then pick Recommended or Advanced" \
+        uninstall "Uninstall"
+    else
+      choose "$NAME did not finish" "The last install in $DIR ($DOMAIN, $MODE) stopped before it finished. What do you want to do?" again \
+        again "Start again - pick Recommended or Advanced" \
+        update "Continue - the same settings ($MODE)" \
+        uninstall "Uninstall"
+    fi
+    case "$REPLY" in again) REINSTALL=1 ;; uninstall) UNINSTALL=1 ;; esac
+  fi
   if ((UNINSTALL)); then uninstall_instance "${STORED_PROXY:-caddy}"; exit 0; fi
+  if ((REINSTALL)); then
+    # Keep the port, so a proxy site for this domain still points to the app.
+    PORT_ARG="${PORT_ARG:-$(state_get "$DIR" "$([[ $MODE == docker ]] && echo PORT || echo WEB_PORT)")}"
+    # The old install is removed after the plan is accepted. Until then nothing changes.
+    PURGE=1; OLD_MODE="$MODE"; OLD_PROXY="${STORED_PROXY:-caddy}"; OLD_DONE="$DONE"
+    # A new install with the same name, folder and domain.
+    left=()
+    for d in "${INSTALLS[@]}"; do [[ "$d" == "$DIR" ]] || left+=("$d"); done
+    INSTALLS=(${left[@]+"${left[@]}"})
+    ACTION=new
+    DONE=0
+    DIR_ARG="${DIR_ARG:-$DIR}"
+    MODE="$MODE_ARG"; PG_MODE="$PG_ARG"; RD_MODE="$RD_ARG"
+    # macOS local install: DOMAIN is localhost:PORT. The new install makes it again.
+    if [[ "$DOMAIN" == localhost* ]]; then DOMAIN=""; ADDR=local; PROXY_ARG=none; fi
+  fi
+fi
+if [[ "$ACTION" == update ]]; then
   PROXY="${PROXY_ARG:-${STORED_PROXY:-$(default_proxy)}}"
   if [[ -n "$STORED_PROXY" && "$PROXY" != "$STORED_PROXY" ]]; then
     tip "The proxy changed from $STORED_PROXY to $PROXY. The old $STORED_PROXY site for $DOMAIN stays. Remove it by hand."
@@ -1605,6 +1653,7 @@ if [[ "$ACTION" == update ]]; then
   fi
   say "Updating $DIR ($DOMAIN, $MODE, proxy $PROXY)"
 else
+  DONE=0
   # 0. Recommended or advanced. --yes and no terminal: recommended.
   if [[ -z "$SETUP" ]]; then
     choose "Setup" "How much do you want to choose?" recommended \
@@ -1689,7 +1738,7 @@ else
   fi
   [[ "$NAME" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || die "Name '$NAME' is not valid. Use lower-case letters, digits and '-'."
   if ((IS_MAC)); then DIR="${DIR_ARG:-$HOME/$NAME}"; else DIR="${DIR_ARG:-/var/www/$NAME}"; fi
-  if [[ -e "$DIR" ]]; then
+  if [[ -e "$DIR" ]] && ((REINSTALL == 0)); then
     is_zerodot_dir "$DIR" && die "$DIR is already a Zerodot install. Use --update, or pick another --name."
     [[ -z "$(ls -A "$DIR" 2>/dev/null)" ]] || die "$DIR exists and is not empty."
   fi
@@ -1834,7 +1883,7 @@ if [[ "$ACTION" == new && "$(env_value ZERODOT_SIGNUP_DISABLED)" == true && -z "
 fi
 # The ports must be free. A port that this install has now is fine.
 CUR_PORTS=""
-if [[ "$ACTION" == update ]]; then
+if [[ "$ACTION" == update ]] || ((REINSTALL)); then
   CUR_PORTS=" $(override_port "$DIR/docker-compose.override.yml") $(state_get "$DIR" PORT) $(state_get "$DIR" WEB_PORT) $(state_get "$DIR" API_PORT) $(state_get "$DIR" WORKER_PORT) $(state_get "$DIR" SANDBOX_PORT) "
 fi
 for p in $PORT_ARG $API_PORT_ARG $WORKER_PORT_ARG $SANDBOX_PORT_ARG; do
@@ -1878,14 +1927,15 @@ fi
 DBNAME="${NAME//-/_}"
 
 # Checks that stop the run before it changes anything.
-if [[ "$MODE" == native && -z "${DATABASE_URL:-}" ]] && ! grep -qs '^DATABASE_URL=postgres.*@127\.0\.0\.1:' "$DIR/.env"; then
+OLD_ENV="$DIR/.env"; ((REINSTALL == 0)) || OLD_ENV=/dev/null
+if [[ "$MODE" == native && -z "${DATABASE_URL:-}" ]] && ! grep -qs '^DATABASE_URL=postgres.*@127\.0\.0\.1:' "$OLD_ENV"; then
   case "$PG_STATE" in
     installed) die "Postgres is installed but stopped. The script does not start it. Start it (systemctl start postgresql), or set DATABASE_URL." ;;
     client) die "Only the Postgres client is installed. Install the Postgres server, or set DATABASE_URL." ;;
     running) ((PG_VERNUM > 0)) || die "Postgres runs, but the script cannot log in as the postgres user. Set DATABASE_URL to a database for Zerodot." ;;
   esac
 fi
-if [[ "$MODE" == native && -z "${VALKEY_URL:-}" ]] && ! grep -qs '^VALKEY_URL=.*127\.0\.0\.1' "$DIR/.env"; then
+if [[ "$MODE" == native && -z "${VALKEY_URL:-}" ]] && ! grep -qs '^VALKEY_URL=.*127\.0\.0\.1' "$OLD_ENV"; then
   [[ "$RD_STATE" != installed ]] || die "Valkey/Redis is installed but stopped. The script does not start or change it. Start it, or set VALKEY_URL."
   ((RD_AUTH == 0)) || die "Valkey/Redis on this server needs a password. Set VALKEY_URL=redis://:PASSWORD@127.0.0.1:6379/N and run again."
 fi
@@ -1910,7 +1960,7 @@ fi
 # Step 3: plan
 # ---------------------------------------------------------------------------
 plan_text() {
-  [[ "$SETUP" != recommended ]] || echo "  Setup:    recommended. For more choices: run again with --advanced"
+  [[ "$SETUP" != recommended ]] || echo "  Setup:    recommended. For more choices: answer No, run again, pick 'Set up again', then Advanced"
   printf '  Action:   %s\n  Mode:     %s\n  Name:     %s\n  Folder:   %s\n  Address:  %s://%s\n' "$ACTION" "$MODE" "$NAME" "$DIR" "$SCHEME" "$DOMAIN"
   if [[ "$MODE" == native ]]; then
     case "$PG_STATE" in
@@ -1974,6 +2024,13 @@ The first build takes about 10 minutes." || tui_cancel
   fi
 else
   confirm "Continue?" || { echo "Stopped. Nothing was changed."; exit 0; }
+fi
+# Set up again: remove the old install now. A new mode uses the old mode for the removal.
+if ((REINSTALL)); then
+  NEW_MODE="$MODE"; NEW_DONE="$DONE"
+  MODE="$OLD_MODE"; DONE="$OLD_DONE"
+  uninstall_instance "$OLD_PROXY"
+  MODE="$NEW_MODE"; DONE="$NEW_DONE"
 fi
 
 # ---------------------------------------------------------------------------
@@ -2080,6 +2137,7 @@ write_state() {
     printf 'BIND=%s\nVERSION=%s\nDATA_DIR=%s\n' "$BIND" "$VERSION" "$DATA_DIR"
     printf 'BACKUP=%s\nBACKUP_DIR=%s\nBACKUP_KEEP=%s\nAUTO_UPDATE=%s\n' "$BACKUP" "$BACKUP_DIR" "$BACKUP_KEEP" "$AUTO_UPDATE"
     [[ "$MODE" == docker ]] && printf 'PG_MODE=%s\nRD_MODE=%s\n' "$PG_MODE" "$RD_MODE"
+    printf 'DONE=%s\n' "$DONE"
     for k in "$@"; do printf '%s=%s\n' "$k" "${!k}"; done
   } > "$STATE_FILE"
 }
@@ -3288,6 +3346,11 @@ say "Done"
 # A Mac at home is behind a router: Caddy gets a certificate only when 80 and 443 reach it.
 if ((IS_MAC)) && [[ "$PROXY" == caddy && "$SCHEME" == https ]]; then
   note "Forward ports 80 and 443 on your router to this Mac. Else Caddy gets no certificate. --proxy cloudflared needs no open ports."
+fi
+# The install is done. A run that stops before this line asks to continue or start again.
+if [[ "$DONE" != 1 ]]; then
+  DONE=1
+  sed -i.zerodot-tmp 's/^DONE=.*/DONE=1/' "$DIR/$STATE_FILE" && rm -f "$DIR/$STATE_FILE.zerodot-tmp"
 fi
 if [[ "$MODE" == native ]]; then
   manage="systemctl restart ${NAME}-web ${NAME}-api ${NAME}-worker ${NAME}-sandbox    (logs: journalctl -u ${NAME}-api -f)"

@@ -54,7 +54,7 @@ bash install.sh --check
 | Node and pnpm      | Inside the image                                 | Node 22 and the exact pnpm version of the repository. A private copy goes to `/opt` when the server has none that fits. The system Node is not changed. |
 | Best for           | Most servers. Easy to move.                      | Small servers (less RAM), servers that already run Postgres, container VPS where Docker fails                                                           |
 
-Without a flag, the script asks and recommends one.
+Without a flag, the script recommends Docker. It recommends native only on a container VPS (OpenVZ, LXC) without Docker.
 
 On a terminal the questions are dialog screens (menus and input boxes). Add `--no-tui` for plain questions, or `--yes` to accept all defaults without asking.
 
@@ -171,7 +171,9 @@ Run the script again. If it finds a Zerodot install, it asks:
   bash install.sh staging.example.com --new --name zerodot-staging
   ```
 
-To skip the question: `--update` or `--new`. If you give the domain of an existing install, the script updates that one:
+- **Set up an install again.** It removes the install and its data, then asks **Recommended** or **Advanced** again. Use it to change the mode (for example native to Docker). It asks you to type the instance name first.
+
+To skip the question: `--update` or `--new`. If you give the domain of an existing install, the script asks what to do with that one:
 
 ```sh
 bash /var/www/zerodot/scripts/install.sh zerodot.example.com
