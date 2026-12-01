@@ -4,6 +4,16 @@ import { Delete02Icon, PlusSignIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@zerodot/ui";
 import { useEffect, useRef, useState } from "react";
+import {
+  blankRow,
+  type Combinator,
+  type CompareRow,
+  type ConditionValue,
+  normalizeCondition,
+  type Row,
+  readCondition,
+  writeCondition,
+} from "../lib/condition-rows";
 import { m, msg } from "../lib/i18n";
 import { ExpressionInput } from "./expression-input";
 
@@ -552,106 +562,56 @@ const COMPARE = [
   { value: "<=", labelKey: "op_is_less_or_equal" },
 ];
 
-const COMPARISON = /^\{\{\s*(.+?)\s*(==|!=|>=|<=|>|<)\s*(.+?)\s*\}\}$/;
-
-/** One condition: a comparison, or an expression that is not a comparison. */
-type Row =
-  | { kind: "compare"; left: string; op: string; right: string }
-  | { kind: "raw"; text: string };
-type Comparison = Extract<Row, { kind: "compare" }>;
-type Combinator = "and" | "or";
-
-const WRAPPED = /^\{\{\s*([^{}]+?)\s*\}\}$/;
-
-/** `{{ $input.a }}` (from a drag) gives `$input.a`. Other text stays as it is. */
-function unwrap(text: string): { text: string; wrapped: boolean } {
-  const match = WRAPPED.exec(text.trim());
-  return match ? { text: match[1] ?? "", wrapped: true } : { text, wrapped: false };
-}
-
-/** A path shows as a chip: `$input.a` gives `{{ $input.a }}`. */
-const show = (text: string) => (/^\$[\w.[\]"']+$/.test(text) ? `{{ ${text} }}` : text);
-
-function readComparison(value: unknown): Comparison | null {
-  if (typeof value !== "string") return null;
-  const match = COMPARISON.exec(value);
-  if (!match) return null;
-  const [, left = "", op = "==", right = ""] = match;
-  // A quoted string shows without quotes.
-  try {
-    const parsed: unknown = JSON.parse(right);
-    if (typeof parsed === "string") {
-      return { kind: "compare", left: show(left), op, right: parsed };
-    }
-  } catch {
-    // Not JSON: a number, a $input path or an expression part. Show it as it is.
-  }
-  return { kind: "compare", left: show(left), op, right: show(right) };
-}
-
-/** A number, a keyword or a path stays bare. Other text gets quotes. */
-function quote(right: string): string {
-  const text = right.trim();
-  if (text === "" || /^(-?\d+(\.\d+)?|true|false|null|\$[\w.[\]]+|".*")$/.test(text)) return text;
-  return JSON.stringify(text);
-}
-
-const BLANK: Comparison = { kind: "compare", left: "", op: "==", right: "" };
-
-function readRow(value: unknown): Row {
-  if (value === undefined || value === "") return BLANK;
-  return readComparison(value) ?? { kind: "raw", text: typeof value === "string" ? value : "" };
-}
-
-/** The expression of a row. A value in `{{ }}` is not wrapped again and not quoted. */
-function rowText(row: Row): string {
-  if (row.kind === "raw") return row.text;
-  const left = unwrap(row.left).text.trim();
-  if (left === "") return "";
-  const right = unwrap(row.right);
-  const rightText = right.wrapped ? right.text.trim() : quote(row.right);
-  return `{{ ${left} ${row.op} ${rightText || '""'} }}`;
-}
-
-type GroupValue = { combinator: Combinator; conditions: unknown[] };
-
-function readGroup(value: unknown): GroupValue | null {
-  if (!isRecord(value) || !Array.isArray(value.conditions)) return null;
-  if (value.combinator !== "and" && value.combinator !== "or") return null;
-  return { combinator: value.combinator, conditions: value.conditions };
-}
-
-/** True when the visual editor can show the value: nothing, a comparison, or a group of text. */
-export function isCondition(value: unknown): boolean {
-  if (value === undefined || value === "") return true;
-  if (typeof value === "string") return readComparison(value) !== null;
-  const group = readGroup(value);
-  return group?.conditions.every((item) => typeof item === "string") === true;
-}
+type ConditionState = { rows: Row[]; combinator: Combinator };
 
 export function ConditionEditor({
   value,
   onChange,
 }: {
   value: unknown;
-  onChange: (next: string | GroupValue | undefined) => void;
+  onChange: (next: ConditionValue) => void;
 }) {
-  const [state, setState] = useState<{ rows: Row[]; combinator: Combinator }>(() => {
-    const group = readGroup(value);
-    if (group) {
-      const rows = group.conditions.map(readRow);
-      return { rows: rows.length > 0 ? rows : [BLANK], combinator: group.combinator };
-    }
-    return { rows: [readRow(value)], combinator: "and" };
-  });
-  const emit = (next: { rows: Row[]; combinator: Combinator }) => {
+  const [state, setState] = useState<ConditionState>(() => readCondition(value));
+  // The state that the screen shows now. Two changes in one event read the latest state.
+  const current = useRef(state);
+  // The value that this editor saved last. A different value came from outside (undo, AI).
+  const saved = useRef(JSON.stringify(value ?? null));
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  const apply = (change: (old: ConditionState) => ConditionState) => {
+    const next = change(current.current);
+    current.current = next;
     setState(next);
-    const texts = next.rows.map(rowText);
-    if (texts.length === 1) onChange(texts[0] === "" ? undefined : texts[0]);
-    else onChange({ combinator: next.combinator, conditions: texts });
+    const written = writeCondition(next.rows, next.combinator);
+    saved.current = JSON.stringify(written ?? null);
+    onChange(written);
   };
-  const setRow = (index: number, row: Row) =>
-    emit({ ...state, rows: state.rows.map((old, i) => (i === index ? row : old)) });
+
+  // A value from outside shows at once. A value that an older version saved is saved again.
+  useEffect(() => {
+    const now = JSON.stringify(value ?? null);
+    if (now !== saved.current) {
+      saved.current = now;
+      const next = readCondition(value);
+      current.current = next;
+      setState(next);
+    }
+  }, [value]);
+  // Only at mount.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
+  useEffect(() => {
+    const { changed, next } = normalizeCondition(value);
+    if (changed) {
+      saved.current = JSON.stringify(next ?? null);
+      onChangeRef.current(next);
+    }
+  }, []);
+
+  const setRow = (id: string, row: Row) =>
+    apply((old) => ({ ...old, rows: old.rows.map((r) => (r.id === id ? row : r)) }));
+  const edit = (row: CompareRow, patch: Partial<CompareRow>) =>
+    setRow(row.id, { ...row, ...patch, source: undefined });
   const combine = (
     <Select
       value={state.combinator}
@@ -659,7 +619,9 @@ export function ConditionEditor({
         { value: "and", label: m.field_and() },
         { value: "or", label: m.field_or() },
       ]}
-      onValueChange={(next) => emit({ ...state, combinator: next === "or" ? "or" : "and" })}
+      onValueChange={(next) =>
+        apply((old) => ({ ...old, combinator: next === "or" ? "or" : "and" }))
+      }
     >
       <SelectTrigger aria-label={m.field_combine_with()} className="w-20">
         <SelectValue />
@@ -673,9 +635,7 @@ export function ConditionEditor({
   return (
     <div className="flex flex-col gap-2">
       {state.rows.map((row, index) => (
-        // The rows have no ids. The index is the identity.
-        // biome-ignore lint/suspicious/noArrayIndexKey: see above
-        <div key={index} className="flex flex-col gap-2">
+        <div key={row.id} className="flex flex-col gap-2">
           {index === 1 && combine}
           {index > 1 && (
             <span className="text-muted-foreground">
@@ -689,7 +649,7 @@ export function ConditionEditor({
                   value={row.text}
                   placeholder="value"
                   className={plain}
-                  onChange={(text) => setRow(index, { kind: "raw", text })}
+                  onChange={(text) => setRow(row.id, { ...row, text })}
                 />
               ) : (
                 <>
@@ -697,12 +657,12 @@ export function ConditionEditor({
                     value={row.left}
                     placeholder="value"
                     className={plain}
-                    onChange={(left) => setRow(index, { ...row, left })}
+                    onChange={(left) => edit(row, { left })}
                   />
                   <Select
                     value={row.op}
                     items={COMPARE.map((o) => ({ value: o.value, label: msg(o.labelKey) }))}
-                    onValueChange={(op) => op && setRow(index, { ...row, op })}
+                    onValueChange={(op) => op && edit(row, { op })}
                   >
                     <SelectTrigger aria-label={m.field_operator()} className={plainSelect}>
                       <SelectValue />
@@ -719,7 +679,8 @@ export function ConditionEditor({
                     value={row.right}
                     placeholder="value"
                     className={plain}
-                    onChange={(right) => setRow(index, { ...row, right })}
+                    // Typed text is a new value: numbers and keywords are not quoted.
+                    onChange={(right) => edit(row, { right })}
                   />
                 </>
               )}
@@ -727,7 +688,9 @@ export function ConditionEditor({
             {state.rows.length > 1 && (
               <RemoveButton
                 label={m.field_remove_condition()}
-                onClick={() => emit({ ...state, rows: state.rows.filter((_, i) => i !== index) })}
+                onClick={() =>
+                  apply((old) => ({ ...old, rows: old.rows.filter((r) => r.id !== row.id) }))
+                }
               />
             )}
           </div>
@@ -735,7 +698,7 @@ export function ConditionEditor({
       ))}
       <AddZone
         label={m.field_add_condition()}
-        onClick={() => emit({ ...state, rows: [...state.rows, BLANK] })}
+        onClick={() => apply((old) => ({ ...old, rows: [...old.rows, blankRow()] }))}
       />
     </div>
   );
