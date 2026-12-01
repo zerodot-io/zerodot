@@ -2,7 +2,7 @@
 
 The Webhook node starts a workflow on an HTTP request. A workflow has one trigger node.
 
-- **URLs.** The editor shows two URLs with the same last part: the test URL (`/hooks-test/<path>`) and the production URL (`/hooks/<path>`). The last part is the **Path** of the node. Without a path, it is a generated token. The test URL works before a publish: click **Listen for test event** and send one request to it. The production URL works after you publish and turn on **Active**. Two triggers cannot use the same path.
+- **URLs.** The editor shows two URLs with the same last part: the test URL (`/hooks-test/<path>`) and the production URL (`/hooks/<path>`). The last part is the **Path** of the node. Without a path, it is a generated token. The test URL works before a publish: click **Listen for test event** or **Execute step** on the Webhook node, then send one request to it. The copy button beside each URL copies it. The production URL works after you publish and turn on **Active**. Two triggers cannot use the same path.
 - **HTTP Method.** `GET`, `POST` (default), `PUT`, `PATCH`, `DELETE`, or `HEAD`. A request with another method gets `405`.
 - **Authentication.** `None`, `Basic Auth` (credential type "Basic auth"), `Header Auth` (credential type "Header auth"), or `JWT Auth` (credential type "JWT auth"). A bad or missing login gets `401` or `403`.
 - **JWT Auth.** The request sends `Authorization: Bearer <token>`. The credential sets the algorithm. HS256, HS384, and HS512 use a secret. RS, PS, and ES algorithms use a public key (PEM). The `alg` in the token must be the same as the algorithm of the credential. A token after its `exp` time or before its `nbf` time gets `403`.
