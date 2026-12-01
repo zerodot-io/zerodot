@@ -1419,8 +1419,13 @@ EOM
 EOM
   fi
   if ((YES == 0 && DONE == 1)) && have_tty; then
-    ask "Type the name of the instance (${NAME}) to continue: " ""
-    [[ "$REPLY" == "$NAME" ]] || { echo "Stopped. Nothing was changed."; exit 0; }
+    # Ask again until the name is right. q stops.
+    while true; do
+      ask "Type ${NAME} to remove it, or q to stop: " ""
+      [[ "$REPLY" == "$NAME" ]] && break
+      [[ "$REPLY" == q || "$REPLY" == Q ]] && { echo "Stopped. Nothing was changed."; exit 0; }
+      [[ -z "$REPLY" ]] || echo "  That is not ${NAME}."
+    done
   fi
   remove_job backup
   remove_job update
