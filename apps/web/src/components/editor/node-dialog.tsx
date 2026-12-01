@@ -732,7 +732,7 @@ export const NodeDialog = memo(function NodeDialog({
 
   return (
     <Dialog open={node !== null} onOpenChange={(open) => !open && close()}>
-      <DialogContent className="flex h-[min(60rem,90svh)] w-[min(112rem,92vw)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none">
+      <DialogContent className="top-[calc(50%+1.5rem)] flex h-[min(60rem,calc(100svh-6rem))] w-[min(112rem,92vw)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none">
         {graphNode && (
           <>
             <DialogHeader className="border-b px-4 py-2 pr-12">
