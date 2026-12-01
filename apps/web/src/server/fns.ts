@@ -16,6 +16,7 @@ import { z } from "zod";
 type OrgDb = Parameters<typeof forOrganization>[0];
 
 import { asJson } from "../lib/json";
+import { AI_OPEN_COOKIE, AI_WIDTH_COOKIE, SIDEBAR_HIDDEN_COOKIE } from "../lib/ui-cookies";
 
 const slugInput = z.object({ projectSlug: z.string().min(1) });
 
@@ -45,10 +46,21 @@ export const getProjectFn = createServerFn({ method: "GET" })
     const ctx = await requireProject(data.projectSlug);
     if (!ctx) return null;
     const projects = await projectsFor(ctx.user.id);
+    const { getCookie } = await import("@tanstack/react-start/server");
+    const aiCookie = getCookie(AI_OPEN_COOKIE);
+    const widthCookie = getCookie(AI_WIDTH_COOKIE);
+    const hiddenCookie = getCookie(SIDEBAR_HIDDEN_COOKIE);
+    const widthNum = widthCookie ? Number.parseInt(widthCookie, 10) : Number.NaN;
     return {
       user: { id: ctx.user.id, name: ctx.user.name, email: ctx.user.email },
       project: ctx.project,
       projects,
+      // The saved AI panel state, so the server renders it. Null when there is no cookie yet.
+      aiOpen: aiCookie === undefined ? null : aiCookie !== "0",
+      // Panel width, clamped to the valid range. Null when there is no cookie yet.
+      aiWidth: Number.isFinite(widthNum) ? Math.max(300, Math.min(760, widthNum)) : null,
+      // Left sidebar hidden state. Null when there is no cookie yet.
+      sidebarHidden: hiddenCookie === undefined ? null : hiddenCookie === "1",
     };
   });
 

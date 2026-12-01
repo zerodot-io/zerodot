@@ -59,8 +59,10 @@ import {
   type OpenBuildWithAiOptions,
   ProjectSidebarContext,
 } from "../components/project-sidebar-context";
+import { ThemeSelect, ThemeSubmenu } from "../components/theme-switch";
 import { type Release, UpdateNotice } from "../components/update-notice";
 import { m } from "../lib/i18n";
+import { AI_OPEN_COOKIE, SIDEBAR_HIDDEN_COOKIE, writeCookie } from "../lib/ui-cookies";
 import { getIsInstanceAdmin, getProjectFn, getUpdateFn } from "../server/fns";
 
 /** The root route has the feedback widget settings. */
@@ -114,8 +116,25 @@ const sheetButton = `${sheetItem} ${sheetInactive.className}`;
 const HIDDEN_KEY = "zerodot:sidebar-hidden";
 const AI_SIDEBAR_OPEN_KEY = "zerodot:ai-sidebar-open";
 
+/** The cookie lets the server render the saved panel state with no layout shift. */
+function saveAiOpen(open: boolean) {
+  writeCookie(AI_OPEN_COOKIE, open ? "1" : "0");
+  try {
+    localStorage.setItem(AI_SIDEBAR_OPEN_KEY, open ? "1" : "0");
+  } catch {
+    // storage blocked
+  }
+}
+
 function ProjectLayout() {
-  const { user, project, projects } = Route.useRouteContext();
+  const {
+    user,
+    project,
+    projects,
+    aiOpen: savedAiOpen,
+    aiWidth: savedAiWidth,
+    sidebarHidden: savedHidden,
+  } = Route.useRouteContext();
   const navigate = useNavigate();
   const router = useRouter();
   const [newProject, setNewProject] = useState(false);
@@ -124,11 +143,12 @@ function ProjectLayout() {
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [about, setAbout] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
-  const [hidden, setHiddenState] = useState(false);
+  const [hidden, setHiddenState] = useState(savedHidden ?? false);
   const [animate, setAnimate] = useState(false);
   const [instanceAdmin, setInstanceAdmin] = useState(false);
   const [releases, setReleases] = useState<Release[]>([]);
-  const [aiOpen, setAiOpen] = useState(true);
+  const [aiOpen, setAiOpen] = useState(savedAiOpen ?? true);
+  const [aiAnimate, setAiAnimate] = useState(false);
   const [mobileAiOpen, setMobileAiOpen] = useState(false);
   const [aiTab, setAiTab] = useState<BuildWithAiTab>("chat");
   const [aiFocusTick, setAiFocusTick] = useState(0);
@@ -150,21 +170,13 @@ function ProjectLayout() {
     setAiOpen(true);
     setMobileAiOpen(true);
     setAiFocusTick((n) => n + 1);
-    try {
-      localStorage.setItem(AI_SIDEBAR_OPEN_KEY, "1");
-    } catch {
-      // storage blocked
-    }
+    saveAiOpen(true);
   }, []);
   const closeBuildWithAi = useCallback(() => {
     setAiOpen(false);
     setMobileAiOpen(false);
     setAiWorkflowOverride(undefined);
-    try {
-      localStorage.setItem(AI_SIDEBAR_OPEN_KEY, "0");
-    } catch {
-      // storage blocked
-    }
+    saveAiOpen(false);
   }, []);
   const sidebarState = useMemo(
     () => ({
@@ -203,18 +215,40 @@ function ProjectLayout() {
     return () => setFeedbackUser(null);
   }, [user.id, user.name, user.email, instanceAdmin]);
 
+  // Migration: no cookie yet. Use the old saved state once, then write the cookie.
   useEffect(() => {
     try {
-      setHiddenState(localStorage.getItem(HIDDEN_KEY) === "1");
-      setAiOpen(localStorage.getItem(AI_SIDEBAR_OPEN_KEY) !== "0");
+      if (savedAiOpen === null) {
+        const open = localStorage.getItem(AI_SIDEBAR_OPEN_KEY) !== "0";
+        setAiOpen(open);
+        saveAiOpen(open);
+      }
+      if (savedHidden === null) {
+        const value = localStorage.getItem(HIDDEN_KEY) === "1";
+        setHiddenState(value);
+        writeCookie(SIDEBAR_HIDDEN_COOKIE, value ? "1" : "0");
+      }
     } catch {
       // storage blocked: keep default
     }
+  }, [savedAiOpen, savedHidden]);
+
+  useEffect(() => {
+    // Turn animation on after the first paint of the saved state.
+    let second = 0;
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => setAiAnimate(true));
+    });
+    return () => {
+      cancelAnimationFrame(first);
+      cancelAnimationFrame(second);
+    };
   }, []);
 
   function setHidden(value: boolean) {
     setAnimate(true);
     setHiddenState(value);
+    writeCookie(SIDEBAR_HIDDEN_COOKIE, value ? "1" : "0");
     try {
       localStorage.setItem(HIDDEN_KEY, value ? "1" : "0");
     } catch {
@@ -452,6 +486,9 @@ function ProjectLayout() {
               <div className="px-3 py-1.5">
                 <LanguageSelect className="w-full" />
               </div>
+              <div className="px-3 py-1.5">
+                <ThemeSelect className="w-full" />
+              </div>
               {/* The first tap asks to confirm. The second tap signs out. */}
               <button
                 type="button"
@@ -610,6 +647,7 @@ function ProjectLayout() {
                 </DropdownMenuItem>
               )}
               <LanguageMenu />
+              <ThemeSubmenu />
               {/* The first click asks to confirm. The second click signs out. */}
               <DropdownMenuItem
                 closeOnClick={false}
@@ -658,6 +696,7 @@ function ProjectLayout() {
       </div>
       <BuildWithAiPanel
         desktopOpen={aiOpen && !aiHidden}
+        animate={aiAnimate}
         mobileOpen={mobileAiOpen && !aiHidden}
         tab={aiTab}
         focusTick={aiFocusTick}
@@ -666,6 +705,7 @@ function ProjectLayout() {
         canCreateKey={canCreateKey}
         instanceAdmin={instanceAdmin}
         workflowId={aiWorkflowOverride ?? activeWorkflowId}
+        initialWidth={savedAiWidth}
         onClose={closeBuildWithAi}
         onKeyCreated={() => void router.invalidate()}
       />

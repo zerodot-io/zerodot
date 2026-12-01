@@ -8,6 +8,7 @@ import { Button, Card, Field, FieldGroup, FieldLabel, Input, Logo } from "@zerod
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { m } from "../lib/i18n";
 import { LanguageButton } from "./language-select";
+import { ThemeMenu } from "./theme-switch";
 
 /** A path on this site, or nothing. A full URL or `//host` would send the user to another site. */
 export function safeRedirect(value: unknown): string | undefined {
@@ -84,7 +85,10 @@ export function AuthForm({
 
   return (
     <main className="relative grid min-h-svh place-items-center p-4">
-      <LanguageButton className="absolute top-4 right-4" />
+      <div className="absolute top-4 right-4 flex gap-1">
+        <ThemeMenu />
+        <LanguageButton />
+      </div>
       <Card className="w-full max-w-sm p-6">
         <form onSubmit={onSubmit} className="flex flex-col gap-4">
           <Logo className="text-lg" />

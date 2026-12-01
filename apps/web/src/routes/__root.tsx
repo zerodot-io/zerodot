@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
+import { createRootRoute, HeadContent, Outlet, ScriptOnce, Scripts } from "@tanstack/react-router";
 import { Toaster, TooltipProvider, UiLabelsProvider } from "@zerodot/ui";
+import { useEffect } from "react";
 import appCss from "../app.css?url";
 import { getLocale, m } from "../lib/i18n";
+import { startThemeSync, themeInitScript } from "../lib/theme";
 import { getFeedbackWidgetFn } from "../server/feedback-fns";
 
 export const Route = createRootRoute({
@@ -23,9 +25,12 @@ export const Route = createRootRoute({
 });
 
 function RootDocument() {
+  useEffect(startThemeSync, []);
   return (
-    <html lang={getLocale()}>
+    <html lang={getLocale()} suppressHydrationWarning>
       <head>
+        {/* Sets the theme before first paint, so the page does not flash. */}
+        <ScriptOnce>{themeInitScript}</ScriptOnce>
         <HeadContent />
       </head>
       <body>

@@ -8,10 +8,14 @@ import {
   Controls,
   type Edge,
   type FinalConnectionState,
+  MiniMap,
   ReactFlow,
   type ReactFlowInstance,
   useEdgesState,
   useNodesState,
+  useOnViewportChange,
+  useStore,
+  type Viewport,
 } from "@xyflow/react";
 import type { Graph } from "@zerodot/engine";
 import {
@@ -109,7 +113,13 @@ import {
 import { m } from "../../lib/i18n";
 import type { Json } from "../../lib/json";
 import { createKeyedStore } from "../../lib/keyed-store";
-import { arrangeNodes, SUPPLY_GAP } from "../../lib/layout";
+import {
+  arrangeNodes,
+  LOOP_PLACEHOLDER_DY,
+  NEXT_NODE_DX,
+  NEXT_NODE_DY,
+  SUPPLY_GAP,
+} from "../../lib/layout";
 import { useShallowStable, useStableCallback } from "../../lib/use-stable";
 import {
   cancelTestRunFn,
@@ -139,6 +149,7 @@ import {
   type VariableHint,
   VariablesContext,
 } from "../expression-input";
+import { FlowReveal } from "../flow-reveal";
 import { MoveDialog, type MoveTarget } from "../move-dialog";
 import { NodeIcon } from "../node-icon";
 import { AvailableNodePackages } from "../node-packages";
@@ -338,7 +349,7 @@ function placeConverted(
 ): Pasted {
   const right = Math.max(...existing.map((n) => n.position.x + (n.measured?.width ?? 200)));
   const top = Math.min(...existing.map((n) => n.position.y));
-  const shift = existing.length > 0 ? { x: right + 160, y: top } : { x: 40, y: 120 };
+  const shift = existing.length > 0 ? { x: right + 120, y: top } : { x: 40, y: 120 };
   const placed = placeGraph(converted.graph, existing, shift);
   const missing = [...new Set(converted.graph.nodes.map((n) => n.type))]
     .filter((type) => !catalogByType.has(type))
@@ -363,6 +374,142 @@ function setMessage(message: string | null, kind: "error" | "success" | "info" =
 
 const LOOP_TYPE = "flow.loop";
 const NOOP_TYPE = "flow.noop";
+
+const MAP_HIDE_DELAY = 1000;
+const MAP_FADE = 300;
+/** A pan or zoom smaller than this many pixels does not show the map. */
+const MAP_MOVE_THRESHOLD = 2;
+
+/**
+ * The minimap shows while the user pans or zooms, then fades out. It is mounted only
+ * while shown and while it fades out.
+ * useOnViewportChange gives no event, so it cannot tell a user move from fit view or the
+ * zoom buttons. Pointer and wheel listeners on the canvas set a flag. onStart uses the flag.
+ */
+function AutoMiniMap() {
+  const domNode = useStore((state) => state.domNode);
+  const [mounted, setMounted] = useState(false);
+  const [visible, setVisible] = useState(false);
+  const gesture = useRef(false);
+  const active = useRef(false);
+  const shown = useRef(false);
+  const start = useRef<Viewport | null>(null);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const unmountTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const wheelTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const frame = useRef(0);
+
+  useEffect(
+    () => () => {
+      clearTimeout(hideTimer.current);
+      clearTimeout(unmountTimer.current);
+      clearTimeout(wheelTimer.current);
+      cancelAnimationFrame(frame.current);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!domNode) return;
+    const onPointerDown = (event: PointerEvent) => {
+      // Controls and the minimap are not the canvas.
+      if (event.target instanceof Element && event.target.closest(".react-flow__panel")) return;
+      gesture.current = true;
+    };
+    const onPointerEnd = () => {
+      gesture.current = false;
+    };
+    const onWheel = () => {
+      gesture.current = true;
+      clearTimeout(wheelTimer.current);
+      wheelTimer.current = setTimeout(() => {
+        gesture.current = false;
+      }, 300);
+    };
+    domNode.addEventListener("pointerdown", onPointerDown, { capture: true });
+    domNode.addEventListener("wheel", onWheel, { capture: true, passive: true });
+    window.addEventListener("pointerup", onPointerEnd);
+    window.addEventListener("pointercancel", onPointerEnd);
+    // A lost pointerup (context menu, window blur) must not leave the flag stuck.
+    window.addEventListener("blur", onPointerEnd);
+    window.addEventListener("contextmenu", onPointerEnd);
+    return () => {
+      domNode.removeEventListener("pointerdown", onPointerDown, { capture: true });
+      domNode.removeEventListener("wheel", onWheel, { capture: true });
+      window.removeEventListener("pointerup", onPointerEnd);
+      window.removeEventListener("pointercancel", onPointerEnd);
+      window.removeEventListener("blur", onPointerEnd);
+      window.removeEventListener("contextmenu", onPointerEnd);
+    };
+  }, [domNode]);
+
+  const show = useCallback(() => {
+    // The map is hidden below the md breakpoint. Skip all the work there.
+    if (!window.matchMedia("(min-width: 768px)").matches) return;
+    clearTimeout(hideTimer.current);
+    clearTimeout(unmountTimer.current);
+    if (shown.current) return;
+    shown.current = true;
+    setMounted(true);
+    // Fade in from the first painted frame of the mounted map.
+    frame.current = requestAnimationFrame(() => setVisible(true));
+  }, []);
+
+  useOnViewportChange({
+    onStart: (viewport) => {
+      if (!gesture.current) return;
+      active.current = true;
+      start.current = viewport;
+    },
+    onChange: (viewport) => {
+      const from = start.current;
+      if (!active.current || !from) return;
+      if (
+        Math.abs(viewport.x - from.x) > MAP_MOVE_THRESHOLD ||
+        Math.abs(viewport.y - from.y) > MAP_MOVE_THRESHOLD ||
+        viewport.zoom !== from.zoom
+      ) {
+        show();
+      }
+    },
+    onEnd: () => {
+      if (!active.current) return;
+      active.current = false;
+      gesture.current = false;
+      start.current = null;
+      if (!shown.current) return;
+      clearTimeout(hideTimer.current);
+      hideTimer.current = setTimeout(() => {
+        shown.current = false;
+        setVisible(false);
+        unmountTimer.current = setTimeout(() => setMounted(false), MAP_FADE);
+      }, MAP_HIDE_DELAY);
+    },
+  });
+
+  if (!mounted) return null;
+  return (
+    <MiniMap
+      pannable={false}
+      zoomable={false}
+      position="bottom-left"
+      aria-hidden={!visible}
+      nodeColor="color-mix(in oklch, var(--foreground) 25%, transparent)"
+      nodeStrokeColor="transparent"
+      nodeBorderRadius={2}
+      maskColor="color-mix(in oklch, var(--foreground) 12%, transparent)"
+      maskStrokeColor="color-mix(in oklch, var(--primary) 70%, transparent)"
+      maskStrokeWidth={1.5}
+      // The left margin clears the zoom buttons (15px panel margin, 26px buttons with border-box) and adds an 8px gap.
+      style={{ width: 160, height: 110, marginLeft: 49 }}
+      className={`rounded-md! border! border-border! bg-card! max-md:hidden! motion-reduce:transition-none ${
+        visible
+          ? "opacity-100 transition-opacity duration-150"
+          : "pointer-events-none opacity-0 transition-opacity duration-300"
+      }`}
+    />
+  );
+}
 
 export function Editor({
   projectSlug,
@@ -990,8 +1137,8 @@ export function Editor({
       const ports = entry?.ports.out ?? ["out"];
       const index = Math.max(0, ports.indexOf(from.port));
       node.position = {
-        x: parent.position.x + 220,
-        y: parent.position.y + (index - (ports.length - 1) / 2) * 120,
+        x: parent.position.x + NEXT_NODE_DX,
+        y: parent.position.y + (index - (ports.length - 1) / 2) * NEXT_NODE_DY,
       };
       node.data.graphNode.position = node.position;
     }
@@ -1003,7 +1150,10 @@ export function Editor({
         m.editor_replace_me(),
         [...nodes, node].map((n) => n.data.graphNode.name),
       );
-      placeholder.position = { x: node.position.x + 220, y: node.position.y + 140 };
+      placeholder.position = {
+        x: node.position.x + NEXT_NODE_DX,
+        y: node.position.y + LOOP_PLACEHOLDER_DY,
+      };
       placeholder.data.graphNode.position = placeholder.position;
     }
     setNodes((current) => [
@@ -2519,11 +2669,12 @@ export function Editor({
     ],
   );
 
-  // The background and the zoom buttons of the canvas.
+  // The background, the minimap and the zoom buttons of the canvas.
   const canvasControls = useMemo(
     () => (
       <>
         <Background />
+        <AutoMiniMap />
         {/* On a phone the menu button sits in the bottom-left corner. */}
         <Controls
           className="max-md:mb-18!"
@@ -2966,8 +3117,10 @@ export function Editor({
                               onlyRenderVisibleElements={nodes.length > 150}
                               fitView
                               fitViewOptions={FIT_VIEW_OPTIONS}
+                              className="fit-reveal"
                               proOptions={PRO_OPTIONS}
                             >
+                              <FlowReveal />
                               {canvasControls}
                             </ReactFlow>
                           </EditorActionsContext.Provider>

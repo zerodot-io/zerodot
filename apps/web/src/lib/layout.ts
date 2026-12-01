@@ -3,17 +3,23 @@ import type { Edge } from "@xyflow/react";
 import { type SupplyPort, supplyPortsOf } from "@zerodot/engine";
 import { catalogByType, isSupplyFlowEdge, supplyPortX, type ZerodotFlowNode } from "./flow";
 
-const COLUMN_GAP = 120;
+const COLUMN_GAP = 80;
 const ROW_GAP = 48;
-const COMPONENT_GAP = 96;
+const COMPONENT_GAP = 72;
 /** Extra room right of a node with named ports: the port names and the plus stubs. */
-const PORT_OVERHANG = 96;
+const PORT_OVERHANG = 72;
 /** Extra room left of a node with a loop back to itself: the line goes around its name. */
 const LOOP_OVERHANG = 64;
 /** Space between the bottom of a node and its supply nodes: the port labels and plus buttons. */
 const SUPPLY_DROP = 100;
 /** Space between two supply nodes in a row. A supply node is 64px wide and its label 112px, so labels do not touch. */
 export const SUPPLY_GAP = 64;
+/** Step from a parent to a node added after it: 64px node plus a 96px gap. */
+export const NEXT_NODE_DX = 160;
+/** Step between nodes added after the ports of one parent. */
+export const NEXT_NODE_DY = 96;
+/** Step down from a loop to its placeholder node. */
+export const LOOP_PLACEHOLDER_DY = 120;
 const FALLBACK_WIDTH = 240;
 const FALLBACK_HEIGHT = 80;
 

@@ -13,6 +13,7 @@ import {
   NodeStatusContext,
   ZerodotNode,
 } from "../components/editor/zerodot-node";
+import { FlowReveal } from "../components/flow-reveal";
 import { StatusLabel } from "../components/status-dot";
 import {
   addServerCatalog,
@@ -195,8 +196,10 @@ function RunDetail() {
               defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
               fitView
               fitViewOptions={FIT_VIEW_OPTIONS}
+              className="fit-reveal"
               proOptions={PRO_OPTIONS}
             >
+              <FlowReveal />
               <Background />
               <Controls showInteractive={false} fitViewOptions={CONTROLS_FIT_VIEW_OPTIONS} />
             </ReactFlow>

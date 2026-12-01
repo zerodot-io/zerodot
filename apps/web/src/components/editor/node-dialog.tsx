@@ -869,7 +869,10 @@ export const NodeDialog = memo(function NodeDialog({
                             </p>
                           ) : (
                             <AfterPaint>
-                              <OutputView value={value} />
+                              <OutputView
+                                value={value}
+                                itemRoot={`$input[${JSON.stringify(port)}]`}
+                              />
                             </AfterPaint>
                           )}
                         </section>
@@ -1103,6 +1106,7 @@ export const NodeDialog = memo(function NodeDialog({
                     <AfterPaint>
                       <OutputView
                         value={output}
+                        nodeName={graphNode?.name || undefined}
                         actions={
                           // A supply node is no step, so its data cannot be pinned.
                           isSupply || readOnly ? undefined : (

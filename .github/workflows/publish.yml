@@ -109,7 +109,13 @@ jobs:
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag --title "zerodot@${GITHUB_REF_NAME#v}"
+        # A hand-written file in .github/release-notes/<tag>.md goes above the generated list.
+        run: |
+          notes=".github/release-notes/$GITHUB_REF_NAME.md"
+          extra=()
+          if [ -f "$notes" ]; then extra=(--notes-file "$notes"); fi
+          gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag \
+            --title "zerodot@${GITHUB_REF_NAME#v}" "${extra[@]}"
       - name: Announce on Discord
         if: env.DISCORD_WEBHOOK_URL != ''
         env:

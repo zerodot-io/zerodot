@@ -8,6 +8,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -60,10 +61,18 @@ function highlight(text: string, query: string): ReactNode[] {
   return nodes;
 }
 
+/** The root of selection paths. Drag paths swap it for the `root` prop. */
+export const SELECT_ROOT = "$input";
+
+/** A selected line: its path from `$input` and its value. */
+export type JsonSelection = { path: string; value: unknown };
+
 type Line = {
   text: string;
   depth: number;
+  /** The path from `$input`. Set on every line that starts a value. */
   path?: string;
+  value?: unknown;
   /** On an opening line: the index of its closing line. */
   end?: number;
   /** On an opening line: the label to show when the block is collapsed. */
@@ -72,8 +81,8 @@ type Line = {
   close?: string;
 };
 
-/** The lines of `JSON.stringify(value, null, 2)`. A line with a key knows its expression path. */
-function toLines(value: unknown, root?: string, indexes?: number[]): Line[] {
+/** The lines of `JSON.stringify(value, null, 2)`. A line that starts a value knows its path and value. */
+function toLines(value: unknown, indexes?: number[]): Line[] {
   const lines: Line[] = [];
   const walk = (
     item: unknown,
@@ -83,7 +92,7 @@ function toLines(value: unknown, root?: string, indexes?: number[]): Line[] {
     comma: string,
   ) => {
     const prefix = key === undefined ? "" : `${JSON.stringify(key)}: `;
-    const own = key === undefined ? undefined : path;
+    const own = path;
     if (typeof item === "object" && item !== null) {
       const list = Array.isArray(item);
       const open = list ? "[" : "{";
@@ -92,24 +101,19 @@ function toLines(value: unknown, root?: string, indexes?: number[]): Line[] {
         ? item.map((child, index): [string, unknown] => [String(index), child])
         : Object.entries(item).filter(([, child]) => child !== undefined);
       if (entries.length === 0) {
-        lines.push({ text: `${prefix}${open}${close}${comma}`, depth, path: own });
+        lines.push({ text: `${prefix}${open}${close}${comma}`, depth, path: own, value: item });
         return;
       }
 
       const count = `${entries.length} ${list ? "item" : "key"}${entries.length === 1 ? "" : "s"}`;
-      const opener: Line = { text: `${prefix}${open}`, depth, path: own, count };
+      const opener: Line = { text: `${prefix}${open}`, depth, path: own, value: item, count };
       lines.push(opener);
       entries.forEach(([childKey, child], index) => {
-        const childPath =
-          path === undefined
-            ? undefined
-            : extend(
-                path,
-                depth === 0 && list && indexes
-                  ? String(indexes[Number(childKey)] ?? childKey)
-                  : childKey,
-                list,
-              );
+        const childPath = extend(
+          path ?? SELECT_ROOT,
+          depth === 0 && list && indexes ? String(indexes[Number(childKey)] ?? childKey) : childKey,
+          list,
+        );
         walk(
           child,
           depth + 1,
@@ -127,9 +131,11 @@ function toLines(value: unknown, root?: string, indexes?: number[]): Line[] {
       text: `${prefix}${JSON.stringify(item) ?? "undefined"}${comma}`,
       depth,
       path: own,
+      value: item,
     });
   };
-  walk(value, 0, undefined, root, "");
+  // A page of a list has no path of its own. Only its items have.
+  walk(value, 0, undefined, indexes ? undefined : SELECT_ROOT, "");
   return lines;
 }
 
@@ -146,17 +152,25 @@ const JsonLine = memo(function JsonLine({
   row,
   folded,
   root,
+  selected,
+  selectable,
   onToggle,
+  onSelect,
 }: {
   row: Row;
   folded: boolean;
   root?: string;
+  selected: boolean;
+  selectable: boolean;
   onToggle: (index: number) => void;
+  onSelect: (row: Row) => void;
 }) {
   const query = useContext(SearchContext).trim();
   const { index, depth, text, path, end, count, close } = row;
   const nodes = useMemo(() => highlight(text, query), [text, query]);
   const draggable = root !== undefined && path !== undefined;
+  const dragPath = draggable ? `${root}${path.slice(SELECT_ROOT.length)}` : undefined;
+  const pickable = selectable && path !== undefined;
   return (
     <div className="group/line flex">
       {end === undefined ? (
@@ -180,29 +194,53 @@ const JsonLine = memo(function JsonLine({
         className="shrink-0"
         style={{ width: `${depth * 2}ch`, backgroundImage: GUIDE }}
       />
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: mouse drag has no keyboard form */}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: it is a button when it can be selected. Drag has no keyboard form */}
+      {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: the role is set when aria-pressed is */}
       <span
         draggable={draggable}
-        onDragStart={
-          draggable && path !== undefined ? (event) => startDrag(event, path) : undefined
+        role={pickable ? "button" : undefined}
+        tabIndex={pickable ? 0 : undefined}
+        aria-pressed={pickable ? selected : undefined}
+        onClick={
+          pickable
+            ? (event) => {
+                // A drag over this line's text must not toggle the selection.
+                const sel = window.getSelection();
+                if (sel && !sel.isCollapsed && sel.containsNode(event.currentTarget, true)) return;
+                onSelect(row);
+              }
+            : undefined
         }
+        onKeyDown={
+          pickable
+            ? (event) => {
+                if (event.target !== event.currentTarget || event.repeat) return;
+                if (event.key !== "Enter" && event.key !== " ") return;
+                event.preventDefault();
+                onSelect(row);
+              }
+            : undefined
+        }
+        onDragStart={dragPath === undefined ? undefined : (event) => startDrag(event, dragPath)}
         className={cn(
           "min-w-0 whitespace-pre-wrap break-all rounded-sm",
+          pickable && "cursor-pointer hover:bg-primary/10",
           draggable && "cursor-grab hover:bg-primary/15 active:cursor-grabbing",
+          selected && "bg-primary/25 hover:bg-primary/25",
         )}
       >
         {nodes}
-        {folded && (
-          <button
-            type="button"
-            onClick={() => onToggle(index)}
-            className={cn(PUNCTUATION, "hover:text-foreground")}
-          >
-            {` … ${count} `}
-            {close}
-          </button>
-        )}
       </span>
+      {folded && (
+        <button
+          type="button"
+          onClick={() => onToggle(index)}
+          className={cn(PUNCTUATION, "whitespace-pre hover:text-foreground")}
+        >
+          {` … ${count} `}
+          {close}
+        </button>
+      )}
     </div>
   );
 });
@@ -241,16 +279,21 @@ export function JsonView({
   className,
   root,
   indexes,
+  selected,
+  onSelect,
 }: {
   value: unknown;
   className?: string;
   root?: string;
+  /** The path of the selected line. A click on a line selects it. A click on it again clears it. */
+  selected?: string;
+  onSelect?: (selection: JsonSelection | undefined) => void;
   /** Real item numbers when `value` is one page of a list. Drag paths use them. */
   indexes?: number[];
 }) {
   const lines = useMemo(
-    (): Row[] => toLines(value, root, indexes).map((line, index) => ({ ...line, index })),
-    [value, root, indexes],
+    (): Row[] => toLines(value, indexes).map((line, index) => ({ ...line, index })),
+    [value, indexes],
   );
   const [collapsed, setCollapsed] = useState<ReadonlySet<number>>(new Set());
   const [limit, setLimit] = useState(LINE_STEP);
@@ -268,6 +311,32 @@ export function JsonView({
       }),
     [],
   );
+  // Refs keep `select` stable, so a change of the selection does not render every line.
+  const selectedRef = useRef(selected);
+  const onSelectRef = useRef(onSelect);
+  useLayoutEffect(() => {
+    selectedRef.current = selected;
+    onSelectRef.current = onSelect;
+  });
+  const select = useCallback((row: Row) => {
+    if (row.path === undefined) return;
+    onSelectRef.current?.(
+      row.path === selectedRef.current ? undefined : { path: row.path, value: row.value },
+    );
+  }, []);
+  // A fold that hides the selected line clears the selection.
+  useEffect(() => {
+    if (selected === undefined || collapsed.size === 0) return;
+    const target = lines.findIndex((row) => row.path === selected);
+    if (target < 0) return;
+    for (const index of collapsed) {
+      const end = lines[index]?.end;
+      if (end !== undefined && index < target && target <= end) {
+        onSelectRef.current?.(undefined);
+        return;
+      }
+    }
+  }, [collapsed, lines, selected]);
   const more = useCallback(() => setLimit((n) => n + LINE_STEP), []);
   const visible = useMemo(() => {
     if (collapsed.size === 0) return lines;
@@ -292,7 +361,10 @@ export function JsonView({
           row={row}
           folded={row.end !== undefined && collapsed.has(row.index)}
           root={root}
+          selected={selected !== undefined && row.path === selected}
+          selectable={onSelect !== undefined}
           onToggle={toggle}
+          onSelect={select}
         />
       ))}
       {visible.length > limit && <MoreLines hidden={visible.length - limit} onMore={more} />}

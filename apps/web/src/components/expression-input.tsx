@@ -405,8 +405,8 @@ export function ExpressionInput({
             className={cn(
               "pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-md border border-dashed text-xs transition-colors duration-150",
               over
-                ? "border-green-600 bg-green-100/80 text-green-700"
-                : "border-green-500/60 bg-green-50/60 text-transparent",
+                ? "border-green-600 bg-green-100/80 text-green-700 dark:bg-green-500/20 dark:text-green-400"
+                : "border-green-500/60 bg-green-50/60 text-transparent dark:bg-green-500/10",
             )}
           >
             Drop here
@@ -433,8 +433,11 @@ export function ExpressionInput({
               <span>
                 {parts.map((part, index) =>
                   part.startsWith("{{") ? (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: parts have no id
-                    <span key={index} className="rounded-sm bg-green-100 text-green-700">
+                    <span
+                      // biome-ignore lint/suspicious/noArrayIndexKey: parts have no id
+                      key={index}
+                      className="rounded-sm bg-green-100 text-green-700 dark:bg-green-500/20 dark:text-green-400"
+                    >
                       {part}
                     </span>
                   ) : (
@@ -495,7 +498,9 @@ export function ExpressionInput({
             <span
               className={cn(
                 "w-fit max-w-full break-all rounded-sm px-1 font-mono text-xs",
-                result.ok ? "bg-green-100 text-green-700" : "bg-error text-destructive",
+                result.ok
+                  ? "bg-green-100 text-green-700 dark:bg-green-500/20 dark:text-green-400"
+                  : "bg-error text-destructive",
               )}
             >
               {result.text}
