@@ -20,6 +20,8 @@ export type AuthOptions = {
   trustedOrigins?: string[];
   /** True, or a function that answers per signup (for a setting an admin can change at run time). */
   signupDisabled?: boolean | (() => boolean | Promise<boolean>);
+  /** Emails (lower case) that may sign up when signup is off: the instance admins. */
+  signupAllowEmails?: string[];
   /** Framework plugins (cookie handling). Must be last. */
   extraPlugins?: BetterAuthPlugin[];
 };
@@ -39,6 +41,7 @@ export function createAuth({
   secret,
   trustedOrigins = [],
   signupDisabled = false,
+  signupAllowEmails = [],
   extraPlugins = [],
 }: AuthOptions) {
   const auth = betterAuth({
@@ -60,6 +63,8 @@ export function createAuth({
             const disabled =
               typeof signupDisabled === "function" ? await signupDisabled() : signupDisabled;
             if (!disabled) return;
+            // An instance admin can make the first account on a server that starts with signup off.
+            if (signupAllowEmails.includes(user.email.trim().toLowerCase())) return;
             // Invitations still work when public signup is off.
             if (!(await hasPendingInvitation(db, user.email))) {
               throw new APIError("FORBIDDEN", { message: "Signup is disabled" });

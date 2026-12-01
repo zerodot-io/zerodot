@@ -15,6 +15,7 @@ import {
   createSystemQueue,
 } from "@zerodot/queue";
 import { z } from "zod";
+import { adminConfig } from "./admin-config";
 import { createHeldLimiter } from "./held-limit";
 
 const int = (fallback: number) => z.coerce.number().int().positive().default(fallback);
@@ -94,6 +95,7 @@ async function init() {
     // The variable always wins. Without it, the System page setting decides.
     signupDisabled: async () =>
       config.ZERODOT_SIGNUP_DISABLED || (await getSignupDisabled(handle.db)),
+    signupAllowEmails: adminConfig().emails,
   });
   const redis = createConnection(config.VALKEY_URL);
   // Node packages load once Valkey is there, so an install in another process reaches this one.

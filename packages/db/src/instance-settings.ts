@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { eq } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "./client";
-import { instanceSetting } from "./schema";
+import { instanceSetting, user } from "./schema";
 
 const SIGNUP_DISABLED = "signup_disabled";
 
@@ -21,6 +21,20 @@ export async function setSignupDisabled(db: Db, disabled: boolean): Promise<void
     .insert(instanceSetting)
     .values({ key: SIGNUP_DISABLED, value })
     .onConflictDoUpdate({ target: instanceSetting.key, set: { value, updatedAt: new Date() } });
+}
+
+/**
+ * True when one of these emails (lower case) has no account yet. The emails of instance admins
+ * may sign up when signup is off, so a new server can start with signup off.
+ */
+export async function hasEmailWithoutAccount(db: Db, emails: string[]): Promise<boolean> {
+  if (emails.length === 0) return false;
+  const rows = await db
+    .select({ email: sql<string>`lower(${user.email})` })
+    .from(user)
+    .where(inArray(sql`lower(${user.email})`, emails));
+  const found = new Set(rows.map((r) => r.email));
+  return emails.some((e) => !found.has(e));
 }
 
 const NODE_PACKAGES = "node_packages";

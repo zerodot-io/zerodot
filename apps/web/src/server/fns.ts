@@ -967,9 +967,11 @@ export const adminResumeQueue = createServerFn({ method: "POST" })
 export const getSignupOpenFn = createServerFn({ method: "GET" }).handler(async () => {
   const { getServices } = await import("@zerodot/server/services.server");
   const { config, db } = await getServices();
-  if (config.ZERODOT_SIGNUP_DISABLED) return false;
-  const { getSignupDisabled } = await import("@zerodot/db");
-  return !(await getSignupDisabled(db));
+  const { getSignupDisabled, hasEmailWithoutAccount } = await import("@zerodot/db");
+  if (!config.ZERODOT_SIGNUP_DISABLED && !(await getSignupDisabled(db))) return true;
+  // Signup is off, but an admin email has no account yet: show the link so the admin can sign up.
+  const { adminConfig } = await import("@zerodot/server/admin-config");
+  return hasEmailWithoutAccount(db, adminConfig().emails);
 });
 
 export const getAdminSignup = createServerFn({ method: "GET" }).handler(async () => {

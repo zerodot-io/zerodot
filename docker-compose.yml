@@ -11,7 +11,7 @@ services:
 
   # UI only. The sign-in session is read from the database, so web needs the same secrets as api.
   web:
-    image: ghcr.io/zerodot-io/zerodot:${ZERODOT_VERSION:-latest}
+    image: ${ZERODOT_IMAGE:-ghcr.io/zerodot-io/zerodot}:${ZERODOT_VERSION:-latest}
     restart: unless-stopped
     build: { context: . }
     command: [web]
@@ -55,7 +55,7 @@ services:
 
   # Public API, webhooks, auth and live event streams. It keeps working when web is down.
   api:
-    image: ghcr.io/zerodot-io/zerodot:${ZERODOT_VERSION:-latest}
+    image: ${ZERODOT_IMAGE:-ghcr.io/zerodot-io/zerodot}:${ZERODOT_VERSION:-latest}
     restart: unless-stopped
     build: { context: . }
     command: [api]
@@ -69,6 +69,8 @@ services:
       ZERODOT_SIGNUP_DISABLED: ${ZERODOT_SIGNUP_DISABLED:-false}
       ZERODOT_WEBHOOK_RATE_LIMIT_PER_MINUTE: ${ZERODOT_WEBHOOK_RATE_LIMIT_PER_MINUTE:-6000}
       ZERODOT_API_RATE_LIMIT_PER_MINUTE: ${ZERODOT_API_RATE_LIMIT_PER_MINUTE:-600}
+      # Admin emails may sign up when signup is off.
+      ZERODOT_ADMIN_EMAILS: ${ZERODOT_ADMIN_EMAILS:-}
       ZERODOT_BOOTSTRAP_API_KEY: ${ZERODOT_BOOTSTRAP_API_KEY:-}
       ZERODOT_BOOTSTRAP_PROJECT: ${ZERODOT_BOOTSTRAP_PROJECT:-}
       ZERODOT_TRUST_PROXY: "true"
@@ -99,7 +101,7 @@ services:
       valkey: { condition: service_healthy }
 
   worker:
-    image: ghcr.io/zerodot-io/zerodot:${ZERODOT_VERSION:-latest}
+    image: ${ZERODOT_IMAGE:-ghcr.io/zerodot-io/zerodot}:${ZERODOT_VERSION:-latest}
     restart: unless-stopped
     build: { context: . }
     command: [worker]
@@ -155,7 +157,7 @@ services:
       sandbox: { condition: service_started }
 
   sandbox:
-    image: ghcr.io/zerodot-io/zerodot:${ZERODOT_VERSION:-latest}
+    image: ${ZERODOT_IMAGE:-ghcr.io/zerodot-io/zerodot}:${ZERODOT_VERSION:-latest}
     restart: unless-stopped
     build: { context: . }
     command: [sandbox]

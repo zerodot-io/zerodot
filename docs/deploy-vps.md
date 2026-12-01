@@ -177,17 +177,98 @@ bash /var/www/zerodot/scripts/install.sh zerodot.example.com
 
 ## Image versions
 
-Each release tag (`v0.1.0`) publishes four images to GHCR with the tags `latest`, `0.1.0` and `0.1`. Compose uses `latest`. To pin a release, set it in `.env`:
+Each release tag (`v0.1.0`) publishes four images to GHCR with the tags `latest`, `0.1.0` and `0.1`. Compose uses `latest`. To stay on one release, give it to the script:
 
 ```sh
-ZERODOT_VERSION=0.1.0
+bash install.sh zerodot.example.com --version 0.2.25
 ```
 
-Then run `docker compose pull && docker compose up -d`.
+The script puts the code on the tag `v0.2.25` and sets `ZERODOT_VERSION=0.2.25` in `.env`. Updates stay on that release until you give another one. `--version latest` follows new releases again.
+
+For an image mirror, give the image without the tag: `--image registry.example.com/zerodot`.
+
+## Customize the install
+
+Each option has a default. Give only the ones you need. On an update, options that you do not give again keep their value.
+
+On a new install without `--yes`, the script also asks **Change more settings?** (No is the default). Yes asks for the port, admin emails, signup, version, backups and automatic updates.
+
+### Port and network
+
+```sh
+bash install.sh zerodot.example.com --port 8080
+```
+
+- `--port N`: the port of the app on the server. Docker mode: the proxy container. Native mode: the web service. Default: the first free port from 3000. `ZERODOT_PORT` does the same.
+- `--api-port`, `--worker-port`, `--sandbox-port`: native mode only.
+- `--bind ADDR`: the address the port listens on. Default `127.0.0.1`: only a proxy on the server can reach it. `0.0.0.0` opens it to all networks, for example a LAN without a proxy. That is plain HTTP.
+
+When an update changes the port, the script also changes the upstream in the Caddy or nginx site that it made. A Cloudflare Tunnel on the server or your own proxy: the script tells you the new upstream.
+
+### Users and signup
+
+```sh
+bash install.sh zerodot.example.com --admin-email me@example.com --disable-signup
+```
+
+- `--admin-email LIST`: the instance admins, comma separated (`ZERODOT_ADMIN_EMAILS`).
+- `--disable-signup`: no public signup (`ZERODOT_SIGNUP_DISABLED=true`). The admin emails and invited people can still sign up, so the server is never open to strangers. A new install needs `--admin-email` with it.
+- `--enable-signup`: public signup on again.
+- `--trusted-origins LIST`: more origins that may sign in.
+
+### Resources and data
+
+| Option                   | Setting                        | Default |
+| ------------------------ | ------------------------------ | ------- |
+| `--concurrency N`        | `ZERODOT_WORKER_CONCURRENCY`   | 20      |
+| `--workers N` (Docker)   | `WORKER_REPLICAS`              | 1       |
+| `--sandboxes N` (Docker) | `SANDBOX_REPLICAS`             | 1       |
+| `--run-retention DAYS`   | `ZERODOT_RUN_RETENTION_DAYS`   | 30      |
+| `--stats-retention DAYS` | `ZERODOT_STATS_RETENTION_DAYS` | 365     |
+
+`--data-dir PATH` keeps files and installed node packages in `PATH/blobs` and `PATH/nodes`, for example on a mounted disk. Docker mode uses these folders in place of the volumes. Only for a new install: the script does not move data. Native mode cannot use a folder in `/home` or `/root`.
+
+### Features
+
+- `--no-update-check`, `--no-feedback-widget`, `--no-admin-ui`
+- `--community-nodes`: allow node packages from community registries.
+- `--npm-registry URL`: an npm mirror for node packages.
+- `--enable-execute-command`: workflows can run shell commands. Only when you trust every user.
+
+### Any other setting
+
+```sh
+bash install.sh zerodot.example.com --set ZERODOT_TABLE_MAX_ROWS=500000 --env-file my-settings.env
+```
+
+`--set KEY=VALUE` writes one key to `.env`. Give it again for more keys. `--env-file FILE` writes each `KEY=VALUE` line of a file. See `.env.example` for the keys. The keys that the script manages (secrets, `ZERODOT_BASE_URL`, `DATABASE_URL`, passwords) cannot be set this way.
+
+### Backups and automatic updates
+
+```sh
+bash install.sh zerodot.example.com --backup daily --auto-update weekly
+```
+
+- `--backup daily|weekly|off`: back up the database (`pg_dump`, gzip) and a copy of `.env` at about 03:00. Default folder: `/var/backups/NAME` (macOS: `~/NAME-backups`). Change it with `--backup-dir PATH`. `--backup-keep N` keeps the newest N (default 14).
+- `--auto-update daily|weekly|off`: run the script with `--update --yes` at about 04:00. A fixed `--version` stays.
+
+Linux uses systemd timers (`systemctl list-timers 'NAME-*'`). macOS uses launchd (logs in `~/Library/Logs`). Run a backup now: `sudo /usr/local/sbin/NAME-backup` (macOS: `~/.zerodot/NAME-backup.sh`).
+
+### Uninstall
+
+```sh
+bash install.sh zerodot.example.com --uninstall
+```
+
+It stops the services (containers), and removes them and the timers. It keeps the folder, `.env`, the database, the files and the proxy site, and prints the commands to remove them.
+
+### Windows
+
+`install.ps1` has the same options for Docker mode: `-Port`, `-Bind`, `-Version`, `-Image`, `-AdminEmail`, `-DisableSignup`, `-EnableSignup`, `-TrustedOrigins`, `-Set`, `-EnvFile` and `-Uninstall`.
 
 ## All options
 
-Run `bash install.sh --help`. The main ones: `--docker`, `--native`, `--proxy`, `--postgres`, `--valkey`, `--update`, `--new`, `--name`, `--dir`, `--check`, `--yes`, `--allow-host-changes`, `--no-tui`.
+Run `bash install.sh --help`. The main ones: `--docker`, `--native`, `--proxy`, `--postgres`, `--valkey`, `--update`, `--new`, `--name`, `--dir`, `--check`, `--yes`, `--allow-host-changes`, `--no-tui`, and the options in [Customize the install](#customize-the-install).
 
 ## Fedora, RHEL and Arch
 
@@ -334,7 +415,7 @@ caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
 1. Open `https://zerodot.example.com` and sign up. The first user is the instance admin.
 2. Open **System > Instance** and turn **Public signup** off. Invited people can still join.
 
-You can also set `ZERODOT_SIGNUP_DISABLED=true` in `.env`. Then signup stays off and the switch is locked.
+You can also set `ZERODOT_SIGNUP_DISABLED=true` in `.env`. Then signup stays off and the switch is locked. The emails in `ZERODOT_ADMIN_EMAILS` can still sign up, so you can start a server with signup off.
 
 ## Update
 
@@ -364,6 +445,8 @@ docker compose exec -T postgres pg_dump -U zerodot zerodot | gzip > zerodot-$(da
 Also keep `.env`. To restore on a new server, use the same `ZERODOT_SECRET_KEY` and `BETTER_AUTH_SECRET`.
 
 With Postgres outside Docker, run `pg_dump "$DATABASE_URL"` instead.
+
+The script can do this on a timer: `--backup daily` (see [Backups and automatic updates](#backups-and-automatic-updates)).
 
 ## Move the database
 

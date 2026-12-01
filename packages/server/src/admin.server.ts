@@ -35,6 +35,7 @@ import {
   type WorkerInfo,
 } from "@zerodot/queue";
 import type { Redis } from "ioredis";
+import { type AdminConfig, adminConfig } from "./admin-config";
 import { conflict, notFound } from "./api/errors";
 import { getServices } from "./services.server";
 import { sessionFor } from "./session.server";
@@ -46,20 +47,7 @@ import { sessionFor } from "./session.server";
 
 // ---- Who is an instance admin ----
 
-export type AdminConfig = {
-  /** ZERODOT_ADMIN_UI. When false, every admin function acts as if the page does not exist. */
-  enabled: boolean;
-  /** ZERODOT_ADMIN_EMAILS, lower case. When empty, the first user to sign up is the admin. */
-  emails: string[];
-};
-
-export function adminConfig(env: Record<string, string | undefined> = process.env): AdminConfig {
-  const emails = (env.ZERODOT_ADMIN_EMAILS ?? "")
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter((e) => e !== "");
-  return { enabled: (env.ZERODOT_ADMIN_UI ?? "true").trim().toLowerCase() !== "false", emails };
-}
+export { type AdminConfig, adminConfig };
 
 export type AdminUser = { id: string; email: string };
 

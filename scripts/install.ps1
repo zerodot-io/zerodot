@@ -7,6 +7,10 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Check           # look, change nothing
 #   ... install.ps1 -Domain zerodot.example.com -Proxy cloudflared                # Cloudflare Tunnel
 #   ... install.ps1 -Domain zerodot.example.com -Proxy none                       # your own proxy
+#   ... install.ps1 -Port 8080 -Version 0.2.25                                     # own port, fixed release
+#   ... install.ps1 -AdminEmail me@example.com -DisableSignup                     # no public signup
+#   ... install.ps1 -Set ZERODOT_WORKER_CONCURRENCY=10 -EnvFile my.env             # any setting
+#   ... install.ps1 -Uninstall                                                     # remove the containers
 #
 # Run it again to update. It keeps your .env and your secrets.
 # On Linux and macOS, use scripts/install.sh.
@@ -20,7 +24,25 @@ param(
   [string]$Proxy = "",
   [switch]$Update,
   [switch]$Check,
-  [switch]$Yes
+  [switch]$Yes,
+  # The port of the app on this computer (default: first free from 3000).
+  [int]$Port = 0,
+  # The address the port listens on (default: 127.0.0.1). 0.0.0.0: all networks.
+  [string]$Bind = "",
+  # A release such as 0.2.25, or latest.
+  [string]$Version = "",
+  # Docker image without the tag, for a mirror.
+  [string]$Image = "",
+  # Instance admins, comma separated. They can sign up when signup is off.
+  [string]$AdminEmail = "",
+  [switch]$DisableSignup,
+  [switch]$EnableSignup,
+  [string]$TrustedOrigins = "",
+  # KEY=VALUE settings for .env.
+  [string[]]$Set = @(),
+  [string]$EnvFile = "",
+  # Stop and remove the containers. The data and the folder stay.
+  [switch]$Uninstall
 )
 
 Set-StrictMode -Version 3.0
@@ -55,6 +77,47 @@ function Test-NameTaken([string]$dir) {
   $p = Get-Project $dir
   return [bool](docker volume ls -q --filter "name=^${p}_postgres-data`$" 2>$null)
 }
+
+# Settings for .env from the options. The last one for a key wins.
+$Sets = New-Object System.Collections.Generic.List[string]
+function Add-Setting([string]$kv) {
+  $key = $kv.Split("=", 2)[0]
+  if ($key -cnotmatch '^[A-Z_][A-Z0-9_]*$' -or -not $kv.Contains("=")) { Write-Host "error: '$kv' is not KEY=VALUE." -ForegroundColor Red; exit 1 }
+  $managed = @("ZERODOT_SECRET_KEY", "BETTER_AUTH_SECRET", "ZERODOT_BASE_URL", "DATABASE_URL", "VALKEY_URL", "ZERODOT_DB_PASSWORD", "ZERODOT_VALKEY_PASSWORD", "ZERODOT_TUNNEL_TOKEN", "ZERODOT_BLOB_DIR", "SANDBOX_URL")
+  if ($managed -contains $key) { Write-Host "error: the script manages $key. Change it in .env by hand." -ForegroundColor Red; exit 1 }
+  $Sets.Add($kv)
+}
+if ($EnvFile) {
+  if (-not (Test-Path $EnvFile)) { Write-Host "error: cannot read $EnvFile." -ForegroundColor Red; exit 1 }
+  foreach ($l in (Get-Content $EnvFile)) {
+    $t = $l.Trim()
+    if (-not $t -or $t.StartsWith("#")) { continue }
+    $t = $t -replace '^export\s+', ''
+    if (-not $t.Contains("=")) { Write-Host "error: ${EnvFile}: '$t' is not KEY=VALUE." -ForegroundColor Red; exit 1 }
+    $k, $v = $t.Split("=", 2)
+    if ($v -match '^"(.*)"$' -or $v -match "^'(.*)'$") { $v = $Matches[1] }
+    Add-Setting "$k=$v"
+  }
+}
+if ($Image) { Add-Setting "ZERODOT_IMAGE=$Image" }
+if ($AdminEmail) {
+  foreach ($e in $AdminEmail.Split(",")) { if ($e.Trim() -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') { Write-Host "error: '$e' is not an email address." -ForegroundColor Red; exit 1 } }
+  Add-Setting "ZERODOT_ADMIN_EMAILS=$AdminEmail"
+}
+if ($DisableSignup) { Add-Setting "ZERODOT_SIGNUP_DISABLED=true" }
+if ($EnableSignup) { Add-Setting "ZERODOT_SIGNUP_DISABLED=false" }
+if ($TrustedOrigins) { Add-Setting "ZERODOT_TRUSTED_ORIGINS=$TrustedOrigins" }
+foreach ($kv in $Set) { Add-Setting $kv }
+function Get-SetValue([string]$key) {
+  $v = ""
+  foreach ($kv in $Sets) { if ($kv.StartsWith("$key=")) { $v = $kv.Substring($key.Length + 1) } }
+  return $v
+}
+if ($Port -and ($Port -lt 1 -or $Port -gt 65535)) { Write-Host "error: -Port must be 1-65535." -ForegroundColor Red; exit 1 }
+if ($Bind -and $Bind -notmatch '^[0-9]+(\.[0-9]+){3}$') { Write-Host "error: -Bind must be an IPv4 address." -ForegroundColor Red; exit 1 }
+$Version = $Version -replace '^v', ''
+if ($Version -and $Version -ne "latest" -and $Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$') { Write-Host "error: -Version must be latest or a release such as 0.2.25." -ForegroundColor Red; exit 1 }
+if ($Version -and $Branch) { Write-Host "error: give -Version or ZERODOT_BRANCH, not both." -ForegroundColor Red; exit 1 }
 
 $script:Fails = 0
 $script:Warns = 0
@@ -219,6 +282,24 @@ $lockPath = Join-Path ([IO.Path]::GetTempPath()) "zerodot-install.lock"
 try { $lock = [IO.File]::Open($lockPath, "OpenOrCreate", "ReadWrite", "None") }
 catch { Die "Another run of install.ps1 is active. Wait for it to finish." }
 
+if ($Uninstall) {
+  if (-not $IsInstall) { Die "-Uninstall given but $Dir has no install." }
+  Say "Uninstall $Dir"
+  Write-Host "  This stops Zerodot and removes its containers. The folder, .env and the data volumes stay."
+  if (-not $Yes) {
+    $r = Read-Host "Type the name of the folder ($(Split-Path $Dir -Leaf)) to continue"
+    if ($r -ne (Split-Path $Dir -Leaf)) { Write-Host "Stopped. Nothing was changed."; exit 0 }
+  }
+  Set-Location $Dir
+  Run docker @("compose", "down", "--remove-orphans") "docker compose down failed in $Dir."
+  $p = Get-Project $Dir
+  Say "Done. To remove the rest (this cannot be undone):"
+  Write-Host "  First keep a copy of $Dir\.env: it holds the key of the saved credentials."
+  Write-Host "  Data:    docker volume rm ${p}_postgres-data ${p}_valkey-data ${p}_blob-data ${p}_node-packages"
+  Write-Host "  Folder:  Remove-Item -Recurse -Force $Dir"
+  exit 0
+}
+
 # ---------------------------------------------------------------------------
 # Choices
 # ---------------------------------------------------------------------------
@@ -245,6 +326,9 @@ if ($IsInstall) {
   }
   if (Test-Path $Dir) {
     if (@(Get-ChildItem -Force $Dir).Count -gt 0) { Die "$Dir exists and is not empty." }
+  }
+  if ((Get-SetValue "ZERODOT_SIGNUP_DISABLED") -eq "true" -and -not (Get-SetValue "ZERODOT_ADMIN_EMAILS")) {
+    Die "-DisableSignup on a new install needs -AdminEmail you@example.com. Else nobody can make the first account."
   }
   if ($Domain) {
     $Domain = ($Domain.ToLower() -replace '^https?://', '' -replace '/.*$', '' -replace '\.$', '')
@@ -273,24 +357,48 @@ if ($IsInstall) {
   if ($old) { Die "Docker volume ${project}_postgres-data is from an old install. Put the old .env in $Dir, or pick another -Name. To delete the old data: docker volume rm ${project}_postgres-data" }
 }
 
+$StoredVersion = if ($IsInstall) { Get-State "VERSION" } else { "" }
+if (-not $Version) { $Version = $StoredVersion }
+if ($Version -eq "latest") { $Version = "" }
+if (-not $Bind) { $Bind = if ($IsInstall) { Get-State "BIND" } else { "" } }
+if (-not $Bind) { $Bind = "127.0.0.1" }
+$UpHost = if ($Bind -eq "0.0.0.0") { "127.0.0.1" } else { $Bind }
+$CurPort = if ($IsInstall) { Get-State "PORT" } else { "" }
+if ($Port -and "$Port" -ne $CurPort -and (Test-PortInUse $Port)) { Die "Port $Port is in use. Give another -Port." }
+
 Say "Plan"
 Write-Host "  Action:   $Action"
 Write-Host "  Folder:   $Dir"
 Write-Host "  Address:  $(if ($Domain -like 'localhost*') { 'this computer only (http://localhost)' } else { "${Scheme}://$Domain" })"
 Write-Host "  Proxy:    $Proxy"
 Write-Host "  Database: Postgres 17 container. Queue: Valkey 8 container."
+Write-Host "  Port:     ${Bind}:$(if ($Port) { $Port } elseif ($CurPort) { $CurPort } else { 'first free from 3000' })"
+Write-Host "  Version:  $(if ($Version) { $Version } else { 'latest' })"
+foreach ($kv in $Sets) { Write-Host "  Setting:  $(if ($kv -match '^[^=]*(SECRET|PASSWORD|TOKEN|KEY)[^=]*=') { $kv.Split('=')[0] + '=(hidden)' } else { $kv })" }
 if (-not (Confirm-Step "Continue?")) { Write-Host "Stopped. Nothing was changed."; exit 0 }
 
 # ---------------------------------------------------------------------------
 # Code. core.autocrlf=false: the files go into Linux containers and need LF line endings.
 # ---------------------------------------------------------------------------
 Say "Getting the code in $Dir"
+$env:GIT_TERMINAL_PROMPT = "0"
 if (Test-Path (Join-Path $Dir ".git")) {
-  $env:GIT_TERMINAL_PROMPT = "0"
-  Run git @("-C", $Dir, "pull", "--ff-only") "git pull failed in $Dir. Local changes or another branch? See: git -C $Dir status"
+  if ($Version) {
+    Run git @("-C", $Dir, "fetch", "--quiet", "--tags", "--force", "origin") "git fetch failed in $Dir."
+    Run git @("-C", $Dir, "-c", "advice.detachedHead=false", "checkout", "--quiet", "v$Version") "Cannot switch to release v$Version. No such release, or local changes."
+  } else {
+    # It was on a fixed release before: go back to the branch.
+    git -C $Dir symbolic-ref -q HEAD *> $null
+    if ($LASTEXITCODE -ne 0) {
+      $b = if ($Branch) { $Branch } else { (git -C $Dir symbolic-ref --short refs/remotes/origin/HEAD 2>$null) -replace '^origin/', '' }
+      if (-not $b) { $b = "main" }
+      Run git @("-C", $Dir, "checkout", "--quiet", $b) "Cannot switch $Dir back to the branch $b."
+    }
+    Run git @("-C", $Dir, "pull", "--ff-only") "git pull failed in $Dir. Local changes or another branch? See: git -C $Dir status"
+  }
 } else {
-  $argv = @("clone", "-c", "core.autocrlf=false")
-  if ($Branch) { $argv += @("-b", $Branch) }
+  $argv = @("clone", "-c", "core.autocrlf=false", "-c", "advice.detachedHead=false")
+  if ($Branch) { $argv += @("-b", $Branch) } elseif ($Version) { $argv += @("-b", "v$Version") }
   $argv += @($Repo, $Dir)
   Run git $argv "Clone failed. Check the network and ZERODOT_REPO ($Repo)."
 }
@@ -303,10 +411,11 @@ Say "Writing .env"
 $fresh = -not (Test-Path ".env")
 if ($fresh) { Write-Lines ".env" (Read-Lines ".env.example") }
 
-$Port = 0
-if ($env:ZERODOT_PORT) { $Port = [int]$env:ZERODOT_PORT }
-elseif (Get-State "PORT") { $Port = [int](Get-State "PORT") }
-else { $Port = Get-FreePort 3000 }
+if (-not $Port) {
+  if ($env:ZERODOT_PORT) { $Port = [int]$env:ZERODOT_PORT }
+  elseif ($CurPort) { $Port = [int]$CurPort }
+  else { $Port = Get-FreePort 3000 }
+}
 if ($Domain -eq "localhost" -or $Domain -like "localhost:*") { $Domain = "localhost:$Port" }
 
 Set-EnvOnce "ZERODOT_SECRET_KEY" (New-Secret 32)
@@ -316,6 +425,10 @@ Set-Env "ZERODOT_TRUST_PROXY" "true"
 Set-EnvOnce "ZERODOT_BLOB_DIR" "/blobs"
 Set-EnvOnce "ZERODOT_VALKEY_PASSWORD" (New-Secret 24 -Hex)
 if ($fresh) { Set-EnvOnce "ZERODOT_DB_PASSWORD" (New-Secret 24 -Hex) } else { Set-EnvOnce "ZERODOT_DB_PASSWORD" "zerodot" }
+# The image tag follows the release. "latest" again when the install leaves a fixed release.
+if ($Version) { Set-Env "ZERODOT_VERSION" $Version } elseif ($StoredVersion) { Set-Env "ZERODOT_VERSION" "latest" }
+foreach ($kv in $Sets) { $k, $v = $kv.Split("=", 2); Set-Env $k $v }
+if ($Sets.Count -gt 0) { Ok "Wrote $($Sets.Count) setting(s) from the options to .env" }
 
 if ($Proxy -eq "cloudflared") {
   $token = if ($env:ZERODOT_TUNNEL_TOKEN) { $env:ZERODOT_TUNNEL_TOKEN } else { Get-Env "ZERODOT_TUNNEL_TOKEN" }
@@ -330,15 +443,15 @@ if ($Proxy -eq "cloudflared") {
   Set-Env "ZERODOT_TUNNEL_TOKEN" $token
 }
 
-Write-Lines $StateFile @("MODE=docker", "NAME=$Name", "DOMAIN=$Domain", "SCHEME=$Scheme", "PROXY=$Proxy", "PG_MODE=docker", "RD_MODE=docker", "PORT=$Port")
+Write-Lines $StateFile @("MODE=docker", "NAME=$Name", "DOMAIN=$Domain", "SCHEME=$Scheme", "PROXY=$Proxy", "PG_MODE=docker", "RD_MODE=docker", "PORT=$Port", "BIND=$Bind", "VERSION=$Version")
 
-# The proxy listens on localhost only.
+# The proxy listens on localhost only, unless -Bind says otherwise.
 $override = @(
   "# Written by scripts/install.ps1. Run the script again to change it. Edits here are lost.",
   "services:",
   "  proxy:",
   "    ports: !override",
-  "      - `"127.0.0.1:${Port}:3000`""
+  "      - `"${Bind}:${Port}:3000`""
 )
 if ($Proxy -eq "cloudflared") {
   $override += @(
@@ -365,7 +478,7 @@ if ($LASTEXITCODE -ne 0) {
 Say "Starting"
 Run docker @("compose", "up", "-d", "--remove-orphans") "docker compose up failed. See the messages above."
 
-if (-not (Wait-Http "http://127.0.0.1:$Port/")) {
+if (-not (Wait-Http "http://${UpHost}:$Port/")) {
   docker compose ps
   docker compose logs --tail 20 api
   Die "The app did not start. See: cd $Dir; docker compose logs"
@@ -376,8 +489,11 @@ Remove-Item $lockPath -ErrorAction SilentlyContinue
 Say "Done"
 Write-Host ""
 Write-Host "  Open:    ${Scheme}://$Domain"
-Write-Host "  Sign up first. The first user is the admin."
-Write-Host "  Then turn off public signup in System > Access."
+$admins = Get-Env "ZERODOT_ADMIN_EMAILS"
+if ($admins) { Write-Host "  Sign up with an admin email ($admins). Those accounts are the instance admins." }
+else { Write-Host "  Sign up first. The first user is the admin." }
+if ((Get-Env "ZERODOT_SIGNUP_DISABLED") -eq "true") { Write-Host "  Public signup is off. Invite the others from the project settings." }
+else { Write-Host "  Then turn off public signup in System > Access (or run again with -DisableSignup)." }
 Write-Host ""
 Write-Host "  Save this key somewhere safe. If you lose it, saved credentials cannot be opened:"
 Write-Host "    ZERODOT_SECRET_KEY in $Dir\.env"
@@ -385,6 +501,8 @@ Write-Host ""
 Write-Host "  Update later:  powershell -ExecutionPolicy Bypass -File $Dir\scripts\install.ps1 -Dir $Dir"
 Write-Host "  Manage:        cd $Dir; docker compose logs -f"
 Write-Host "  Back up:       cd $Dir; docker compose exec -T postgres pg_dump -U zerodot zerodot > zerodot.sql"
+Write-Host "  Uninstall:     powershell -ExecutionPolicy Bypass -File $Dir\scripts\install.ps1 -Dir $Dir -Uninstall"
+if ($Version) { Write-Host "  Release:       $Version (fixed). Follow new releases: -Version latest" }
 if ($Proxy -eq "cloudflared") {
   Write-Host ""
   Write-Host "  Last step, in the Cloudflare dashboard:"
@@ -394,7 +512,7 @@ if ($Proxy -eq "cloudflared") {
 }
 if ($Proxy -eq "none" -and $Domain -notlike "localhost*") {
   Write-Host ""
-  Write-Host "  Send all traffic for $Domain to http://127.0.0.1:$Port (keep the Host header, no response buffering, HTTPS)."
+  Write-Host "  Send all traffic for $Domain to http://${UpHost}:$Port (keep the Host header, no response buffering, HTTPS)."
 }
 Write-Host ""
 Write-Host "  Keep it running: start Docker Desktop at login. The containers start again with Docker."
