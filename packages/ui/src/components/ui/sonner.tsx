@@ -4,7 +4,7 @@ import { Toaster as Sonner, toast } from "sonner";
 function Toaster() {
   return (
     <Sonner
-      position="top-right"
+      position="top-center"
       richColors
       style={
         {
