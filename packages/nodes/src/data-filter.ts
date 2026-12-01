@@ -11,7 +11,7 @@ export default defineNode({
   icon: "FilterIcon",
   config: z.object({
     list: listField,
-    // Runs once for each item. Read the item with $item and its position with $index.
+    // Runs once for each item. Read the item with $item or $json, and its position with $index or $itemIndex.
     condition: z.string().min(1).meta({ ui: "expression" }),
   }),
   defaultConfig: { list: DEFAULT_LIST, condition: "{{ $item.status == 200 }}" },

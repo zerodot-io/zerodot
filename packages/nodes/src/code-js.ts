@@ -26,8 +26,14 @@ export default defineNode({
     if (!sandbox) {
       throw new Error("Code cannot run here: the worker has no SANDBOX_URL");
     }
+    // The run keeps `customData` for expressions. The sandbox gets plain data only.
+    const execution = scope.$execution;
+    const plainScope =
+      typeof execution === "object" && execution !== null
+        ? { ...scope, $execution: { ...execution, customData: undefined } }
+        : scope;
     const result = await sandbox.run(
-      { code: config.code, scope, timeoutMs: config.timeoutMs },
+      { code: config.code, scope: plainScope, timeoutMs: config.timeoutMs },
       signal,
       log,
     );

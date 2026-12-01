@@ -2,7 +2,7 @@
 
 import { ArrowExpand01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { credentialRefsUsed, resolveTemplate } from "@zerodot/engine";
+import { credentialRefsUsed, previewScope, resolveTemplate } from "@zerodot/engine";
 import {
   Button,
   cn,
@@ -14,7 +14,7 @@ import {
   Textarea,
 } from "@zerodot/ui";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { helpersFor } from "../lib/expression-helpers";
+import { DATETIME_HELPERS, helpersFor } from "../lib/expression-helpers";
 import { m, msg } from "../lib/i18n";
 
 export type VariableHint = { key: string; preview: string };
@@ -49,6 +49,13 @@ const ROOTS: Suggestion[] = [
   { label: "$input", insert: "$input", hint: "expr_hint_output_previous" },
   { label: "$vars.", insert: "$vars.", hint: "expr_hint_project_variable" },
   { label: "$credentials[", insert: '$credentials["', hint: "expr_hint_credential_field" },
+  { label: "$json", insert: "$json", hint: "expr_m_hint_current_item" },
+  { label: "$now", insert: "$now", hint: "expr_m_hint_now" },
+  { label: "$today", insert: "$today", hint: "expr_m_hint_today" },
+  { label: "$workflow.name", insert: "$workflow.name", hint: "expr_m_hint_workflow_name" },
+  { label: "$execution.mode", insert: "$execution.mode", hint: "expr_m_hint_execution_mode" },
+  { label: "$itemIndex", insert: "$itemIndex", hint: "expr_m_hint_item_index" },
+  { label: "$runIndex", insert: "$runIndex", hint: "expr_m_hint_run_index" },
   { label: "$run.id", insert: "$run.id", hint: "expr_hint_run_id" },
   { label: "$run.startedAt", insert: "$run.startedAt", hint: "expr_hint_run_started" },
   { label: "$resumeUrl[", insert: '$resumeUrl["', hint: "expr_hint_resume_address" },
@@ -80,6 +87,8 @@ const RESUME_NAME = /\$resumeUrl\[\s*"([^"]*)$/;
 const PATH =
   /(\$input|\$node\[("(?:[^"\\]|\\.)*")\]\.data)((?:\.[A-Za-z0-9_]+)*)\.([A-Za-z0-9_]*)$/;
 const ROOT = /\$([A-Za-z0-9_]*)$/;
+/** `$now.` and `$today.`: a date. */
+const DATE_PATH = /\$(?:now|today)\.([A-Za-z0-9_]*)$/;
 /** Walk a dotted path into a value. Return the object keys found there. */
 function keysAt(data: unknown, path: string[]): string[] {
   let current = data;
@@ -156,13 +165,18 @@ export function ExpressionInput({
   const varPrefix = TRIGGER.exec(before)?.[1];
   const rootPrefix = ROOT.exec(before)?.[0];
   const path = PATH.exec(before);
+  const datePath = DATE_PATH.exec(before);
   const resumeName = RESUME_NAME.exec(before);
   const credentialName = CREDENTIAL_NAME.exec(before);
   const credentialField = CREDENTIAL_FIELD.exec(before);
   let matches: Suggestion[] = [];
   let typed = "";
   if (!dismissed && insideExpression(before)) {
-    if (path) {
+    if (datePath) {
+      const partial = datePath[1] ?? "";
+      typed = partial;
+      matches = DATETIME_HELPERS.filter((h) => h.label.startsWith(partial) && h.label !== partial);
+    } else if (path) {
       const [, , quoted, steps = "", partial = ""] = path;
       let data: unknown = inputData;
       if (quoted !== undefined) {
@@ -354,15 +368,20 @@ export function ExpressionInput({
       if (credentialRefsUsed(value).invalid) {
         throw new Error('Write a credential field as $credentials["name"].field');
       }
-      const resolved = resolveTemplate(value, {
-        $input: inputData,
-        $vars: Object.fromEntries(variables.map((v) => [v.key, v.preview])),
-        $node: Object.fromEntries(Object.entries(outputs).map(([name, data]) => [name, { data }])),
-        $run: { id: "run_preview", startedAt: new Date().toISOString() },
-        $resumeUrl: {},
-        // The browser never gets a real credential value.
-        $credentials: previewCredentials(value),
-      });
+      const resolved = resolveTemplate(
+        value,
+        previewScope({
+          input: inputData,
+          variables: Object.fromEntries(variables.map((v) => [v.key, v.preview])),
+          outputs,
+          extra: {
+            // The browser never gets a real credential value.
+            $credentials: previewCredentials(value),
+          },
+        }),
+        // A short limit, so a slow expression cannot freeze the editor.
+        { deadlineMs: 200 },
+      );
       const text =
         typeof resolved === "string" ? resolved : (JSON.stringify(resolved) ?? "undefined");
       result = { ok: true, text: text.length > 300 ? `${text.slice(0, 300)}…` : text };

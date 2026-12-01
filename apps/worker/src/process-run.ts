@@ -534,6 +534,9 @@ export async function processRun(
         return opened ? { type: opened.type, data: opened.data } : null;
       },
       run: { id: run.id, startedAt: (run.startedAt ?? new Date()).toISOString() },
+      workflow: settings
+        ? { id: settings.id, name: settings.name, active: settings.active }
+        : undefined,
       runWorkflow,
       blobs: blobs?.store,
       maxOutputBytes: deps.maxOutputBytes,

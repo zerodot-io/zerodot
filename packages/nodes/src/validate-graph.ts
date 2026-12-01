@@ -22,24 +22,18 @@ import { z } from "zod";
 const EXPRESSION = "{{";
 
 /**
- * Names that the other tool (n8n) knows and a run does not give. A node package can add its own
- * `$` names, so only these and names without `$` are problems.
+ * `$` names that exist in other tools and that a run does not give: there is no secret store, no
+ * HTTP paging and no `$items`. A node package can add its own `$` names, so only these and names
+ * without `$` are problems. The engine knows the other `$` names and the global names
+ * (`Math`, `DateTime`, ...) itself.
  */
 const UNSUPPORTED_NAMES = new Set([
-  "$now",
-  "$today",
-  "$items",
-  "$prevNode",
-  "$workflow",
-  "$parameter",
-  "$binary",
+  "$secrets",
+  "$response",
+  "$request",
+  "$pageCount",
   "$position",
-  "$runIndex",
-  "$itemIndex",
-  "$jmespath",
-  "$if",
-  "$max",
-  "$min",
+  "$items",
 ]);
 
 const isKnownName = (name: string) => name.startsWith("$") && !UNSUPPORTED_NAMES.has(name);

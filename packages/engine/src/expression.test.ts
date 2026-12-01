@@ -4,7 +4,6 @@ import { describe, it } from "node:test";
 import {
   ExpressionError,
   evaluateExpression,
-  n8nToNative,
   resolveConfig,
   resolveTemplate,
   StrictRecord,
@@ -60,7 +59,7 @@ describe("expressions", () => {
     assert.equal(evaluateExpression('"hello".startsWith("he")', scope), true);
     assert.equal(evaluateExpression('"hello".endsWith("he")', scope), false);
     assert.equal(evaluateExpression('!"hello".startsWith("x")', scope), true);
-    assert.throws(() => evaluateExpression('(1).startsWith("a")', scope), /needs text/);
+    assert.throws(() => evaluateExpression('(1).startsWith("a")', scope), /not a function/);
   });
 
   it("supports includes and length", () => {
@@ -69,16 +68,17 @@ describe("expressions", () => {
     assert.equal(evaluateExpression('$trigger.body.name.includes("nn")', scope), true);
     assert.equal(evaluateExpression('!$trigger.body.tags.includes("z")', scope), true);
     assert.equal(evaluateExpression("$trigger.body.tags.length", scope), 2);
-    assert.throws(() => evaluateExpression("$trigger.body.id.includes(1)", scope), /needs a list/);
+    assert.throws(
+      () => evaluateExpression("$trigger.body.id.includes(1)", scope),
+      /not a function/,
+    );
   });
 
-  it("blocks prototype access and calls", () => {
+  it("blocks prototype access", () => {
     assert.throws(() => evaluateExpression("$trigger.constructor", scope), ExpressionError);
     assert.throws(() => evaluateExpression('$trigger["__proto__"]', scope), ExpressionError);
-    assert.throws(
-      () => evaluateExpression("$trigger.body.name.toUpperCase()", scope),
-      /not allowed/,
-    );
+    assert.equal(evaluateExpression("$trigger.body.name.toUpperCase()", scope), "ANN");
+    assert.throws(() => evaluateExpression("$trigger.body.name.nope()", scope), /not a function/);
   });
 
   it("errors on reads of undefined", () => {
@@ -159,7 +159,7 @@ describe("$fromAI", () => {
   });
 });
 
-describe("n8n expression names", () => {
+describe("compat expression names", () => {
   const scope = {
     $input: { quotes: [{ quote: "Hi", author: "Ann" }] },
     $node: { "Fetch Quotes": { data: { total: 3 } } },
@@ -178,7 +178,7 @@ describe("n8n expression names", () => {
     assert.equal(evaluateExpression("$json.n", { ...scope, $item: { n: 7 } }), 7);
   });
 
-  it("reads other nodes and the run in the n8n forms", () => {
+  it("reads other nodes and the run in the compat forms", () => {
     assert.equal(evaluateExpression("$('Fetch Quotes').item.json.total", scope), 3);
     assert.equal(evaluateExpression('$("Fetch Quotes").first().json.total', scope), 3);
     assert.equal(evaluateExpression('$node["Fetch Quotes"].json.total', scope), 3);
@@ -188,13 +188,9 @@ describe("n8n expression names", () => {
     assert.equal(evaluateExpression("$execution.id", scope), "run-1");
   });
 
-  it("drops the n8n = marker before an expression", () => {
+  it("drops a leading = marker before an expression", () => {
     assert.equal(resolveTemplate("={{ $json.quotes[0].author }}", scope), "Ann");
     assert.equal(resolveTemplate("=Hi {{ $json.quotes[0].author }}", scope), "Hi Ann");
     assert.equal(resolveTemplate("=5", scope), "=5");
-  });
-
-  it("keeps the zerodot forms as they are", () => {
-    assert.equal(n8nToNative('$node["A"].data.x + $input.a'), '$node["A"].data.x + $input.a');
   });
 });
