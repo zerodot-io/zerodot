@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { createDb, eq, runMigrations, schema, sql } from "@zerodot/db";
+import { createDb, eq, hasEmailWithoutAccount, runMigrations, schema, sql } from "@zerodot/db";
 import { createAuth } from "./index";
 
 const url = process.env.DATABASE_URL;
@@ -48,5 +48,27 @@ describe("auth", { skip: !url }, () => {
     await assert.rejects(auth.api.signUpEmail({ body }));
     disabled = false;
     await auth.api.signUpEmail({ body });
+  });
+
+  it("signupAllowEmails lets an admin email sign up when signup is off", async () => {
+    const auth = createAuth({
+      ...base,
+      signupDisabled: true,
+      signupAllowEmails: ["admin@example.com"],
+    });
+    await auth.api.signUpEmail({
+      body: { email: "Admin@Example.com", password: "password1234", name: "Admin" },
+    });
+    await assert.rejects(
+      auth.api.signUpEmail({
+        body: { email: "other@example.com", password: "password1234", name: "Other" },
+      }),
+    );
+  });
+
+  it("hasEmailWithoutAccount is true until every admin email has an account", async () => {
+    assert.equal(await hasEmailWithoutAccount(db, []), false);
+    assert.equal(await hasEmailWithoutAccount(db, ["admin@example.com"]), false);
+    assert.equal(await hasEmailWithoutAccount(db, ["admin@example.com", "new@example.com"]), true);
   });
 });

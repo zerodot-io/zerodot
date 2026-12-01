@@ -11,6 +11,9 @@
 #   sudo bash install.sh zerodot.example.com --proxy nginx        # nginx on this server
 #   sudo bash install.sh zerodot.example.com --proxy cloudflared  # Cloudflare Tunnel, no open ports
 #   sudo bash install.sh zerodot.example.com --postgres host --valkey host   # Docker, host database
+#   sudo bash install.sh zerodot.example.com --port 8080 --version 0.2.25    # own port, fixed release
+#   sudo bash install.sh zerodot.example.com --admin-email me@example.com --disable-signup
+#   sudo bash install.sh zerodot.example.com --backup daily --auto-update weekly
 #
 # Run it again to update. It keeps your .env and your secrets.
 # Run `bash install.sh --help` for all options.
@@ -23,6 +26,7 @@ case "$(uname -s)" in
     [[ -f "$ps1" ]] || { echo "error: on Windows, run scripts/install.ps1 in PowerShell (not found next to this script)." >&2; exit 1; }
     # install.ps1 takes PowerShell options: map the ones that mean the same.
     args=()
+    sets=""
     while (($#)); do
       case "$1" in
         --check) args+=(-Check) ;;
@@ -33,11 +37,29 @@ case "$(uname -s)" in
         --proxy) args+=(-Proxy "${2:-}"); shift ;;
         --no-proxy) args+=(-Proxy none) ;;
         --local) ;;
+        --port) args+=(-Port "${2:-}"); shift ;;
+        --bind) args+=(-Bind "${2:-}"); shift ;;
+        --version) args+=(-Version "${2:-}"); shift ;;
+        --image) args+=(-Image "${2:-}"); shift ;;
+        --admin-email | --admin-emails) args+=(-AdminEmail "${2:-}"); shift ;;
+        --disable-signup) args+=(-DisableSignup) ;;
+        --enable-signup) args+=(-EnableSignup) ;;
+        --trusted-origins) args+=(-TrustedOrigins "${2:-}"); shift ;;
+        # PowerShell takes -Set once: all settings go through one file.
+        --set) sets+="${2:-}"$'\n'; shift ;;
+        --env-file) [[ -r "${2:-}" ]] || { echo "error: cannot read ${2:-}." >&2; exit 1; }; sets="$(cat "$2")"$'\n'"$sets"; shift ;;
+        --uninstall) args+=(-Uninstall) ;;
         -*) echo "error: $1 is not available on Windows. See: install.ps1 (Docker mode, localhost or Cloudflare Tunnel)." >&2; exit 1 ;;
         *) args+=(-Domain "$1") ;;
       esac
       shift
     done
+    if [[ -n "$sets" ]]; then
+      envf=$(mktemp)
+      printf '%s' "$sets" >"$envf"
+      command -v cygpath >/dev/null && envf=$(cygpath -w "$envf")
+      args+=(-EnvFile "$envf")
+    fi
     command -v cygpath >/dev/null && ps1=$(cygpath -w "$ps1")
     exec powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$ps1" "${args[@]}"
     ;;
@@ -84,6 +106,17 @@ DO_SWAP=""        # 1 | 0 | empty = ask
 DO_FIREWALL=""
 DO_CERTBOT=""
 TUNNEL_TOKEN="${ZERODOT_TUNNEL_TOKEN:-}"
+PORT_ARG="${ZERODOT_PORT:-}"  # the app port. Docker: the proxy container. Native: the web service.
+API_PORT_ARG=""; WORKER_PORT_ARG=""; SANDBOX_PORT_ARG=""
+BIND_ARG=""        # the address the app port listens on
+VERSION_ARG=""     # latest | X.Y.Z
+DATA_DIR_ARG=""
+BACKUP_ARG=""      # daily | weekly | off
+BACKUP_DIR_ARG=""
+BACKUP_KEEP_ARG=""
+AUTO_UPDATE_ARG="" # daily | weekly | off
+UNINSTALL=0
+ENV_SETS=()        # KEY=VALUE for .env, from the options. The last one for a key wins.
 
 usage() {
   cat <<'EOF'
@@ -120,16 +153,109 @@ Usage: install.sh [domain] [options]
   -y, --yes       Do not ask. Use the default answer.
   -h, --help      This text.
 
+Port and network:
+  --port N        Port of the app on this server (default: first free from 3000).
+                  Docker: the proxy container. Native: the web service.
+  --api-port N, --worker-port N, --sandbox-port N
+                  Native mode: the ports of the other services (default: first free).
+  --bind ADDR     IPv4 address the app port listens on (default: 127.0.0.1, so only a proxy on
+                  this server can reach it). 0.0.0.0: all networks, for a LAN without a proxy.
+
+Version:
+  --version V     Install this release, for example 0.2.25. Updates stay on it until you give
+                  another one. latest: follow the newest release (default).
+  --image REPO    Docker image without the tag (default: ghcr.io/zerodot-io/zerodot). For a mirror.
+
+Users and access:
+  --admin-email LIST      Instance admins, comma separated. They can sign up when signup is off.
+  --disable-signup        No public signup. Only admin emails and invited people can sign up.
+  --enable-signup         Public signup on again (on by default).
+  --trusted-origins LIST  More origins that may sign in, comma separated.
+
+Resources and data:
+  --concurrency N         Runs at once in each worker (default: 20).
+  --workers N             Docker mode: worker containers (default: 1).
+  --sandboxes N           Docker mode: code sandbox containers (default: 1).
+  --run-retention DAYS    Keep run history this many days (default: 30).
+  --stats-retention DAYS  Keep statistics this many days (default: 365).
+  --data-dir PATH         Keep files and installed node packages in PATH (default: Docker volumes;
+                          native: /var/lib/NAME). New installs only: the script does not move data.
+
+Features:
+  --no-update-check       Do not look for new releases.
+  --no-feedback-widget    No feedback button in the app.
+  --no-admin-ui           No System page.
+  --community-nodes       Allow node packages from community registries.
+  --npm-registry URL      npm registry for node packages (for a mirror).
+  --enable-execute-command
+                          Let workflows run shell commands. Dangerous: only when you trust every user.
+
+Any setting:
+  --set KEY=VALUE         Write KEY=VALUE to .env. Give it again for more keys. See .env.example.
+  --env-file FILE         Write each KEY=VALUE line of FILE to .env.
+
+Maintenance:
+  --backup WHEN           Back up the database and .env: daily, weekly or off (default: off).
+  --backup-dir PATH       Folder for backups (default: /var/backups/NAME; macOS: ~/NAME-backups).
+  --backup-keep N         Keep the newest N backups (default: 14).
+  --auto-update WHEN      Update this install by itself: daily, weekly or off (default: off).
+  --acme-email EMAIL      Email for Let's Encrypt (--proxy nginx). Same as CERTBOT_EMAIL.
+  --uninstall             Stop and remove the services of an install. Keeps the folder, the data
+                          and the proxy site, and prints how to remove them.
+
+Options that you do not give again keep their value on an update.
+
 Environment variables:
   ZERODOT_REPO       Git address of the code.
   ZERODOT_BRANCH     Branch to install (default: the default branch of the repository).
   ZERODOT_DIR        Same as --dir.
-  ZERODOT_PORT       Docker mode: the localhost port of the proxy container (default: first free from 3000).
+  ZERODOT_PORT       Same as --port.
   DATABASE_URL       Use this Postgres and do not create a database (both modes).
   VALKEY_URL         Use this Valkey or Redis and do not install one (both modes).
   ZERODOT_TUNNEL_TOKEN  Token of a Cloudflare Tunnel (--proxy cloudflared). Else the script asks.
   CERTBOT_EMAIL      Email for Let's Encrypt (--proxy nginx). Optional.
 EOF
+}
+
+opt_fail() { echo "$*" >&2; exit 1; }
+# opt_value OPTION VALUE: the option needs a value.
+opt_value() { [[ -n "$2" && "$2" != --* ]] || opt_fail "$1 needs a value (see --help)."; }
+# opt_number OPTION VALUE MIN
+opt_number() { opt_value "$1" "$2"; [[ "$2" =~ ^[0-9]+$ ]] && ((10#$2 >= $3)) || opt_fail "$1 must be a whole number, $3 or more."; }
+valid_port() { [[ "$1" =~ ^[0-9]+$ ]] && ((10#$1 >= 1 && 10#$1 <= 65535)); }
+opt_port() { opt_value "$1" "$2"; valid_port "$2" || opt_fail "$1 must be a port number (1-65535)."; }
+opt_when() { opt_value "$1" "$2"; [[ "$2" =~ ^(daily|weekly|off)$ ]] || opt_fail "$1 must be daily, weekly or off."; }
+# Keys that the script manages itself. --set cannot change them.
+env_key_ok() {
+  [[ "$1" =~ ^[A-Z_][A-Z0-9_]*$ ]] || opt_fail "'$1' is not a setting name (A-Z, 0-9 and _)."
+  case "$1" in
+    ZERODOT_SECRET_KEY | BETTER_AUTH_SECRET) opt_fail "$1 holds the keys of saved data. Change it by hand (see pnpm rotate-key), not with --set." ;;
+    DATABASE_URL | VALKEY_URL) opt_fail "Give $1 as an environment variable: $1=... bash install.sh ..." ;;
+    ZERODOT_BASE_URL) opt_fail "ZERODOT_BASE_URL comes from the domain. Give the domain instead." ;;
+    ZERODOT_BLOB_DIR | ZERODOT_NODES_DIR) opt_fail "$1 comes from --data-dir." ;;
+    ZERODOT_DB_PASSWORD | ZERODOT_VALKEY_PASSWORD | ZERODOT_TUNNEL_TOKEN | SANDBOX_URL) opt_fail "The script sets $1. Change it in .env by hand." ;;
+  esac
+}
+# env_opt KEY=VALUE
+env_opt() {
+  env_key_ok "${1%%=*}"
+  [[ "$1" != *$'\n'* ]] || opt_fail "The value of ${1%%=*} has a line break."
+  ENV_SETS+=("$1")
+}
+# env_file FILE: KEY=VALUE lines. Empty lines, # comments and 'export ' are allowed.
+env_file() {
+  local line key value
+  [[ -r "$1" ]] || opt_fail "Cannot read $1."
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+    line="${line#export }"
+    [[ "$line" == *=* ]] || opt_fail "$1: '$line' is not KEY=VALUE."
+    key="${line%%=*}"; value="${line#*=}"
+    # One pair of quotes around the value goes.
+    if [[ "$value" =~ ^\"(.*)\"$ || "$value" =~ ^\'(.*)\'$ ]]; then value="${BASH_REMATCH[1]}"; fi
+    env_opt "${key}=${value}"
+  done <"$1"
 }
 
 while (($#)); do
@@ -156,6 +282,37 @@ while (($#)); do
     --certbot) DO_CERTBOT=1 ;;
     --no-certbot) DO_CERTBOT=0 ;;
     --no-tui) NO_TUI=1 ;;
+    --port) opt_port "$1" "${2:-}"; PORT_ARG="$2"; shift ;;
+    --api-port) opt_port "$1" "${2:-}"; API_PORT_ARG="$2"; shift ;;
+    --worker-port) opt_port "$1" "${2:-}"; WORKER_PORT_ARG="$2"; shift ;;
+    --sandbox-port) opt_port "$1" "${2:-}"; SANDBOX_PORT_ARG="$2"; shift ;;
+    --bind) opt_value "$1" "${2:-}"; BIND_ARG="$2"; shift ;;
+    --version) opt_value "$1" "${2:-}"; VERSION_ARG="$2"; shift ;;
+    --image) opt_value "$1" "${2:-}"; env_opt "ZERODOT_IMAGE=$2"; shift ;;
+    --admin-email | --admin-emails) opt_value "$1" "${2:-}"; env_opt "ZERODOT_ADMIN_EMAILS=$2"; shift ;;
+    --disable-signup) env_opt ZERODOT_SIGNUP_DISABLED=true ;;
+    --enable-signup) env_opt ZERODOT_SIGNUP_DISABLED=false ;;
+    --trusted-origins) opt_value "$1" "${2:-}"; env_opt "ZERODOT_TRUSTED_ORIGINS=$2"; shift ;;
+    --concurrency) opt_number "$1" "${2:-}" 1; env_opt "ZERODOT_WORKER_CONCURRENCY=$2"; shift ;;
+    --workers) opt_number "$1" "${2:-}" 1; env_opt "WORKER_REPLICAS=$2"; shift ;;
+    --sandboxes) opt_number "$1" "${2:-}" 1; env_opt "SANDBOX_REPLICAS=$2"; shift ;;
+    --run-retention) opt_number "$1" "${2:-}" 1; env_opt "ZERODOT_RUN_RETENTION_DAYS=$2"; shift ;;
+    --stats-retention) opt_number "$1" "${2:-}" 1; env_opt "ZERODOT_STATS_RETENTION_DAYS=$2"; shift ;;
+    --data-dir) opt_value "$1" "${2:-}"; DATA_DIR_ARG="${2%/}"; shift ;;
+    --no-update-check) env_opt ZERODOT_UPDATE_CHECK=false ;;
+    --no-feedback-widget) env_opt ZERODOT_FEEDBACK_WIDGET=false ;;
+    --no-admin-ui) env_opt ZERODOT_ADMIN_UI=false ;;
+    --community-nodes) env_opt ZERODOT_COMMUNITY_NODES=true ;;
+    --npm-registry) opt_value "$1" "${2:-}"; env_opt "ZERODOT_NPM_REGISTRY=$2"; shift ;;
+    --enable-execute-command) env_opt ZERODOT_ENABLE_EXECUTE_COMMAND=true ;;
+    --set) opt_value "$1" "${2:-}"; [[ "$2" == *=* ]] || opt_fail "--set needs KEY=VALUE."; env_opt "$2"; shift ;;
+    --env-file) opt_value "$1" "${2:-}"; env_file "$2"; shift ;;
+    --backup) opt_when "$1" "${2:-}"; BACKUP_ARG="$2"; shift ;;
+    --backup-dir) opt_value "$1" "${2:-}"; BACKUP_DIR_ARG="${2%/}"; shift ;;
+    --backup-keep) opt_number "$1" "${2:-}" 1; BACKUP_KEEP_ARG="$2"; shift ;;
+    --auto-update) opt_when "$1" "${2:-}"; AUTO_UPDATE_ARG="$2"; shift ;;
+    --acme-email) opt_value "$1" "${2:-}"; CERTBOT_EMAIL="$2"; shift ;;
+    --uninstall) UNINSTALL=1 ;;
     -y | --yes) YES=1 ;;
     -h | --help) usage; exit 0 ;;
     -*) echo "Unknown option: $1 (see --help)" >&2; exit 1 ;;
@@ -166,6 +323,17 @@ done
 [[ -z "$PROXY_ARG" || "$PROXY_ARG" =~ ^(caddy|nginx|cloudflared|none)$ ]] || { echo "--proxy must be caddy, nginx, cloudflared or none." >&2; exit 1; }
 [[ -z "$PG_MODE" || "$PG_MODE" =~ ^(docker|host)$ ]] || { echo "--postgres must be docker or host." >&2; exit 1; }
 [[ -z "$RD_MODE" || "$RD_MODE" =~ ^(docker|host)$ ]] || { echo "--valkey must be docker or host." >&2; exit 1; }
+[[ -z "$PORT_ARG" ]] || valid_port "$PORT_ARG" || opt_fail "ZERODOT_PORT must be a port number (1-65535)."
+[[ -z "$BIND_ARG" || "$BIND_ARG" =~ ^[0-9]+(\.[0-9]+){3}$ ]] || opt_fail "--bind must be an IPv4 address, for example 127.0.0.1 or 0.0.0.0."
+if [[ -n "$VERSION_ARG" ]]; then
+  VERSION_ARG="${VERSION_ARG#v}"
+  [[ "$VERSION_ARG" == latest || "$VERSION_ARG" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] \
+    || opt_fail "--version must be latest or a release such as 0.2.25."
+  [[ -z "$ZERODOT_BRANCH" ]] || opt_fail "Give --version or ZERODOT_BRANCH, not both."
+fi
+[[ -z "$DATA_DIR_ARG" || "$DATA_DIR_ARG" == /* ]] || opt_fail "--data-dir must be a full path (starts with /)."
+[[ -z "$BACKUP_DIR_ARG" || "$BACKUP_DIR_ARG" == /* ]] || opt_fail "--backup-dir must be a full path (starts with /)."
+((UNINSTALL == 0 || CHECK == 0)) || opt_fail "Give --uninstall or --check, not both."
 
 # ---------------------------------------------------------------------------
 # Output
@@ -291,6 +459,27 @@ choose_many() {
   return 0
 }
 chosen() { [[ " ${CHOSEN[*]} " == *" $1 "* ]]; }
+
+# input TITLE TEXT DEFAULT  -> REPLY. A text box on a terminal. With --yes or no terminal: DEFAULT.
+input() {
+  if ((TUI)) && ((YES == 0)) && have_tty; then tui_input "$1" "$2" "$3"; return; fi
+  ((YES)) || ! have_tty || printf '\n%s%s%s\n%b\n' "$B" "$1" "$N" "$2"
+  ask "$1 [${3:-empty}]: " "$3"
+}
+# no_yes TITLE TEXT  -> status. Like yes_no, but No is the default.
+no_yes() {
+  if ((YES)) || ! have_tty; then return 1; fi
+  if ((TUI)); then whiptail --title "$1" --defaultno --yesno "$2" 14 78 </dev/tty; return; fi
+  printf '\n%b\n' "$2"
+  ask "$1? [y/N] " "N"
+  [[ "$REPLY" =~ ^[Yy] ]]
+}
+# env_value KEY: the value an option gives to KEY (the last one), else empty.
+env_value() {
+  local kv v=""
+  for kv in "${ENV_SETS[@]}"; do [[ "${kv%%=*}" == "$1" ]] && v="${kv#*=}"; done
+  printf '%s' "$v"
+}
 
 # The public IPv4 address of this server.
 public_ip() { curl -s4 --max-time 6 https://api.ipify.org 2>/dev/null || curl -s4 --max-time 6 https://ifconfig.me 2>/dev/null || true; }
@@ -497,6 +686,7 @@ pkg_first() {
 # Names of the same thing in each family.
 pkgs_base() { case "$PKG" in apt) echo git curl openssl ca-certificates iproute2 tar ;; dnf) echo git curl openssl ca-certificates iproute tar ;; pacman) echo git curl openssl ca-certificates iproute2 tar ;; esac; }
 pkgs_build() { case "$PKG" in apt) echo python3 make g++ ;; dnf) echo python3 make gcc-c++ ;; pacman) echo python make gcc ;; esac; }
+pkgs_pg_client() { case "$PKG" in apt) echo postgresql-client ;; *) echo postgresql ;; esac; }
 pkgs_xz() { case "$PKG" in apt) echo xz-utils ;; *) echo xz ;; esac; }
 pkgs_certbot() { case "$PKG" in apt | dnf) echo certbot python3-certbot-nginx ;; pacman) echo certbot certbot-nginx ;; esac; }
 nologin_shell() { command -v nologin 2>/dev/null || echo /usr/sbin/nologin; }
@@ -589,6 +779,12 @@ name_taken() {
   [[ -n "$(docker volume ls -q --filter "name=^$(compose_project "$dir")_postgres-data\$" 2>/dev/null)" ]]
 }
 
+# The app port in docker-compose.override.yml ("127.0.0.1:3000:3000" or "0.0.0.0:3000:3000").
+override_port() {
+  [[ -f "$1" ]] || return 0
+  grep -Eo '"([0-9.]+:)?[0-9]+:3000"' "$1" | head -1 | tr -d '"' | awk -F: '{print $(NF-1)}' || true
+}
+
 # state_get DIR KEY. Reads .zerodot-install, else guesses from .env.
 state_get() {
   local dir="$1" key="$2" value=""
@@ -628,10 +824,8 @@ scan_installs() {
         p=$(state_get "$real" "$k")
         [[ "$p" =~ ^[0-9]+$ ]] && RESERVED="$RESERVED $p"
       done
-      if [[ -f "$real/docker-compose.override.yml" ]]; then
-        p=$(grep -Eo '127\.0\.0\.1:[0-9]+:3000' "$real/docker-compose.override.yml" | head -1 | cut -d: -f2 || true)
-        [[ -n "$p" ]] && RESERVED="$RESERVED $p"
-      fi
+      p=$(override_port "$real/docker-compose.override.yml")
+      [[ -n "$p" ]] && RESERVED="$RESERVED $p"
     fi
   done
   return 0
@@ -1050,9 +1244,220 @@ fi
 ((FAILS == 0)) || die "Fix the problems marked ✘ above and run again."
 
 # ---------------------------------------------------------------------------
+# Timers: backups and updates. systemd on Linux, launchd on macOS.
+# ---------------------------------------------------------------------------
+# job_files KIND -> the files of the timer KIND (backup or update) of this instance.
+job_files() {
+  if ((IS_MAC)); then echo "$HOME/Library/LaunchAgents/io.zerodot.${NAME}-$1.plist"
+  else echo "/etc/systemd/system/${NAME}-$1.service /etc/systemd/system/${NAME}-$1.timer"; fi
+}
+job_exists() { local f; for f in $(job_files "$1"); do [[ -f "$f" ]] && return 0; done; return 1; }
+remove_job() {
+  local f
+  job_exists "$1" || return 0
+  if ((IS_MAC)); then
+    launchctl bootout "gui/$(id -u)/io.zerodot.${NAME}-$1" 2>/dev/null || true
+  else
+    systemctl disable --now "${NAME}-$1.timer" >/dev/null 2>&1 || true
+  fi
+  for f in $(job_files "$1"); do rm -f "$f"; done
+  ((IS_MAC)) || systemctl daemon-reload
+  changed "Removed the $1 timer of ${NAME}"
+}
+# add_job KIND WHEN HOUR DESCRIPTION COMMAND...: run COMMAND daily or weekly (Sunday) at HOUR.
+add_job() {
+  local kind="$1" when="$2" hour="$3" desc="$4" f cal
+  shift 4
+  if ((IS_MAC)); then
+    local label="io.zerodot.${NAME}-${kind}" a plist_args=""
+    f=$(job_files "$kind")
+    for a in "$@"; do plist_args+="    <string>$(printf '%s' "$a" | sed 's/&/\&amp;/g; s/</\&lt;/g')</string>"$'\n'; done
+    mkdir -p "$(dirname "$f")" "$HOME/Library/Logs"
+    cat >"$f" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- ${desc}. Written by Zerodot install.sh. Run the script again to change it. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${label}</string>
+  <key>ProgramArguments</key>
+  <array>
+${plist_args}  </array>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>${hour}</integer><key>Minute</key><integer>0</integer>$([[ $when == weekly ]] && echo '<key>Weekday</key><integer>0</integer>')</dict>
+  <key>StandardOutPath</key><string>$HOME/Library/Logs/${NAME}-${kind}.log</string>
+  <key>StandardErrorPath</key><string>$HOME/Library/Logs/${NAME}-${kind}.log</string>
+</dict>
+</plist>
+PLIST
+    launchctl bootout "gui/$(id -u)/${label}" 2>/dev/null || true
+    launchctl bootstrap "gui/$(id -u)" "$f" || die "launchctl could not load $f."
+  else
+    local cmd="" a
+    for a in "$@"; do cmd+=" $(printf '%q' "$a")"; done
+    if [[ "$when" == weekly ]]; then cal="Sun *-*-* $(printf '%02d' "$hour"):00:00"; else cal="*-*-* $(printf '%02d' "$hour"):00:00"; fi
+    cat >"/etc/systemd/system/${NAME}-${kind}.service" <<UNIT
+# Written by Zerodot install.sh. Run the script again to change it.
+[Unit]
+Description=${desc}
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=${cmd# }
+UNIT
+    cat >"/etc/systemd/system/${NAME}-${kind}.timer" <<UNIT
+# Written by Zerodot install.sh. Run the script again to change it.
+[Unit]
+Description=${desc} (${when})
+
+[Timer]
+OnCalendar=${cal}
+RandomizedDelaySec=30m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+    systemctl daemon-reload
+    systemctl enable --now "${NAME}-${kind}.timer" >/dev/null 2>&1 || die "systemctl could not start ${NAME}-${kind}.timer."
+  fi
+  changed "${desc}: ${when} ($(job_files "$kind" | awk '{print $NF}'))"
+}
+
+# The backup script: the database (pg_dump, gzip) and a copy of .env, which holds the secret key.
+write_backup_script() {
+  local f="$1" dump
+  if [[ "$MODE" == docker && "$PG_MODE" == docker ]]; then
+    dump='docker compose exec -T postgres pg_dump -U zerodot zerodot'
+  elif [[ "$MODE" == docker ]]; then
+    # From the network of the install: Postgres on this server lets that network in.
+    dump='docker run --rm --network "$(docker compose config 2>/dev/null | sed -n "s/^name: //p" | head -1)_default" --add-host host.docker.internal:host-gateway postgres:17 pg_dump "$url"'
+  else
+    dump='pg_dump "$url"'
+  fi
+  cat >"$f" <<SCRIPT
+#!/usr/bin/env bash
+# Back up Zerodot (${NAME}): the database and .env. Written by install.sh. Run the script again to change it.
+# Restore: gunzip -c FILE.sql.gz | psql "\$DATABASE_URL"   (Docker: docker compose exec -T postgres psql -U zerodot zerodot)
+set -euo pipefail
+dir=$(printf '%q' "$DIR")
+out=$(printf '%q' "$BACKUP_DIR")
+keep=${BACKUP_KEEP}
+cd "\$dir"
+url=\$(grep -m1 '^DATABASE_URL=' .env | cut -d= -f2- || true)
+umask 077
+mkdir -p "\$out"
+file="\$out/${NAME}-\$(date +%Y%m%d-%H%M%S).sql.gz"
+${dump} | gzip >"\$file.part"
+mv "\$file.part" "\$file"
+cp .env "\$out/${NAME}.env"
+# Keep the newest \$keep.
+ls -1t "\$out"/${NAME}-*.sql.gz | tail -n +\$((keep + 1)) | while IFS= read -r old; do rm -f "\$old"; done
+echo "Backup: \$file"
+SCRIPT
+  chmod 700 "$f"
+}
+
+# Backups and updates as chosen. Off removes the timer.
+setup_jobs() {
+  local script
+  if [[ "$BACKUP" == off ]]; then
+    remove_job backup
+  else
+    if ((IS_MAC)); then script="$HOME/.zerodot/${NAME}-backup.sh"; else script="/usr/local/sbin/${NAME}-backup"; fi
+    mkdir -p "$(dirname "$script")" "$BACKUP_DIR"
+    chmod 700 "$BACKUP_DIR"
+    write_backup_script "$script"
+    [[ "$MODE" == docker ]] || command -v pg_dump >/dev/null || pkg_install "$(pkgs_pg_client)" \
+      || note "No pg_dump on this server. Install the Postgres client, or the backups fail."
+    add_job backup "$BACKUP" 3 "Zerodot backup (${NAME})" "$script"
+    ok "Backups: ${BACKUP}, newest ${BACKUP_KEEP} kept in ${BACKUP_DIR}. Now: $script"
+  fi
+  if [[ "$AUTO_UPDATE" == off ]]; then
+    remove_job update
+  else
+    add_job update "$AUTO_UPDATE" 4 "Zerodot update (${NAME})" \
+      "$(command -v bash)" "$DIR/scripts/install.sh" "$DOMAIN" --update --yes --no-tui
+    ok "Updates: ${AUTO_UPDATE}$([[ -n $VERSION ]] && echo " (stays on release $VERSION until you give another --version)")"
+  fi
+}
+
+# --uninstall: stop and remove the services. The data, the folder and the proxy site stay.
+uninstall_instance() {
+  local proxy="$1" dbname="${NAME//-/_}" project
+  say "Uninstall ${NAME}: $DIR ($DOMAIN, $MODE)"
+  cat <<EOM
+  This stops Zerodot and removes its services$([[ $MODE == docker ]] && echo " (containers)"), backup and update timers.
+  It keeps the folder, .env, the database, the files and the proxy site.
+EOM
+  if ((YES == 0)) && have_tty; then
+    ask "Type the name of the instance (${NAME}) to continue: " ""
+    [[ "$REPLY" == "$NAME" ]] || { echo "Stopped. Nothing was changed."; exit 0; }
+  fi
+  remove_job backup
+  remove_job update
+  if [[ "$MODE" == docker ]]; then
+    project=$(compose_project "$DIR")
+    (cd "$DIR" && docker compose down --remove-orphans) || die "docker compose down failed in $DIR."
+    changed "Removed the containers of ${NAME} (the volumes stay)"
+  else
+    systemctl disable --now "${NAME}-web" "${NAME}-api" "${NAME}-worker" "${NAME}-sandbox" >/dev/null 2>&1 || true
+    rm -f "/etc/systemd/system/${NAME}-"{web,api,worker,sandbox}.service
+    systemctl daemon-reload
+    changed "Removed the services ${NAME}-web, -api, -worker and -sandbox"
+  fi
+  say "Done. To remove the rest (this cannot be undone):"
+  echo "  First keep a copy of $DIR/.env: it holds the key of the saved credentials."
+  if [[ "$MODE" == docker ]]; then
+    echo "  Data:    docker volume rm ${project}_postgres-data ${project}_valkey-data ${project}_blob-data ${project}_node-packages"
+  else
+    echo "  Data:    runuser -u postgres -- dropdb ${dbname} && runuser -u postgres -- dropuser ${dbname}"
+    echo "           rm -rf /var/lib/${NAME} && userdel ${NAME}"
+  fi
+  [[ -z "$(state_get "$DIR" DATA_DIR)" ]] || echo "           rm -rf $(state_get "$DIR" DATA_DIR)"
+  echo "  Folder:  rm -rf $DIR"
+  case "$proxy" in
+    caddy) echo "  Proxy:   remove the ${DOMAIN} block from $CADDYFILE, then reload Caddy" ;;
+    nginx) echo "  Proxy:   rm /etc/nginx/sites-*/${NAME}.conf /etc/nginx/conf.d/${NAME}.conf, then: systemctl reload nginx" ;;
+    cloudflared) echo "  Proxy:   remove the public hostname ${DOMAIN} from your tunnel in Cloudflare" ;;
+  esac
+  [[ -z "$(state_get "$DIR" BACKUP_DIR)" ]] || echo "  Backups: $(state_get "$DIR" BACKUP_DIR) (keep them, or remove by hand)"
+  echo "  To install again: bash $DIR/scripts/install.sh ${DOMAIN}"
+}
+
+# The questions of "More settings". Each answer is like the option of the same name.
+more_settings() {
+  local def
+  input "Port" "Port of the app on this server. The proxy sends the traffic to it.\nEmpty: the first free port from 3000." "$PORT_ARG"
+  if [[ -n "$REPLY" ]]; then valid_port "$REPLY" || die "'$REPLY' is not a port number."; PORT_ARG="$REPLY"; fi
+  input "Admin emails" "Instance admins, comma separated. They can sign up when signup is off.\nEmpty: the first user who signs up is the admin." "$(env_value ZERODOT_ADMIN_EMAILS)"
+  [[ -z "$REPLY" ]] || ENV_SETS+=("ZERODOT_ADMIN_EMAILS=$REPLY")
+  if [[ -n "$(env_value ZERODOT_ADMIN_EMAILS)" ]]; then
+    def=open; [[ "$(env_value ZERODOT_SIGNUP_DISABLED)" == true ]] && def=closed
+    choose "Signup" "Who can make an account?" "$def" \
+      open "Anyone who opens the address" \
+      closed "Only the admin emails and invited people"
+    if [[ "$REPLY" == closed ]]; then ENV_SETS+=(ZERODOT_SIGNUP_DISABLED=true); else ENV_SETS+=(ZERODOT_SIGNUP_DISABLED=false); fi
+  fi
+  input "Version" "Release to install, for example 0.2.25. Updates stay on it.\nlatest: the newest release; updates follow new releases." "${VERSION_ARG:-latest}"
+  VERSION_ARG="${REPLY#v}"
+  [[ "$VERSION_ARG" == latest || "$VERSION_ARG" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || die "'$REPLY' is not a release such as 0.2.25."
+  choose "Backups" "Back up the database and .env by itself?" "${BACKUP_ARG:-off}" \
+    off "No" daily "Every day at about 03:00" weekly "Every Sunday at about 03:00"
+  BACKUP_ARG="$REPLY"
+  choose "Updates" "Update this install by itself?" "${AUTO_UPDATE_ARG:-off}" \
+    off "No, I run the script" daily "Every day at about 04:00" weekly "Every Sunday at about 04:00"
+  AUTO_UPDATE_ARG="$REPLY"
+}
+
+# ---------------------------------------------------------------------------
 # Step 2: update an install, or set up a new instance?
 # ---------------------------------------------------------------------------
 TARGET=""
+((UNINSTALL == 0)) || ACTION=update
 if ((${#INSTALLS[@]} > 0)); then
   if [[ -n "$DOMAIN" && "$ACTION" != new ]]; then
     for d in "${INSTALLS[@]}"; do
@@ -1099,6 +1504,7 @@ if ((${#INSTALLS[@]} > 0)); then
     fi
   fi
 else
+  ((UNINSTALL == 0)) || die "--uninstall given but no Zerodot install was found."
   [[ "$ACTION" == update ]] && die "--update given but no Zerodot install was found."
   ACTION=new
 fi
@@ -1114,6 +1520,7 @@ if [[ "$ACTION" == update ]]; then
   [[ -n "$DOMAIN" ]] || die "Cannot find the domain of $DIR (no ZERODOT_BASE_URL in its .env)."
   # Installs from before these settings used Caddy (or no proxy) and the database containers.
   STORED_PROXY=$(state_get "$DIR" PROXY)
+  if ((UNINSTALL)); then uninstall_instance "${STORED_PROXY:-caddy}"; exit 0; fi
   PROXY="${PROXY_ARG:-${STORED_PROXY:-$(default_proxy)}}"
   if [[ -n "$STORED_PROXY" && "$PROXY" != "$STORED_PROXY" ]]; then
     tip "The proxy changed from $STORED_PROXY to $PROXY. The old $STORED_PROXY site for $DOMAIN stays. Remove it by hand."
@@ -1293,8 +1700,75 @@ else
     [[ -n "$DO_FIREWALL" ]] || { chosen firewall && DO_FIREWALL=1 || DO_FIREWALL=0; }
     [[ -n "$DO_CERTBOT" ]] || { chosen certbot && DO_CERTBOT=1 || DO_CERTBOT=0; }
   fi
+
+  # 8. More settings. Options on the command line set them without a question.
+  if no_yes "More settings" "Change more settings?\nPort, admin emails, signup, version, backups and automatic updates.\nThe defaults suit most installs. Options such as --port also set them (see --help)."; then
+    more_settings
+  fi
 fi
 DO_SWAP="${DO_SWAP:-1}"; DO_FIREWALL="${DO_FIREWALL:-1}"; DO_CERTBOT="${DO_CERTBOT:-1}"
+
+# Options: the value given now, else the one kept in the state file, else the default.
+stored() { [[ "$ACTION" == update ]] && state_get "$DIR" "$1" || true; }
+STORED_BIND=$(stored BIND); STORED_BIND="${STORED_BIND:-127.0.0.1}"
+BIND="${BIND_ARG:-$STORED_BIND}"
+# The address the proxy on this server uses to reach the app.
+up_host() { if [[ "$1" == 0.0.0.0 ]]; then echo 127.0.0.1; else echo "$1"; fi; }
+UP_HOST=$(up_host "$BIND")
+OLD_UP_HOST=$(up_host "$STORED_BIND")
+# An update that changes a port or the address: "old new" pairs, for the proxy site.
+MOVES=()
+moved_upstream() { [[ "$1" == "$2" ]] || MOVES+=("$1 $2"); }
+STORED_VERSION=$(stored VERSION)
+VERSION="${VERSION_ARG:-$STORED_VERSION}"
+[[ "$VERSION" != latest ]] || VERSION=""
+STORED_DATA_DIR=$(stored DATA_DIR)
+DATA_DIR="${DATA_DIR_ARG:-$STORED_DATA_DIR}"
+if [[ "$ACTION" == update && -n "$DATA_DIR_ARG" && "$DATA_DIR_ARG" != "$STORED_DATA_DIR" ]]; then
+  die "--data-dir is for a new install. The script does not move data. Move it by hand: see https://zerodot.io/docs/backup-and-move"
+fi
+if [[ -n "$DATA_DIR" && "$MODE" == native ]] && [[ "$DATA_DIR" == /home/* || "$DATA_DIR" == /root/* || "$DATA_DIR" == /run/user/* ]]; then
+  die "--data-dir $DATA_DIR: the services cannot see /home, /root or /run/user (systemd ProtectHome). Use a folder such as /srv/${NAME} or /mnt/data/${NAME}."
+fi
+BACKUP="${BACKUP_ARG:-$(stored BACKUP)}"; BACKUP="${BACKUP:-off}"
+BACKUP_DIR="${BACKUP_DIR_ARG:-$(stored BACKUP_DIR)}"
+if [[ -z "$BACKUP_DIR" ]]; then
+  if ((IS_MAC)); then BACKUP_DIR="$HOME/${NAME}-backups"; else BACKUP_DIR="/var/backups/${NAME}"; fi
+fi
+BACKUP_KEEP="${BACKUP_KEEP_ARG:-$(stored BACKUP_KEEP)}"; BACKUP_KEEP="${BACKUP_KEEP:-14}"
+AUTO_UPDATE="${AUTO_UPDATE_ARG:-$(stored AUTO_UPDATE)}"; AUTO_UPDATE="${AUTO_UPDATE:-off}"
+if [[ "$MODE" == native ]]; then
+  for v in WORKER_REPLICAS SANDBOX_REPLICAS; do
+    [[ -z "$(env_value "$v")" ]] || die "--workers and --sandboxes are for Docker mode. Native mode: use --concurrency."
+  done
+else
+  [[ -z "$API_PORT_ARG$WORKER_PORT_ARG$SANDBOX_PORT_ARG" ]] || die "--api-port, --worker-port and --sandbox-port are for native mode. Docker mode has one port: --port."
+fi
+# Admin emails must look like emails.
+for e in $(env_value ZERODOT_ADMIN_EMAILS | tr ',' ' '); do
+  [[ "$e" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] || die "'$e' is not an email address (--admin-email)."
+done
+# Signup off on a new server, and nobody may sign up: nobody can ever sign in.
+if [[ "$ACTION" == new && "$(env_value ZERODOT_SIGNUP_DISABLED)" == true && -z "$(env_value ZERODOT_ADMIN_EMAILS)" ]]; then
+  die "--disable-signup on a new install needs --admin-email you@example.com. Else nobody can make the first account."
+fi
+# The ports must be free. A port that this install has now is fine.
+CUR_PORTS=""
+if [[ "$ACTION" == update ]]; then
+  CUR_PORTS=" $(override_port "$DIR/docker-compose.override.yml") $(state_get "$DIR" PORT) $(state_get "$DIR" WEB_PORT) $(state_get "$DIR" API_PORT) $(state_get "$DIR" WORKER_PORT) $(state_get "$DIR" SANDBOX_PORT) "
+fi
+for p in $PORT_ARG $API_PORT_ARG $WORKER_PORT_ARG $SANDBOX_PORT_ARG; do
+  [[ "$CUR_PORTS" == *" $p "* ]] && continue
+  if [[ " $RESERVED " == *" $p "* ]]; then die "Port $p belongs to another Zerodot install on this server."; fi
+  if port_in_use "$p"; then die "Port $p is in use$( [[ -n $(listener "$p") ]] && echo " by $(listener "$p")"). Give another port."; fi
+done
+[[ "$(printf '%s\n' $PORT_ARG $API_PORT_ARG $WORKER_PORT_ARG $SANDBOX_PORT_ARG | sort | uniq -d)" == "" ]] || die "Give each service its own port."
+if [[ "$BIND" != 127.0.0.1 ]] && [[ "$PROXY" == none ]]; then
+  tip "The app port is open on $BIND. It is plain HTTP: sign-in needs HTTPS except on localhost. Put a proxy with HTTPS in front for the internet."
+fi
+if [[ "$(env_value ZERODOT_ENABLE_EXECUTE_COMMAND)" == true ]]; then
+  note "Execute Command is on: every user who can edit a workflow can run shell commands$([[ $MODE == docker ]] && echo " in the worker container" || echo " on this server as user ${NAME}")."
+fi
 [[ "$PROXY" =~ ^(caddy|nginx|cloudflared|none)$ ]] || die "Unknown proxy '$PROXY'."
 # Caddy and nginx need ports 80 and 443 for themselves.
 if [[ "$PROXY" == caddy || "$PROXY" == nginx ]] && [[ -n "$PORT_OWNER" && "$PORT_OWNER" != "$PROXY" ]]; then
@@ -1386,6 +1860,23 @@ plan_text() {
     cloudflared) echo "  Proxy:    Cloudflare Tunnel (no ports opened)" ;;
     none) echo "  Proxy:    not changed (you add the rule)" ;;
   esac
+  local port="${PORT_ARG:-}"
+  [[ -n "$port" ]] || { [[ "$ACTION" == update ]] && port=$(state_get "$DIR" "$([[ $MODE == docker ]] && echo PORT || echo WEB_PORT)"); }
+  echo "  Port:     ${BIND}:${port:-first free from 3000}"
+  echo "  Version:  ${VERSION:-latest}"
+  [[ -z "$DATA_DIR" ]] || echo "  Data:     $DATA_DIR"
+  [[ "$BACKUP" == off ]] || echo "  Backups:  $BACKUP to $BACKUP_DIR (keep $BACKUP_KEEP)"
+  [[ "$AUTO_UPDATE" == off ]] || echo "  Updates:  $AUTO_UPDATE"
+  if ((${#ENV_SETS[@]})); then
+    local kv
+    echo "  Settings:"
+    for kv in "${ENV_SETS[@]}"; do
+      case "${kv%%=*}" in
+        *SECRET* | *PASSWORD* | *TOKEN* | *KEY*) echo "    ${kv%%=*}=(hidden)" ;;
+        *) echo "    $kv" ;;
+      esac
+    done
+  fi
 }
 PLAN=$(plan_text)
 say "Plan"
@@ -1453,13 +1944,28 @@ if [[ -d "$DIR/.git" ]]; then
     owner=$(stat -c %U "$DIR")
     [[ "$owner" == root ]] || as_owner=(runuser -u "$owner" -- env HOME="$DIR")
   fi
-  GIT_TERMINAL_PROMPT=0 "${as_owner[@]}" git -C "$DIR" pull --ff-only \
-    || die "git pull failed in $DIR. Local changes or another branch? See: git -C $DIR status"
+  git_dir() { GIT_TERMINAL_PROMPT=0 "${as_owner[@]}" git -C "$DIR" -c advice.detachedHead=false "$@"; }
+  if [[ -n "$VERSION" ]]; then
+    # A fixed release: the tag vX.Y.Z.
+    git_dir fetch --quiet --tags --force origin || die "git fetch failed in $DIR. Check the network."
+    git_dir checkout --quiet "v${VERSION}" \
+      || die "Cannot switch $DIR to release v${VERSION}. No such release, or local changes. Releases: https://github.com/zerodot-io/zerodot/releases"
+    ok "Code at release v${VERSION}"
+  else
+    # It was on a fixed release before: go back to the branch.
+    if ! git_dir symbolic-ref -q HEAD >/dev/null; then
+      branch="${ZERODOT_BRANCH:-$(git_dir symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)}"
+      git_dir checkout --quiet "${branch:-main}" || die "Cannot switch $DIR back to the branch ${branch:-main}. See: git -C $DIR status"
+    fi
+    git_dir pull --ff-only \
+      || die "git pull failed in $DIR. Local changes or another branch? See: git -C $DIR status"
+  fi
 else
   mkdir -p "$(dirname "$DIR")"
-  GIT_TERMINAL_PROMPT=0 git clone ${ZERODOT_BRANCH:+-b "$ZERODOT_BRANCH"} "$ZERODOT_REPO" "$DIR" \
-    || die "Clone failed. Check the network and ZERODOT_REPO ($ZERODOT_REPO)."
-  changed "Cloned the code to $DIR"
+  ref="${ZERODOT_BRANCH:-${VERSION:+v$VERSION}}"
+  GIT_TERMINAL_PROMPT=0 git -c advice.detachedHead=false clone ${ref:+-b "$ref"} "$ZERODOT_REPO" "$DIR" \
+    || die "Clone failed. Check the network, ZERODOT_REPO ($ZERODOT_REPO)$([[ -n $VERSION ]] && echo " and that release v$VERSION exists")."
+  changed "Cloned the code to $DIR${VERSION:+ (release v$VERSION)}"
 fi
 cd "$DIR"
 
@@ -1490,6 +1996,8 @@ get_env() { grep -m1 "^${1}=" .env | cut -d= -f2- || true; }
 write_state() {
   {
     printf 'MODE=%s\nNAME=%s\nDOMAIN=%s\nSCHEME=%s\nPROXY=%s\n' "$MODE" "$NAME" "$DOMAIN" "$SCHEME" "$PROXY"
+    printf 'BIND=%s\nVERSION=%s\nDATA_DIR=%s\n' "$BIND" "$VERSION" "$DATA_DIR"
+    printf 'BACKUP=%s\nBACKUP_DIR=%s\nBACKUP_KEEP=%s\nAUTO_UPDATE=%s\n' "$BACKUP" "$BACKUP_DIR" "$BACKUP_KEEP" "$AUTO_UPDATE"
     [[ "$MODE" == docker ]] && printf 'PG_MODE=%s\nRD_MODE=%s\n' "$PG_MODE" "$RD_MODE"
     for k in "$@"; do printf '%s=%s\n' "$k" "${!k}"; done
   } > "$STATE_FILE"
@@ -1499,7 +2007,18 @@ write_state
 set_env_once ZERODOT_SECRET_KEY "$(openssl rand -base64 32)"
 set_env_once BETTER_AUTH_SECRET "$(openssl rand -base64 32)"
 set_env ZERODOT_BASE_URL "${SCHEME}://${DOMAIN}"
-set_env ZERODOT_TRUST_PROXY "true"
+# Native mode with the port open and no proxy: clients connect directly and could fake X-Forwarded-For.
+if [[ "$MODE" == native && "$BIND" != 127.0.0.1 && "$PROXY" == none ]]; then
+  set_env ZERODOT_TRUST_PROXY "false"
+else
+  set_env ZERODOT_TRUST_PROXY "true"
+fi
+# The image tag follows the release. "latest" again when the install leaves a fixed release.
+if [[ -n "$VERSION" ]]; then set_env ZERODOT_VERSION "$VERSION"
+elif [[ -n "$STORED_VERSION" ]]; then set_env ZERODOT_VERSION latest; fi
+# The options. The last value for a key wins.
+for kv in "${ENV_SETS[@]}"; do set_env "${kv%%=*}" "${kv#*=}"; done
+((${#ENV_SETS[@]} == 0)) || ok "Wrote ${#ENV_SETS[@]} setting(s) from the options to .env"
 
 # ===========================================================================
 # DOCKER MODE
@@ -1522,20 +2041,25 @@ docker_mode() {
   ver_ge "$(docker compose version --short | sed 's/^v//')" 2.24.0 || die "Docker Compose is older than 2.24. Update Docker."
 
   # The proxy listens on localhost only, so only the proxy on this server can reach it.
-  if [[ -n "${ZERODOT_PORT:-}" ]]; then
-    PORT="$ZERODOT_PORT"
-  elif [[ -f docker-compose.override.yml ]] && grep -Eq '127\.0\.0\.1:[0-9]+:3000' docker-compose.override.yml; then
-    PORT=$(grep -Eo '127\.0\.0\.1:[0-9]+:3000' docker-compose.override.yml | head -1 | cut -d: -f2)
+  local cur
+  cur=$(override_port docker-compose.override.yml)
+  if [[ -n "$PORT_ARG" ]]; then
+    PORT="$PORT_ARG"
+  elif [[ -n "$cur" ]]; then
+    PORT="$cur"
   else
     free_port 3000
     PORT="$FREE_PORT"
   fi
   # --local: the address is the port on this computer.
-  if [[ "$DOMAIN" == localhost ]]; then
+  if [[ "$DOMAIN" == localhost || "$DOMAIN" == localhost:* ]] && [[ "$DOMAIN" != "localhost:${PORT}" ]]; then
     DOMAIN="localhost:${PORT}"
     set_env ZERODOT_BASE_URL "http://${DOMAIN}"
     write_state
   fi
+
+  [[ -z "$cur" ]] || moved_upstream "${OLD_UP_HOST}:${cur}" "${UP_HOST}:${PORT}"
+  docker_data_dir
 
   docker_database
   docker_queue
@@ -1574,7 +2098,7 @@ docker_mode() {
   docker compose up -d --remove-orphans
 
   UPSTREAM_PORT="$PORT"
-  wait_http "http://127.0.0.1:${PORT}/" || {
+  wait_http "http://${UP_HOST}:${PORT}/" || {
     docker compose ps
     docker compose logs --tail 20 api || true
     die "The app did not start. See: cd $DIR && docker compose logs"
@@ -1660,15 +2184,16 @@ docker_tunnel_token() {
 
 # docker-compose.override.yml, made from the choices. Run the script again to change it.
 write_override() {
-  local s ext=0 hosts=0
+  local s ext=0 hosts=0 mount=""
   [[ "$PG_MODE" == docker && "$RD_MODE" == docker ]] || ext=1
   [[ "$PG_MODE" == host || "$RD_MODE" == host ]] && hosts=1
+  selinux_enforcing && mount=",z"
   {
     echo "# Written by scripts/install.sh. Run the script again to change it. Edits here are lost."
     echo "services:"
     echo "  proxy:"
     echo "    ports: !override"
-    echo "      - \"127.0.0.1:${PORT}:3000\""
+    echo "      - \"${BIND}:${PORT}:3000\""
     # SELinux: label the mounted Caddyfile so the container can read it.
     if selinux_enforcing; then
       echo "    volumes: !override"
@@ -1677,9 +2202,15 @@ write_override() {
     # A profile that nobody turns on: the container is not made.
     [[ "$PG_MODE" == docker ]] || printf '  postgres:\n    profiles: [bundled-postgres]\n'
     [[ "$RD_MODE" == docker ]] || printf '  valkey:\n    profiles: [bundled-valkey]\n'
-    if ((ext)); then
+    if ((ext)) || [[ -n "$DATA_DIR" ]]; then
       for s in web api worker; do
         echo "  $s:"
+        if [[ -n "$DATA_DIR" ]]; then
+          echo "    volumes: !override"
+          echo "      - \"${DATA_DIR}/blobs:/blobs${mount}\""
+          echo "      - \"${DATA_DIR}/nodes:/nodes${mount}\""
+        fi
+        ((ext)) || continue
         ((hosts)) && echo '    extra_hosts: ["host.docker.internal:host-gateway"]'
         echo "    environment:"
         [[ "$PG_MODE" == docker ]] || echo '      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}'
@@ -1708,6 +2239,19 @@ write_override() {
 CONF
     fi
   } > docker-compose.override.yml
+}
+
+# --data-dir in Docker mode: folders on the host in place of the volumes. The app runs as
+# the user node (uid 1000) in the image.
+docker_data_dir() {
+  [[ -n "$DATA_DIR" ]] || return 0
+  local d
+  for d in "$DATA_DIR/blobs" "$DATA_DIR/nodes"; do
+    [[ -d "$d" ]] && continue
+    mkdir -p "$d"
+    ((IS_MAC)) || chown 1000:1000 "$d"
+    changed "Made $d"
+  done
 }
 
 # The address of the host as the containers see it (host-gateway): the docker0 bridge.
@@ -2110,13 +2654,27 @@ native_mode() {
 
   WEB_PORT=$(state_get "$DIR" WEB_PORT); API_PORT=$(state_get "$DIR" API_PORT)
   WORKER_PORT=$(state_get "$DIR" WORKER_PORT); SANDBOX_PORT=$(state_get "$DIR" SANDBOX_PORT)
-  [[ "$WEB_PORT" =~ ^[0-9]+$ ]] && [[ -f "$STATE_FILE" ]] || {
-    free_port 3000; WEB_PORT="$FREE_PORT"
-    free_port 3003; API_PORT="$FREE_PORT"
-    free_port 3001; WORKER_PORT="$FREE_PORT"
-    free_port 3002; SANDBOX_PORT="$FREE_PORT"
-  }
+  local old_web="" old_api=""
+  if [[ "$WEB_PORT" =~ ^[0-9]+$ ]] && [[ -f "$STATE_FILE" ]]; then
+    old_web="$WEB_PORT"; old_api="$API_PORT"
+  else
+    WEB_PORT=""; API_PORT=""; WORKER_PORT=""; SANDBOX_PORT=""
+  fi
+  # The ports given now win. The others stay, or get the first free one.
+  RESERVED="$RESERVED $PORT_ARG $API_PORT_ARG $WORKER_PORT_ARG $SANDBOX_PORT_ARG"
+  WEB_PORT="${PORT_ARG:-$WEB_PORT}"; API_PORT="${API_PORT_ARG:-$API_PORT}"
+  WORKER_PORT="${WORKER_PORT_ARG:-$WORKER_PORT}"; SANDBOX_PORT="${SANDBOX_PORT_ARG:-$SANDBOX_PORT}"
+  [[ -n "$WEB_PORT" ]] || { free_port 3000; WEB_PORT="$FREE_PORT"; }
+  [[ -n "$API_PORT" ]] || { free_port 3003; API_PORT="$FREE_PORT"; }
+  [[ -n "$WORKER_PORT" ]] || { free_port 3001; WORKER_PORT="$FREE_PORT"; }
+  [[ -n "$SANDBOX_PORT" ]] || { free_port 3002; SANDBOX_PORT="$FREE_PORT"; }
+  [[ -z "$old_web" ]] || moved_upstream "${OLD_UP_HOST}:${old_web}" "${UP_HOST}:${WEB_PORT}"
+  [[ -z "$old_api" ]] || moved_upstream "127.0.0.1:${old_api}" "127.0.0.1:${API_PORT}"
   set_env SANDBOX_URL "http://127.0.0.1:${SANDBOX_PORT}"
+  if [[ -n "$DATA_DIR" ]]; then
+    set_env ZERODOT_BLOB_DIR "${DATA_DIR}/blobs"
+    set_env ZERODOT_NODES_DIR "${DATA_DIR}/nodes"
+  fi
   set_env_once ZERODOT_BLOB_DIR "/var/lib/${NAME}/blobs"
   # One folder for installed node packages: web runs in apps/web, api and worker in the root.
   set_env_once ZERODOT_NODES_DIR "/var/lib/${NAME}/nodes"
@@ -2165,8 +2723,8 @@ native_mode() {
   systemctl enable "${NAME}-sandbox" "${NAME}-api" "${NAME}-worker" "${NAME}-web" >/dev/null 2>&1
   systemctl restart "${NAME}-sandbox" "${NAME}-api" "${NAME}-worker" "${NAME}-web"
 
-  say "Waiting for the app on 127.0.0.1:${WEB_PORT}"
-  wait_http "http://127.0.0.1:${WEB_PORT}/" || {
+  say "Waiting for the app on ${UP_HOST}:${WEB_PORT}"
+  wait_http "http://${UP_HOST}:${WEB_PORT}/" || {
     systemctl --no-pager status "${NAME}-web" "${NAME}-api" | tail -20 || true
     die "The app did not start. See: journalctl -u ${NAME}-api -u ${NAME}-web -n 50"
   }
@@ -2258,7 +2816,7 @@ WorkingDirectory=${DIR}/apps/web
 EnvironmentFile=${DIR}/.env
 # The web app also sends the API paths to the API, so one port serves all (for a tunnel).
 Environment=ZERODOT_API_PORT=${API_PORT}
-ExecStart=${NODE_DIR}/bin/node ${vite} preview --host 127.0.0.1 --port ${WEB_PORT}
+ExecStart=${NODE_DIR}/bin/node ${vite} preview --host ${BIND} --port ${WEB_PORT}
 
 [Install]
 WantedBy=multi-user.target
@@ -2268,6 +2826,22 @@ UNIT
 CADDY_KIND="single"
 UPSTREAM_PORT=""
 if [[ "$MODE" == docker ]]; then docker_mode; else native_mode; fi
+
+signup_text() {
+  local admins signup
+  admins=$(get_env ZERODOT_ADMIN_EMAILS)
+  signup=$(get_env ZERODOT_SIGNUP_DISABLED)
+  if [[ -n "$admins" ]]; then
+    echo "  Sign up with an admin email ($admins). Those accounts are the instance admins."
+  else
+    echo "  Sign up first. The first user is the admin."
+  fi
+  if [[ "$signup" == true ]]; then
+    echo "  Public signup is off. Invite the others from the project settings."
+  else
+    echo "  Then turn off public signup in System > Access (or run again with --disable-signup)."
+  fi
+}
 
 # ---------------------------------------------------------------------------
 # Step 7: proxy
@@ -2280,10 +2854,10 @@ caddy_block() {
   local site="$DOMAIN"
   [[ "$SCHEME" == http ]] && site="http://$DOMAIN"
   if [[ "$CADDY_KIND" == split ]]; then
-    printf '%s {\n\tencode gzip\n\t@api path %s\n\thandle @api {\n\t\treverse_proxy 127.0.0.1:%s {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n\thandle {\n\t\treverse_proxy 127.0.0.1:%s\n\t}\n}' \
-      "$site" "$api_paths" "$API_PORT" "$WEB_PORT"
+    printf '%s {\n\tencode gzip\n\t@api path %s\n\thandle @api {\n\t\treverse_proxy 127.0.0.1:%s {\n\t\t\tflush_interval -1\n\t\t}\n\t}\n\thandle {\n\t\treverse_proxy %s:%s\n\t}\n}' \
+      "$site" "$api_paths" "$API_PORT" "$UP_HOST" "$WEB_PORT"
   else
-    printf '%s {\n\tencode gzip\n\treverse_proxy 127.0.0.1:%s {\n\t\tflush_interval -1\n\t}\n}' "$site" "$UPSTREAM_PORT"
+    printf '%s {\n\tencode gzip\n\treverse_proxy %s:%s {\n\t\tflush_interval -1\n\t}\n}' "$site" "$UP_HOST" "$UPSTREAM_PORT"
   fi
 }
 
@@ -2316,10 +2890,22 @@ CONF
       if [[ "$p" == */\* ]]; then loc="^~ ${p%\*}"; else loc="= $p"; fi
       printf '\n    location %s {\n        proxy_pass http://127.0.0.1:%s;\n    }\n' "$loc" "$API_PORT"
     done
-    printf '\n    location / {\n        proxy_pass http://127.0.0.1:%s;\n    }\n}\n' "$WEB_PORT"
+    printf '\n    location / {\n        proxy_pass http://%s:%s;\n    }\n}\n' "$UP_HOST" "$WEB_PORT"
   else
-    printf '\n    location / {\n        proxy_pass http://127.0.0.1:%s;\n    }\n}\n' "$UPSTREAM_PORT"
+    printf '\n    location / {\n        proxy_pass http://%s:%s;\n    }\n}\n' "$UP_HOST" "$UPSTREAM_PORT"
   fi
+}
+
+# repoint_proxy FILE: the app moved to another port or address. Change the upstreams in FILE.
+repoint_proxy() {
+  local m old new
+  backup "$1"
+  for m in "${MOVES[@]}"; do
+    old="${m% *}"; new="${m#* }"
+    # Only a whole port: 127.0.0.1:3000 but not 127.0.0.1:30001.
+    sed -E -i.zerodot-tmp "s#${old//./\\.}([^0-9]|\$)#${new}\\1#g" "$1" && rm -f "$1.zerodot-tmp"
+    changed "$(basename "$1"): upstream $old changed to $new"
+  done
 }
 
 setup_caddy() {
@@ -2328,6 +2914,12 @@ setup_caddy() {
   command -v caddy >/dev/null || install_caddy
   selinux_allow_proxy
   if [[ -f "$CADDYFILE" ]] && grep -Eq "(^|[[:space:],])(https?://)?${DOMAIN//./\\.}(:[0-9]+)?[[:space:]]*(,|\{)" "$CADDYFILE"; then
+    if ((${#MOVES[@]})); then
+      repoint_proxy "$CADDYFILE"
+      caddy validate --config "$CADDYFILE" >/dev/null 2>&1 && svc_start caddy \
+        || { cp -p "$BACKUP" "$CADDYFILE"; die "Caddy rejected the new port. Old Caddyfile restored. Change the port of ${DOMAIN} in $CADDYFILE by hand."; }
+      return
+    fi
     say "Caddy already has a block for ${DOMAIN}. Left as is."
     svc_active caddy || svc_start caddy
     return
@@ -2398,7 +2990,12 @@ setup_nginx() {
   else
     conf="/etc/nginx/conf.d/${NAME}.conf"
   fi
-  if [[ -f "$conf" ]]; then
+  if [[ -f "$conf" ]] && ((${#MOVES[@]})); then
+    # certbot may have changed it: change only the upstream.
+    repoint_proxy "$conf"
+    nginx -t >/dev/null 2>&1 && svc_start nginx \
+      || { cp -p "$BACKUP" "$conf"; die "nginx rejected the new port. Old site restored. Change the port in $conf by hand."; }
+  elif [[ -f "$conf" ]]; then
     # certbot may have changed it. Keep it.
     say "nginx site $conf exists. Left as is."
   else
@@ -2518,9 +3115,10 @@ setup_cloudflared() {
     target="http://proxy:3000"
     ok "Tunnel runs in the 'cloudflared' container"
   else
-    target="http://127.0.0.1:${UPSTREAM_PORT}"
+    target="http://${UP_HOST}:${UPSTREAM_PORT}"
     if unit_exists cloudflared.service; then
       ok "cloudflared already runs on this server. Add ${DOMAIN} to its tunnel (below)."
+      ((${#MOVES[@]} == 0)) || note "The app moved to ${target}. Change the service of ${DOMAIN} in the tunnel."
     else
       [[ -n "$TUNNEL_TOKEN" ]] || TUNNEL_TOKEN=$(get_env ZERODOT_TUNNEL_TOKEN)
       ask_tunnel_token
@@ -2553,6 +3151,12 @@ none_docker_hint() {
 
 # Native mode: the web app also serves the API paths, so proxies with one upstream use the web port.
 if [[ "$MODE" == native && "$PROXY" != caddy && "$PROXY" != nginx ]]; then UPSTREAM_PORT="$WEB_PORT"; fi
+# --bind: the app port is open to the network. Native mode: let it through the firewall.
+# (Docker publishes ports around ufw by itself.)
+if [[ "$BIND" != 127.0.0.1 && "$MODE" == native ]] && ((DO_FIREWALL)) && ((IS_MAC == 0)); then
+  if ufw_active; then ufw allow "${WEB_PORT}/tcp" >/dev/null && changed "ufw: allowed ${WEB_PORT}/tcp"
+  elif firewalld_active; then fwd --add-port="${WEB_PORT}/tcp" && changed "firewalld: allowed ${WEB_PORT}/tcp"; fi
+fi
 
 case "$PROXY" in
   caddy) setup_caddy ;;
@@ -2560,9 +3164,10 @@ case "$PROXY" in
   cloudflared) setup_cloudflared ;;
   none)
     say "Proxy: not changed"
+    ((${#MOVES[@]} == 0)) || note "The app moved to http://${UP_HOST}:${UPSTREAM_PORT}. Change the upstream in your proxy."
     if [[ "$DOMAIN" == localhost:* ]]; then ok "Only this computer: no proxy needed"; else
     cat <<EOM
-Send all traffic for ${DOMAIN} to http://127.0.0.1:${UPSTREAM_PORT}
+Send all traffic for ${DOMAIN} to http://${UP_HOST}:${UPSTREAM_PORT}
   - Keep the Host header, set X-Forwarded-For and X-Forwarded-Proto.
   - Turn off response buffering (live event streams) and allow long reads (1 hour).
   - Serve HTTPS: sign-in cookies need it.
@@ -2595,6 +3200,9 @@ if [[ "$PROXY" == caddy || "$PROXY" == nginx ]] && [[ "$SCHEME" == https ]]; the
   fi
 fi
 
+# Backups and updates.
+setup_jobs
+
 say "Done"
 # A Mac at home is behind a router: Caddy gets a certificate only when 80 and 443 reach it.
 if ((IS_MAC)) && [[ "$PROXY" == caddy && "$SCHEME" == https ]]; then
@@ -2615,8 +3223,7 @@ fi
 cat <<EOM
 
   Open:    ${SCHEME}://${DOMAIN}
-  Sign up first. The first user is the admin.
-  Then turn off public signup in System > Access.
+$(signup_text)
 
   Save this key somewhere safe. If you lose it, saved credentials cannot be opened:
     ZERODOT_SECRET_KEY in ${DIR}/.env
@@ -2625,6 +3232,11 @@ cat <<EOM
   Manage:        ${manage}
   Back up:       ${backup}
 EOM
+[[ "$BACKUP" == off ]] || echo "  Backups:       ${BACKUP}, in ${BACKUP_DIR} (newest ${BACKUP_KEEP})"
+[[ "$AUTO_UPDATE" == off ]] || echo "  Auto-update:   ${AUTO_UPDATE}$( ((IS_MAC)) && echo " (log: ~/Library/Logs/${NAME}-update.log)" || echo " (log: journalctl -u ${NAME}-update)")"
+[[ -z "$VERSION" ]] || echo "  Release:       ${VERSION} (fixed). Follow new releases: --version latest"
+[[ "$BIND" == 127.0.0.1 ]] || echo "  Also open on:  http://${BIND}:${UPSTREAM_PORT} (plain HTTP)"
+echo "  Uninstall:     $( ((IS_MAC)) || echo "sudo ")bash ${DIR}/scripts/install.sh ${DOMAIN} --uninstall"
 [[ "$PROXY" != cloudflared ]] || echo "  The address works after you add the public hostname in Cloudflare (see above)."
 [[ "$PROXY" != none || "$DOMAIN" == localhost:* ]] || echo "  The address works after you add the rule to your proxy (see above)."
 if ((IS_MAC)); then
