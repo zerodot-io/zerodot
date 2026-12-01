@@ -460,6 +460,7 @@
   "editor_edit_credential": "Edit credential",
   "editor_node_name": "Node name",
   "editor_execute_step": "Execute step",
+  "editor_run_to_here": "Run to here",
   "editor_panes": "Panes",
   "editor_listening_test_event": "Listening for test event",
   "editor_send_request_to": "Send a request to:",

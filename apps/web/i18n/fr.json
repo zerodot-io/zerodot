@@ -460,6 +460,7 @@
   "editor_edit_credential": "Modifier l’identifiant",
   "editor_node_name": "Nom du nœud",
   "editor_execute_step": "Exécuter l’étape",
+  "editor_run_to_here": "Exécuter jusqu’ici",
   "editor_panes": "Volets",
   "editor_listening_test_event": "Écoute d’un événement de test",
   "editor_send_request_to": "Envoyez une requête à :",

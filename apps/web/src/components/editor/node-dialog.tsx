@@ -606,6 +606,8 @@ type Props = {
   onChange: (update: (node: GraphNode) => GraphNode) => void;
   /** Run this node alone with its last known input. The dialog stays open. */
   onExecuteStep: () => void;
+  /** Run the path from the trigger to this node, then stop. Other branches do not run. */
+  onRunToHere?: () => void;
   /** True while a run that the dialog started is going. */
   busy: boolean;
   /** Show the node of a past run: no edits, no runs, no pins. */
@@ -633,6 +635,7 @@ export const NodeDialog = memo(function NodeDialog({
   onClose,
   onChange,
   onExecuteStep,
+  onRunToHere,
   busy,
   readOnly = false,
 }: Props) {
@@ -749,8 +752,24 @@ export const NodeDialog = memo(function NodeDialog({
                     onChange={(event) => onChange((n) => ({ ...n, name: event.target.value }))}
                   />
                 )}
+                {!isSupply && !isTrigger && !readOnly && onRunToHere && (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    className="ml-auto"
+                    disabled={busy}
+                    onClick={onRunToHere}
+                  >
+                    {m.editor_run_to_here()}
+                  </Button>
+                )}
                 {!isSupply && !readOnly && (
-                  <Button size="xs" className="ml-auto" disabled={busy} onClick={onExecuteStep}>
+                  <Button
+                    size="xs"
+                    className={!isTrigger && onRunToHere ? undefined : "ml-auto"}
+                    disabled={busy}
+                    onClick={onExecuteStep}
+                  >
                     {busy ? (
                       <HugeiconsIcon icon={Loading03Icon} className="animate-spin" />
                     ) : (

@@ -460,6 +460,7 @@
   "editor_edit_credential": "क्रेडेंशियल संपादित करें",
   "editor_node_name": "नोड का नाम",
   "editor_execute_step": "चरण निष्पादित करें",
+  "editor_run_to_here": "यहाँ तक चलाएँ",
   "editor_panes": "पेन",
   "editor_listening_test_event": "टेस्ट इवेंट के लिए सुन रहे हैं",
   "editor_send_request_to": "यहाँ एक रिक्वेस्ट भेजें:",

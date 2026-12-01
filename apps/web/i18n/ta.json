@@ -460,6 +460,7 @@
   "editor_edit_credential": "நற்சான்றிதழ் திருத்தவும்",
   "editor_node_name": "முனை பெயர்",
   "editor_execute_step": "செயல்படுத்து படி",
+  "editor_run_to_here": "இதுவரை இயக்கு",
   "editor_panes": "Panes",
   "editor_listening_test_event": "சோதனை நிகழ்வைக் கேட்டல்",
   "editor_send_request_to": "இதற்கு ஒரு கோரிக்கையை அனுப்பவும்:",

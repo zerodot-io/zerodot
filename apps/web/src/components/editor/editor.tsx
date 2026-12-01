@@ -1997,6 +1997,9 @@ export function Editor({
   const onCloseDialog = useStableCallback(() => setOpenId(null));
   const onChangeSelected = useStableCallback(updateSelected);
   const onExecuteStep = useStableCallback(() => void executeStep());
+  const onRunToHere = useStableCallback(
+    () => void (selected && startRun({ kind: "to", nodeId: selected.id })),
+  );
   const webhookUrl = workflow.triggers.find((t) => t.nodeId === selected?.id && t.url)?.url ?? null;
 
   // Handlers with a fixed identity, so the memoized parts below do not render again for a new closure.
@@ -3013,6 +3016,7 @@ export function Editor({
                     onClose={onCloseDialog}
                     onChange={onChangeSelected}
                     onExecuteStep={onExecuteStep}
+                    onRunToHere={onRunToHere}
                     busy={runStatus === "queued" || runStatus === "running"}
                   />
                 </div>
