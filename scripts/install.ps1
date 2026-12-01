@@ -1,0 +1,367 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Install or update Zerodot on Windows 10/11 with Docker Desktop (WSL 2 backend).
+# Docker mode only. Run it as your normal user (not as Administrator).
+#
+#   powershell -ExecutionPolicy Bypass -File scripts\install.ps1                  # http://localhost:PORT
+#   powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Check           # look, change nothing
+#   ... install.ps1 -Domain zerodot.example.com -Proxy cloudflared                # Cloudflare Tunnel
+#   ... install.ps1 -Domain zerodot.example.com -Proxy none                       # your own proxy
+#
+# Run it again to update. It keeps your .env and your secrets.
+# On Linux and macOS, use scripts/install.sh.
+
+[CmdletBinding()]
+param(
+  [string]$Domain = "",
+  [string]$Name = "zerodot",
+  [string]$Dir = "",
+  [ValidateSet("", "none", "cloudflared")]
+  [string]$Proxy = "",
+  [switch]$Update,
+  [switch]$Check,
+  [switch]$Yes
+)
+
+Set-StrictMode -Version 3.0
+# Not "Stop": Windows PowerShell 5.1 then stops when a program (git, docker) writes to stderr.
+# Native commands are checked with $LASTEXITCODE.
+$ErrorActionPreference = "Continue"
+
+$Repo = if ($env:ZERODOT_REPO) { $env:ZERODOT_REPO } else { "https://github.com/zerodot-io/zerodot.git" }
+$Branch = "$env:ZERODOT_BRANCH"
+$StateFile = ".zerodot-install"
+if (-not $Dir) { $Dir = if ($env:ZERODOT_DIR) { $env:ZERODOT_DIR } else { Join-Path $HOME $Name } }
+
+$script:Fails = 0
+$script:Warns = 0
+function Say([string]$m) { Write-Host ""; Write-Host "==> $m" -ForegroundColor White }
+function Ok([string]$m) { Write-Host "  + $m" -ForegroundColor Green }
+function Note([string]$m) { Write-Host "  ! $m" -ForegroundColor Yellow; $script:Warns++ }
+function Bad([string]$m) { Write-Host "  x $m" -ForegroundColor Red; $script:Fails++ }
+function Die([string]$m) { Write-Host "error: $m" -ForegroundColor Red; exit 1 }
+function Has([string]$cmd) { [bool](Get-Command $cmd -ErrorAction SilentlyContinue) }
+
+# Run a native command. Stop when it fails.
+function Run([string]$exe, [string[]]$argv, [string]$fail) {
+  & $exe @argv
+  if ($LASTEXITCODE -ne 0) { Die $fail }
+}
+
+function Ask([string]$prompt, [string]$default) {
+  if ($Yes -or -not [Environment]::UserInteractive) { return $default }
+  $r = Read-Host "$prompt [$default]"
+  if ($r) { return $r } else { return $default }
+}
+
+function Confirm-Step([string]$prompt) {
+  if ($Yes) { return $true }
+  $r = Read-Host "$prompt [Y/n]"
+  return (-not $r) -or ($r -match '^[Yy]')
+}
+
+function Get-VersionOk([string]$have, [string]$need) {
+  try { return [version]($have -replace '[^0-9.].*$', '') -ge [version]$need } catch { return $false }
+}
+
+function Test-PortInUse([int]$port) {
+  $l = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+  return [bool]($l | Where-Object { $_.Port -eq $port })
+}
+
+function Get-FreePort([int]$start) {
+  $p = $start
+  while (Test-PortInUse $p) { $p++ }
+  return $p
+}
+
+function New-Secret([int]$bytes, [switch]$Hex) {
+  $b = New-Object byte[] $bytes
+  [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+  if ($Hex) { return -join ($b | ForEach-Object { $_.ToString("x2") }) }
+  return [Convert]::ToBase64String($b)
+}
+
+# .env: LF line endings and no BOM, as Docker Compose and the apps expect.
+function Read-Lines([string]$path) {
+  if (-not (Test-Path $path)) { return @() }
+  $lines = @(([IO.File]::ReadAllText($path) -replace "`r", "") -split "`n")
+  if ($lines.Count -gt 0 -and $lines[-1] -eq "") { $lines = @($lines | Select-Object -First ($lines.Count - 1)) }
+  return $lines
+}
+function Write-Lines([string]$path, [string[]]$lines) {
+  $text = ($lines -join "`n").TrimEnd("`n") + "`n"
+  [IO.File]::WriteAllText($path, $text, (New-Object System.Text.UTF8Encoding($false)))
+}
+function Get-Env([string]$key) {
+  foreach ($l in (Read-Lines ".env")) { if ($l.StartsWith("$key=")) { return $l.Substring($key.Length + 1) } }
+  return ""
+}
+function Set-Env([string]$key, [string]$value) {
+  $lines = [System.Collections.Generic.List[string]](Read-Lines ".env")
+  $done = $false
+  for ($i = 0; $i -lt $lines.Count; $i++) {
+    if ($lines[$i].StartsWith("$key=")) { $lines[$i] = "$key=$value"; $done = $true; break }
+  }
+  if (-not $done) { $lines.Add("$key=$value") }
+  Write-Lines ".env" $lines.ToArray()
+}
+function Set-EnvOnce([string]$key, [string]$value) { if (-not (Get-Env $key)) { Set-Env $key $value } }
+
+function Get-State([string]$key) {
+  $f = Join-Path $Dir $StateFile
+  foreach ($l in (Read-Lines $f)) { if ($l.StartsWith("$key=")) { return $l.Substring($key.Length + 1) } }
+  return ""
+}
+
+function Wait-Http([string]$url) {
+  for ($i = 0; $i -lt 60; $i++) {
+    try {
+      $r = Invoke-WebRequest -Uri $url -UseBasicParsing -MaximumRedirection 0 -TimeoutSec 5 -ErrorAction Stop
+      if ($r.StatusCode -eq 200) { return $true }
+    } catch {
+      $ex = $_.Exception
+      if ($ex.PSObject.Properties["Response"] -and $ex.Response -and ([int]$ex.Response.StatusCode -in 200, 307)) { return $true }
+    }
+    Start-Sleep -Seconds 3
+  }
+  return $false
+}
+
+# ---------------------------------------------------------------------------
+# Look around. Changes nothing.
+# ---------------------------------------------------------------------------
+Write-Host @'
+
+     _____                         _         _
+    |__  /  ___   _ __   ___    __| |  ___  | |_
+      / /  / _ \ | '__| / _ \  / _` | / _ \ | __|
+     / /_ |  __/ | |   | (_) || (_| || (_) || |_
+    /____| \___| |_|    \___/  \__,_| \___/  \__|
+   Start with a dot.  ·  installer (Windows)
+'@
+
+Say "Checking this computer"
+if ($PSVersionTable.PSVersion.Major -lt 5) { Bad "PowerShell $($PSVersionTable.PSVersion) is too old. Use 5.1 or newer." }
+else { Ok "PowerShell $($PSVersionTable.PSVersion)" }
+if ($env:OS -ne "Windows_NT") { Bad "This script is for Windows. On Linux and macOS, use scripts/install.sh." }
+else { Ok "Windows $([Environment]::OSVersion.Version)" }
+
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($isAdmin) { Note "Running as Administrator. Not needed: Docker Desktop and the files belong to your user." }
+
+if (Has git) { Ok "git $((git --version) -replace 'git version ', '')" }
+else { Bad "No git. Install it: winget install --id Git.Git -e" }
+
+$DockerOk = $false
+if (-not (Has docker)) {
+  Bad "Docker is not installed. Install Docker Desktop (WSL 2 backend): winget install --id Docker.DockerDesktop -e"
+} else {
+  $dv = (docker version --format '{{.Server.Version}}' 2>$null)
+  if ($LASTEXITCODE -ne 0 -or -not $dv) {
+    Bad "Docker is installed but does not answer. Start Docker Desktop, and run again."
+  } else {
+    $cv = (docker compose version --short 2>$null) -replace '^v', ''
+    if (-not $cv) { Bad "Docker $dv has no Compose v2. Update Docker Desktop." }
+    elseif (-not (Get-VersionOk $cv "2.24.0")) { Bad "Docker Compose $cv is too old. Zerodot needs 2.24 or newer." }
+    else { Ok "Docker $dv, Compose $cv"; $DockerOk = $true }
+    $vmMb = [int64](docker info --format '{{.MemTotal}}' 2>$null) / 1MB
+    if ($vmMb -gt 0 -and $vmMb -lt 3500) { Note "The Docker VM has $([int]$vmMb) MB RAM. Zerodot needs about 4 GB (WSL: memory= in %UserProfile%\.wslconfig)." }
+  }
+}
+
+try {
+  $null = Invoke-WebRequest -Uri "https://github.com" -Method Head -UseBasicParsing -TimeoutSec 8
+  Ok "github.com can be reached"
+} catch { Bad "github.com cannot be reached." }
+
+$drive = (Get-Item $HOME).PSDrive
+$freeGb = [int]($drive.Free / 1GB)
+if ($freeGb -lt 4) { Bad "Disk: $freeGb GB free on $($drive.Name):. Need 8 GB or more." }
+elseif ($freeGb -lt 8) { Note "Disk: $freeGb GB free on $($drive.Name):. Docker images and data use about 6 GB." }
+else { Ok "Disk: $freeGb GB free on $($drive.Name):" }
+
+$IsInstall = (Test-Path (Join-Path $Dir ".env")) -and (Test-Path (Join-Path $Dir "docker-compose.yml"))
+if ($IsInstall) { Ok "Zerodot install found in $Dir" } else { Ok "No Zerodot install in $Dir" }
+
+if ($Check) {
+  Say "Result"
+  Write-Host "  $($script:Fails) problem(s), $($script:Warns) warning(s). Nothing was changed."
+  if ($script:Fails -gt 0) { exit 1 } else { exit 0 }
+}
+if ($script:Fails -gt 0) { Die "Fix the problems marked x above and run again." }
+
+# One run at a time: an open file that nobody else can open.
+$lockPath = Join-Path ([IO.Path]::GetTempPath()) "zerodot-install.lock"
+try { $lock = [IO.File]::Open($lockPath, "OpenOrCreate", "ReadWrite", "None") }
+catch { Die "Another run of install.ps1 is active. Wait for it to finish." }
+
+# ---------------------------------------------------------------------------
+# Choices
+# ---------------------------------------------------------------------------
+if ($IsInstall) {
+  $Action = "update"
+  $storedDomain = Get-State "DOMAIN"
+  if ($Domain -and $storedDomain -and $Domain -ne $storedDomain) { Die "This install uses $storedDomain. For $Domain, give another -Name or -Dir." }
+  $Domain = $storedDomain
+  $Scheme = Get-State "SCHEME"
+  if (-not $Scheme) { $Scheme = "http" }
+  if (-not $Proxy) { $Proxy = Get-State "PROXY" }
+  if (-not $Proxy) { $Proxy = "none" }
+} else {
+  if ($Update) { Die "-Update given but $Dir has no install." }
+  $Action = "new"
+  if (Test-Path $Dir) {
+    if (@(Get-ChildItem -Force $Dir).Count -gt 0) { Die "$Dir exists and is not empty." }
+  }
+  if ($Domain) {
+    $Domain = ($Domain.ToLower() -replace '^https?://', '' -replace '/.*$', '' -replace '\.$', '')
+    if ($Domain -notmatch '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z][a-z0-9-]*[a-z0-9]$') {
+      Die "'$Domain' is not a domain name. Example: zerodot.example.com"
+    }
+    $Scheme = "https"
+    if (-not $Proxy) {
+      $r = Ask "Proxy: c = Cloudflare Tunnel (no open ports), n = none (your own proxy)" "c"
+      $Proxy = if ($r -match '^[Nn]') { "none" } else { "cloudflared" }
+    }
+  } else {
+    # Only this computer: http://localhost:PORT. The port is picked below.
+    $Domain = "localhost"
+    $Scheme = "http"
+    if ($Proxy -eq "cloudflared") { Die "A Cloudflare Tunnel needs -Domain (a domain in your Cloudflare account)." }
+    $Proxy = "none"
+  }
+  if ($Name -notmatch '^[a-z][a-z0-9-]{0,30}$') { Die "Name '$Name' is not valid. Use lower-case letters, digits and '-'." }
+
+  # A Docker volume from an old install with the same folder name holds a database with another password.
+  $project = ((Split-Path $Dir -Leaf).ToLower() -replace '[^a-z0-9_-]', '')
+  $old = docker volume ls -q --filter "name=^${project}_postgres-data`$" 2>$null
+  if ($old) { Die "Docker volume ${project}_postgres-data is from an old install. Put the old .env in $Dir, or pick another -Name. To delete the old data: docker volume rm ${project}_postgres-data" }
+}
+
+Say "Plan"
+Write-Host "  Action:   $Action"
+Write-Host "  Folder:   $Dir"
+Write-Host "  Address:  $(if ($Domain -like 'localhost*') { 'this computer only (http://localhost)' } else { "${Scheme}://$Domain" })"
+Write-Host "  Proxy:    $Proxy"
+Write-Host "  Database: Postgres 17 container. Queue: Valkey 8 container."
+if (-not (Confirm-Step "Continue?")) { Write-Host "Stopped. Nothing was changed."; exit 0 }
+
+# ---------------------------------------------------------------------------
+# Code. core.autocrlf=false: the files go into Linux containers and need LF line endings.
+# ---------------------------------------------------------------------------
+Say "Getting the code in $Dir"
+if (Test-Path (Join-Path $Dir ".git")) {
+  $env:GIT_TERMINAL_PROMPT = "0"
+  Run git @("-C", $Dir, "pull", "--ff-only") "git pull failed in $Dir. Local changes or another branch? See: git -C $Dir status"
+} else {
+  $argv = @("clone", "-c", "core.autocrlf=false")
+  if ($Branch) { $argv += @("-b", $Branch) }
+  $argv += @($Repo, $Dir)
+  Run git $argv "Clone failed. Check the network and ZERODOT_REPO ($Repo)."
+}
+Set-Location $Dir
+
+# ---------------------------------------------------------------------------
+# Settings (.env). Existing values stay.
+# ---------------------------------------------------------------------------
+Say "Writing .env"
+$fresh = -not (Test-Path ".env")
+if ($fresh) { Write-Lines ".env" (Read-Lines ".env.example") }
+
+$Port = 0
+if ($env:ZERODOT_PORT) { $Port = [int]$env:ZERODOT_PORT }
+elseif (Get-State "PORT") { $Port = [int](Get-State "PORT") }
+else { $Port = Get-FreePort 3000 }
+if ($Domain -eq "localhost" -or $Domain -like "localhost:*") { $Domain = "localhost:$Port" }
+
+Set-EnvOnce "ZERODOT_SECRET_KEY" (New-Secret 32)
+Set-EnvOnce "BETTER_AUTH_SECRET" (New-Secret 32)
+Set-Env "ZERODOT_BASE_URL" "${Scheme}://$Domain"
+Set-Env "ZERODOT_TRUST_PROXY" "true"
+Set-EnvOnce "ZERODOT_BLOB_DIR" "/blobs"
+Set-EnvOnce "ZERODOT_VALKEY_PASSWORD" (New-Secret 24 -Hex)
+if ($fresh) { Set-EnvOnce "ZERODOT_DB_PASSWORD" (New-Secret 24 -Hex) } else { Set-EnvOnce "ZERODOT_DB_PASSWORD" "zerodot" }
+
+if ($Proxy -eq "cloudflared") {
+  $token = if ($env:ZERODOT_TUNNEL_TOKEN) { $env:ZERODOT_TUNNEL_TOKEN } else { Get-Env "ZERODOT_TUNNEL_TOKEN" }
+  if (-not $token) {
+    if ($Yes) { Die "Set ZERODOT_TUNNEL_TOKEN and run again." }
+    Write-Host "  Make a tunnel: Cloudflare dashboard > Zero Trust > Networks > Tunnels > Create a tunnel (cloudflared)."
+    Write-Host "  Copy the token from the install command (the long text after --token)."
+    $sec = Read-Host "Tunnel token" -AsSecureString
+    $token = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
+  }
+  if (-not $token) { Die "A Cloudflare Tunnel token is needed." }
+  Set-Env "ZERODOT_TUNNEL_TOKEN" $token
+}
+
+Write-Lines $StateFile @("MODE=docker", "NAME=$Name", "DOMAIN=$Domain", "SCHEME=$Scheme", "PROXY=$Proxy", "PG_MODE=docker", "RD_MODE=docker", "PORT=$Port")
+
+# The proxy listens on localhost only.
+$override = @(
+  "# Written by scripts/install.ps1. Run the script again to change it. Edits here are lost.",
+  "services:",
+  "  proxy:",
+  "    ports: !override",
+  "      - `"127.0.0.1:${Port}:3000`""
+)
+if ($Proxy -eq "cloudflared") {
+  $override += @(
+    "  cloudflared:",
+    "    image: cloudflare/cloudflared:latest",
+    "    command: [tunnel, --no-autoupdate, run]",
+    "    environment:",
+    "      TUNNEL_TOKEN: `${ZERODOT_TUNNEL_TOKEN:?set ZERODOT_TUNNEL_TOKEN}",
+    "    restart: unless-stopped",
+    "    depends_on: [proxy]"
+  )
+}
+Write-Lines "docker-compose.override.yml" $override
+
+# ---------------------------------------------------------------------------
+# Start
+# ---------------------------------------------------------------------------
+Say "Getting the images"
+docker compose pull --quiet
+if ($LASTEXITCODE -ne 0) {
+  Say "Pull failed. Building here (the first build takes about 10 minutes)"
+  Run docker @("compose", "build") "The build failed. See the messages above."
+}
+Say "Starting"
+Run docker @("compose", "up", "-d", "--remove-orphans") "docker compose up failed. See the messages above."
+
+if (-not (Wait-Http "http://127.0.0.1:$Port/")) {
+  docker compose ps
+  docker compose logs --tail 20 api
+  Die "The app did not start. See: cd $Dir; docker compose logs"
+}
+$lock.Close()
+Remove-Item $lockPath -ErrorAction SilentlyContinue
+
+Say "Done"
+Write-Host ""
+Write-Host "  Open:    ${Scheme}://$Domain"
+Write-Host "  Sign up first. The first user is the admin."
+Write-Host "  Then turn off public signup in System > Access."
+Write-Host ""
+Write-Host "  Save this key somewhere safe. If you lose it, saved credentials cannot be opened:"
+Write-Host "    ZERODOT_SECRET_KEY in $Dir\.env"
+Write-Host ""
+Write-Host "  Update later:  powershell -ExecutionPolicy Bypass -File $Dir\scripts\install.ps1 -Dir $Dir"
+Write-Host "  Manage:        cd $Dir; docker compose logs -f"
+Write-Host "  Back up:       cd $Dir; docker compose exec -T postgres pg_dump -U zerodot zerodot > zerodot.sql"
+if ($Proxy -eq "cloudflared") {
+  Write-Host ""
+  Write-Host "  Last step, in the Cloudflare dashboard:"
+  Write-Host "    Zero Trust > Networks > Tunnels > your tunnel > Public hostname > Add"
+  Write-Host "      Hostname:  $Domain"
+  Write-Host "      Service:   http://proxy:3000"
+}
+if ($Proxy -eq "none" -and $Domain -notlike "localhost*") {
+  Write-Host ""
+  Write-Host "  Send all traffic for $Domain to http://127.0.0.1:$Port (keep the Host header, no response buffering, HTTPS)."
+}
+Write-Host ""
+Write-Host "  Keep it running: start Docker Desktop at login. The containers start again with Docker."
+Write-Host ""
