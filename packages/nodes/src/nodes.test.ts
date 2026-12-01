@@ -619,7 +619,7 @@ describe("validateGraphNodes", () => {
     assert.deepEqual(problems, []);
   });
 
-  it("names expressions that cannot run, and accepts the n8n names", () => {
+  it("names expressions that cannot run, and accepts the compat names", () => {
     const problems = validateGraphNodes(
       graph([
         {
@@ -629,7 +629,7 @@ describe("validateGraphNodes", () => {
           config: {
             method: "GET",
             url: "{{ $json.url }}/{{ $('Start').item.json.id }}",
-            headers: { a: "{{ Math.random() }}", b: "{{ $now }}", c: "{{ quotes[0] }}" },
+            headers: { a: "{{ Math.random() }}", b: "{{ $secrets.key }}", c: "{{ quotes[0] }}" },
           },
         },
         {
@@ -640,9 +640,8 @@ describe("validateGraphNodes", () => {
         },
       ]),
     );
-    assert.equal(problems.length, 3, problems.join("\n"));
-    assert.ok(problems.some((p) => p.includes("config.headers.a") && p.includes("Function calls")));
-    assert.ok(problems.some((p) => p.includes("config.headers.b") && p.includes('"$now"')));
+    assert.equal(problems.length, 2, problems.join("\n"));
+    assert.ok(problems.some((p) => p.includes("config.headers.b") && p.includes('"$secrets"')));
     assert.ok(problems.some((p) => p.includes("config.headers.c") && p.includes('"quotes"')));
   });
 });

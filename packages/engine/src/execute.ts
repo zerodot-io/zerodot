@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { type BlobStore, containsBlobRef, hydrate } from "./blob";
 import {
+  BUDGET,
+  CustomData,
   credentialRefsUsed,
+  ExpressionBudget,
   ExpressionError,
+  NodeEntry,
   resolveConfig,
   StrictRecord,
   ToolInput,
@@ -132,6 +136,8 @@ export type ExecuteOptions = {
   variables?: Record<string, unknown>;
   env?: Record<string, string>;
   run?: { id: string; startedAt: string };
+  /** The workflow of the run, for `$workflow`. */
+  workflow?: { id: string; name: string; active: boolean };
   /**
    * Opens a credential. `by: "idOrName"` is for a `credentialExpression`: the text is an id or the
    * name of a credential of the project.
@@ -304,6 +310,10 @@ export async function executeGraph(options: ExecuteOptions): Promise<ExecuteResu
   const attempts = new Map<string, number>();
   /** `state` that stateful nodes returned. It lives in memory for one pass of the walk. */
   const nodeState = new Map<string, unknown>();
+  /** `$execution.customData`. It lives for one pass of the walk. */
+  const customData = new Map<string, string>();
+  /** The node that an input came from, by the id of the node that gets it. */
+  const previousOf = new Map<string, { name: string; outputIndex: number; runIndex: number }>();
 
   const target = options.target;
   const targetNode = target ? nodesById.get(target.nodeId) : undefined;
@@ -412,21 +422,43 @@ export async function executeGraph(options: ExecuteOptions): Promise<ExecuteResu
     }
   }
 
-  const scopeFor = (input: unknown): Record<string, unknown> => {
-    const byName: Record<string, { data: unknown }> = {};
+  const scopeFor = (input: unknown, node?: GraphNode): Record<string, unknown> => {
+    const byName: Record<string, NodeEntry> = {};
     for (const [id, output] of outputs) {
-      const node = nodesById.get(id);
-      if (node) byName[node.name] = { data: output.data };
+      const other = nodesById.get(id);
+      if (other) byName[other.name] = new NodeEntry(output.data, other.config);
     }
-    return {
-      $trigger: options.triggerInput,
-      $node: byName,
-      $input: input,
-      $vars: new StrictRecord("Variable", options.variables ?? {}),
-      $env: options.env ?? {},
-      $run: options.run ?? { id: "", startedAt: "" },
-      $resumeUrl: new StrictRecord("Resume URL", resumeUrls),
-    };
+    const resumeUrl = node ? (resumeUrls[node.name] ?? "") : "";
+    // One budget for all the expressions of this node attempt. A copy of the scope keeps it.
+    return Object.assign(
+      {
+        $trigger: options.triggerInput,
+        $node: byName,
+        $input: input,
+        $vars: new StrictRecord("Variable", options.variables ?? {}),
+        $env: options.env ?? {},
+        $run: options.run ?? { id: "", startedAt: "" },
+        $resumeUrl: new StrictRecord("Resume URL", resumeUrls),
+        $execution: {
+          id: options.run?.id ?? "",
+          mode: options.mode === "test" ? "test" : "production",
+          resumeUrl,
+          resumeFormUrl: "",
+          customData: new CustomData(customData),
+        },
+        $workflow: options.workflow ?? { id: "", name: "", active: false },
+        $prevNode: (node ? previousOf.get(node.id) : undefined) ?? {
+          name: "",
+          outputIndex: 0,
+          runIndex: 0,
+        },
+        $itemIndex: 0,
+        $runIndex: node ? Math.max((attempts.get(node.id) ?? 1) - 1, 0) : 0,
+        $nodeVersion: 1,
+        $parameter: node?.config ?? {},
+      },
+      { [BUDGET]: new ExpressionBudget() },
+    );
   };
 
   /** The config of a node with its expressions resolved and checked. */
@@ -434,27 +466,47 @@ export async function executeGraph(options: ExecuteOptions): Promise<ExecuteResu
     node: GraphNode,
     definition: NodeDefinition,
     scope: Record<string, unknown>,
+    onSecret?: (value: string) => void,
   ) => {
     const rawKeys = new Set(definition.rawConfigKeys ?? []);
     return definition.config.parse(
       Object.fromEntries(
         Object.entries(node.config).map(([key, value]) => [
           key,
-          rawKeys.has(key) ? value : resolveConfig(value, scope, `config.${key}`),
+          rawKeys.has(key) ? value : resolveConfig(value, scope, `config.${key}`, { onSecret }),
         ]),
       ),
     );
   };
 
   /** The `scope` that a node gets in its run context. */
-  const runScope = (scope: Record<string, unknown>, input: unknown) => ({
-    $trigger: options.triggerInput,
-    $node: scope.$node,
-    $input: input,
-    $vars: options.variables ?? {},
-    $run: scope.$run,
-    $resumeUrl: resumeUrls,
-  });
+  const runScope = (scope: Record<string, unknown>, input: unknown) => {
+    const execution = scope.$execution as Record<string, unknown>;
+    return Object.assign(
+      {
+        $trigger: options.triggerInput,
+        $node: scope.$node,
+        $input: input,
+        $vars: options.variables ?? {},
+        $run: scope.$run,
+        $resumeUrl: resumeUrls,
+        // `customData` stays for the nodes that read expressions. It has no JSON form, so the
+        // code node does not get it.
+        $execution: {
+          id: execution.id,
+          mode: execution.mode,
+          resumeUrl: execution.resumeUrl,
+          resumeFormUrl: execution.resumeFormUrl,
+          customData: execution.customData,
+        },
+        $workflow: scope.$workflow,
+        $prevNode: scope.$prevNode,
+        $runIndex: scope.$runIndex,
+        $nodeVersion: scope.$nodeVersion,
+      },
+      { [BUDGET]: (scope as Record<symbol, unknown>)[BUDGET] },
+    );
+  };
 
   /**
    * The config and the credential of a node, with `scope`. Adds the values of `$credentials`
@@ -513,11 +565,21 @@ export async function executeGraph(options: ExecuteOptions): Promise<ExecuteResu
       secrets.push(...added);
       configScope = { ...scope, $credentials: new StrictRecord("Credential", byName) };
     }
-    const config = configFor(node, definition, configScope);
+    // A text that an encoder made from a credential value is a secret too.
+    const onSecret = (value: string) => {
+      if (value.length < 4) return;
+      const forms = secretForms(value);
+      masked.push(...forms);
+      masked.sort((a, b) => b.length - a.length);
+      secrets.push(...forms);
+    };
+    const config = configFor(node, definition, configScope, onSecret);
     let credential: ResolvedCredential | null = null;
     if (node.credentialExpression || node.credentialId) {
       if (node.credentialExpression) {
-        const ref = resolveConfig(node.credentialExpression, scope, "credentialExpression");
+        const ref = resolveConfig(node.credentialExpression, scope, "credentialExpression", {
+          onSecret,
+        });
         if (typeof ref !== "string" || ref.trim() === "") {
           throw new Error("The credential expression must give the id or the name of a credential");
         }
@@ -957,7 +1019,7 @@ export async function executeGraph(options: ExecuteOptions): Promise<ExecuteResu
         try {
           await hydrateSaved();
           const fullInput = await hydrateValue(input);
-          const scope = scopeFor(fullInput);
+          const scope = scopeFor(fullInput, node);
           const rebuilt = await stateful.run({
             config: configFor(node, stateful, scope),
             input: fullInput,
@@ -1067,7 +1129,7 @@ export async function executeGraph(options: ExecuteOptions): Promise<ExecuteResu
         const hydrated = await hydrateValue(input);
         const fullInput =
           node.executeOnce && Array.isArray(hydrated) ? hydrated.slice(0, 1) : hydrated;
-        const scope = scopeFor(fullInput);
+        const scope = scopeFor(fullInput, node);
         const { config, credential } = await resolveNode(node, definition, scope, secrets, masked);
         const supplies = await suppliesFor(node, definition, scope, fullInput, {
           secrets,
@@ -1186,7 +1248,14 @@ export async function executeGraph(options: ExecuteOptions): Promise<ExecuteResu
     if (!output || failure || waiting) return;
     if (target?.kind === "only" || (target?.kind === "to" && node.id === target.nodeId)) return;
     const definition = registry.get(node.type);
-    for (const port of definition ? outputPortsOf(definition, node.config) : [output.port]) {
+    const ports = definition ? outputPortsOf(definition, node.config) : [output.port];
+    const cameFrom = (childId: string) =>
+      previousOf.set(childId, {
+        name: node.name,
+        outputIndex: Math.max(ports.indexOf(output.port), 0),
+        runIndex: Math.max((attempts.get(node.id) ?? 1) - 1, 0),
+      });
+    for (const port of ports) {
       if (port === output.port) continue;
       for (const child of children(node.id, port)) {
         if (target !== undefined && !pathIds.has(child)) continue;
@@ -1196,6 +1265,7 @@ export async function executeGraph(options: ExecuteOptions): Promise<ExecuteResu
         if (edge && isJoin(child)) {
           const joined = arrive(edge, null);
           const join = nodesById.get(child);
+          cameFrom(child);
           if (joined?.ready && join) await walk(join, joined.input);
           else if (joined) await markSkipped(child);
         } else {
@@ -1210,6 +1280,7 @@ export async function executeGraph(options: ExecuteOptions): Promise<ExecuteResu
       if (target?.kind === "to" && !pathIds.has(edge.to)) continue;
       const child = nodesById.get(edge.to);
       if (!child) continue;
+      cameFrom(edge.to);
       if (isJoin(edge.to)) {
         const joined = arrive(edge, { value: output.data });
         if (joined) await walk(child, joined.input);

@@ -12,12 +12,18 @@
     "test": "tsx --test src/*.test.ts"
   },
   "devDependencies": {
-    "@zerodot/config": "workspace:*",
+    "@types/jmespath": "0.15.2",
+    "@types/luxon": "3.7.6",
     "@types/node": "26.6.5",
+    "@zerodot/config": "workspace:*",
     "tsx": "4.23.15",
     "typescript": "7.0.2"
   },
   "dependencies": {
+    "@noble/hashes": "2.4.0",
+    "jmespath": "0.16.0",
+    "luxon": "3.7.2",
+    "re2js": "2.10.0",
     "zod": "4.6.7"
   }
 }

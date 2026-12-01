@@ -850,7 +850,19 @@ describe("executeGraph", () => {
     assert.deepEqual(events.find((e) => e.node.id === "r")?.output, {
       code: "return {{ $input.n }};",
       note: "n=5",
-      scopeKeys: ["$input", "$node", "$resumeUrl", "$run", "$trigger", "$vars"],
+      scopeKeys: [
+        "$execution",
+        "$input",
+        "$node",
+        "$nodeVersion",
+        "$prevNode",
+        "$resumeUrl",
+        "$run",
+        "$runIndex",
+        "$trigger",
+        "$vars",
+        "$workflow",
+      ],
       hasSandbox: true,
     });
   });
