@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { Delete02Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
-import { authClient } from "@zerodot/auth/client";
+import { authClient, MIN_PASSWORD_LENGTH } from "@zerodot/auth/client";
 import { Button, Field, FieldGroup, FieldLabel, Input, Skeleton, toast } from "@zerodot/ui";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { m } from "../lib/i18n";
@@ -136,7 +136,7 @@ export function PasswordForm() {
             name="newPassword"
             type="password"
             autoComplete="new-password"
-            minLength={8}
+            minLength={MIN_PASSWORD_LENGTH}
             required
           />
         </Field>

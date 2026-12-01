@@ -1,5 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # One origin for the browser. The API app serves the paths below. The web app serves the rest.
+{
+	servers {
+		# The proxy in front of this one sets X-Forwarded-For. Trust it from private addresses only.
+		trusted_proxies static private_ranges
+	}
+}
+
 :3000 {
 	@api path /api/v1/* /api/auth/* /api/p/* /hooks/* /hooks-test/* /resume/* /mcp /mcp/* /oauth2/*
 	handle @api {

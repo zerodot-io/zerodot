@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { AccountForm, PasskeyList, PasswordForm } from "../components/auth-settings";
+import { TwoFactorSettings } from "../components/two-factor";
 import { m } from "../lib/i18n";
 import { getHomeFn } from "../server/fns";
 
@@ -46,6 +47,9 @@ function Account() {
       </Section>
       <Section title={m.sys_password()}>
         <PasswordForm />
+      </Section>
+      <Section title={m.twofa_title()}>
+        <TwoFactorSettings />
       </Section>
       <Section title={m.sys_passkeys()}>
         <PasskeyList />

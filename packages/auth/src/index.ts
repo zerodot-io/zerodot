@@ -10,7 +10,8 @@ import {
 import { type BetterAuthPlugin, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError } from "better-auth/api";
-import { organization } from "better-auth/plugins";
+import { organization, twoFactor } from "better-auth/plugins";
+import { MIN_PASSWORD_LENGTH } from "./constants";
 
 export type AuthOptions = {
   db: Db;
@@ -22,6 +23,18 @@ export type AuthOptions = {
   signupDisabled?: boolean | (() => boolean | Promise<boolean>);
   /** Emails (lower case) that may sign up when signup is off: the instance admins. */
   signupAllowEmails?: string[];
+  /** Counters for the rate limit. Share them between processes (Valkey). Default: memory of this process. */
+  rateLimitStorage?: {
+    consume: (
+      key: string,
+      rule: { window: number; max: number },
+    ) => Promise<{ allowed: boolean; retryAfter: number | null }>;
+  };
+  /**
+   * The header that holds the client address for the rate limit. The server must set it on every
+   * request and drop any value that the caller sent. Without it, the limit uses `X-Forwarded-For`.
+   */
+  clientIpHeader?: string;
   /** Framework plugins (cookie handling). Must be last. */
   extraPlugins?: BetterAuthPlugin[];
 };
@@ -43,13 +56,26 @@ export function createAuth({
   signupDisabled = false,
   signupAllowEmails = [],
   extraPlugins = [],
+  rateLimitStorage,
+  clientIpHeader,
 }: AuthOptions) {
   const auth = betterAuth({
     baseURL,
     secret,
     trustedOrigins,
     database: drizzleAdapter(db, { provider: "pg", schema }),
-    emailAndPassword: { enabled: true, requireEmailVerification: false },
+    emailAndPassword: {
+      enabled: true,
+      requireEmailVerification: false,
+      minPasswordLength: MIN_PASSWORD_LENGTH,
+    },
+    // Sign-in, sign-up and password change allow 3 calls per 10 s for each IP. The 2FA routes
+    // allow 3 per 10 s too. Turned on in every mode but development.
+    rateLimit: {
+      enabled: process.env.NODE_ENV !== "development",
+      ...(rateLimitStorage ? { customStorage: rateLimitStorage } : {}),
+    },
+    ...(clientIpHeader ? { advanced: { ipAddress: { ipAddressHeaders: [clientIpHeader] } } } : {}),
     // Emails are not verified, so a change takes effect at once.
     user: {
       changeEmail: { enabled: true, updateEmailWithoutVerification: true },
@@ -99,6 +125,9 @@ export function createAuth({
       }),
       // Only a signed-in user can add a passkey, so passkeys do not go around the signup switch.
       passkey({ rpID: new URL(baseURL).hostname, rpName: "zerodot", origin: baseURL }),
+      // Authenticator app (TOTP) and backup codes. The secret and the codes are encrypted at rest.
+      // After 10 wrong codes in a row the account is locked for 15 minutes (plugin default).
+      twoFactor({ issuer: "zerodot" }),
       ...extraPlugins,
     ],
   });

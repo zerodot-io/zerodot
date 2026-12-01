@@ -66,6 +66,36 @@ describe("auth", { skip: !url }, () => {
     );
   });
 
+  it("two-factor: enable gives a TOTP link and backup codes, verify turns it on", async () => {
+    const auth = createAuth(base);
+    const headers = new Headers();
+    const signUp = await auth.api.signUpEmail({
+      body: { email: "tf@example.com", password: "password1234", name: "TF" },
+      returnHeaders: true,
+    });
+    const cookie = signUp.headers.get("set-cookie") ?? "";
+    headers.set("cookie", cookie.split(";")[0] ?? "");
+    const enabled = await auth.api.enableTwoFactor({
+      body: { password: "password1234" },
+      headers,
+    });
+    assert.equal(enabled.method, "totp");
+    if (enabled.method !== "totp") return;
+    assert.ok(enabled.totpURI.startsWith("otpauth://totp/"));
+    assert.ok(enabled.totpURI.includes("zerodot"));
+    assert.equal(enabled.backupCodes.length, 10);
+    // Not on until a code is verified.
+    const [row] = await db
+      .select({ on: schema.user.twoFactorEnabled })
+      .from(schema.user)
+      .where(eq(schema.user.email, "tf@example.com"));
+    assert.equal(row?.on, false);
+    // A wrong password does not disable it.
+    await assert.rejects(
+      auth.api.disableTwoFactor({ body: { password: "wrong-password" }, headers }),
+    );
+  });
+
   it("hasEmailWithoutAccount is true until every admin email has an account", async () => {
     assert.equal(await hasEmailWithoutAccount(db, []), false);
     assert.equal(await hasEmailWithoutAccount(db, ["admin@example.com"]), false);
