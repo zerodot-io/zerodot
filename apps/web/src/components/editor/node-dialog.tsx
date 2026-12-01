@@ -3,6 +3,7 @@
 import {
   Alert02Icon,
   ArrowDown01Icon,
+  Copy01Icon,
   FlashIcon,
   Loading03Icon,
   Login03Icon,
@@ -12,6 +13,7 @@ import {
   PlusSignIcon,
   TextIcon,
   ThirdBracketIcon,
+  Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
@@ -41,6 +43,7 @@ import {
   Switch,
   Textarea,
   Tooltip,
+  toast,
   useIsMobile,
 } from "@zerodot/ui";
 import {
@@ -343,6 +346,39 @@ function Settings({
   );
 }
 
+/** Copies a URL. A toast tells the result, and the icon shows a tick for a short time. */
+function CopyUrlButton({ url }: { url: string }) {
+  const [copied, setCopied] = useState(false);
+  const tick = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(tick.current), []);
+  const copy = async () => {
+    try {
+      if (!navigator.clipboard) throw new Error("Clipboard is not available");
+      await navigator.clipboard.writeText(url);
+    } catch {
+      toast.error(m.output_copy_failed());
+      return;
+    }
+    toast.success(m.common_copied());
+    setCopied(true);
+    clearTimeout(tick.current);
+    tick.current = setTimeout(() => setCopied(false), 1500);
+  };
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      aria-label={m.common_copy()}
+      title={m.common_copy()}
+      className="-my-1 shrink-0"
+      onClick={() => void copy()}
+    >
+      <HugeiconsIcon icon={copied ? Tick02Icon : Copy01Icon} className="size-3.5" />
+    </Button>
+  );
+}
+
 /** The two URLs of a webhook trigger. Same token. The test URL needs no publish. */
 function WebhookUrls({
   testUrl,
@@ -394,7 +430,8 @@ function WebhookUrls({
             <span className="mt-0.5 rounded bg-muted px-1.5 font-medium text-muted-foreground text-xs">
               {method}
             </span>
-            <code className="break-all text-xs">{url}</code>
+            <code className="min-w-0 flex-1 break-all text-xs">{url}</code>
+            <CopyUrlButton key={url} url={url} />
           </div>
           {which === "production" && productionUrl !== url && (
             <p className="text-muted-foreground">
@@ -763,7 +800,12 @@ export const NodeDialog = memo(function NodeDialog({
                     {m.editor_run_to_here()}
                   </Button>
                 )}
-                {!isSupply && !readOnly && (
+                {!isSupply && !readOnly && isTrigger && listening && (
+                  <Button size="xs" variant="outline" className="ml-auto" onClick={onStopListen}>
+                    {m.editor_stop_listening()}
+                  </Button>
+                )}
+                {!isSupply && !readOnly && !(isTrigger && listening) && (
                   <Button
                     size="xs"
                     className={!isTrigger && onRunToHere ? undefined : "ml-auto"}
@@ -825,9 +867,10 @@ export const NodeDialog = memo(function NodeDialog({
                       {testUrl && !serviceHint && (
                         <>
                           <p>{m.editor_send_request_to()}</p>
-                          <code className="max-w-full break-all rounded-md bg-card p-2 text-xs">
-                            {testUrl}
-                          </code>
+                          <div className="flex max-w-full items-start gap-1 rounded-md bg-card p-2">
+                            <code className="min-w-0 break-all text-xs">{testUrl}</code>
+                            <CopyUrlButton url={testUrl} />
+                          </div>
                         </>
                       )}
                       <Button variant="outline" onClick={onStopListen}>
@@ -934,17 +977,6 @@ export const NodeDialog = memo(function NodeDialog({
                   ))}
                   {graphNode.type === HTTP_NODE && !readOnly && tab === "parameters" && (
                     <CurlImportButton onClick={() => setCurlOpen(true)} />
-                  )}
-                  {isTrigger && testUrl && !readOnly && (
-                    <Button
-                      size="sm"
-                      variant={listening ? "outline" : "default"}
-                      className="ml-auto"
-                      disabled={busy}
-                      onClick={listening ? onStopListen : onListen}
-                    >
-                      {listening ? m.editor_stop_listening() : m.editor_listen_test_event()}
-                    </Button>
                   )}
                 </div>
                 <ReadOnlyContext.Provider value={readOnly}>

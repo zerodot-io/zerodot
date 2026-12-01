@@ -1640,6 +1640,12 @@ export function Editor({
 
   function executeStep(node: ZerodotFlowNode | null = selected) {
     if (!node) return;
+    // A Webhook or an app trigger has no input to run on. It waits for an event at its test URL.
+    const type = node.data.graphNode.type;
+    if (isWebhookType(type) || hasServiceTest(type)) {
+      if (listeningId !== node.id) void listenForTestEvent(node.id);
+      return;
+    }
     const input = inputFor(node);
     if (input === undefined) {
       setMessage(m.editor_no_input());
@@ -1672,9 +1678,12 @@ export function Editor({
     const target = nodesRef.current.find((n) => n.id === nodeId)?.data.graphNode;
     const config = target?.config;
     const nodeType = target?.type;
-    if (!nodeId || !config) return;
+    if (!nodeId || !config || listenPending.current) return;
     setMessage(null);
+    listenPending.current = true;
     try {
+      // One listen at a time. The server keeps the old one open until it times out.
+      if (listeningId && listeningId !== nodeId) await stopListening();
       await listenForTestEventFn({
         data: {
           projectSlug,
@@ -1700,9 +1709,13 @@ export function Editor({
       loadTestUrl(nodeId, typeof config.path === "string" ? config.path : undefined);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : m.editor_listen_failed(), "error");
+    } finally {
+      listenPending.current = false;
     }
   }
 
+  /** True while a listen request is open. A second click does not send a second one. */
+  const listenPending = useRef(false);
   const listenWholeRef = useRef(false);
   const gotTestEventRef = useRef<(nodeId: string, event: unknown) => void | Promise<void>>(
     () => {},
