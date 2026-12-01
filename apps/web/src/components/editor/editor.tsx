@@ -2567,7 +2567,11 @@ export function Editor({
                   render={
                     <Button
                       size="icon"
-                      className="rounded-l-none border-l border-primary-foreground/20"
+                      variant={hasChanges ? "default" : "secondary"}
+                      className={cn(
+                        "rounded-l-none border-l",
+                        hasChanges ? "border-primary-foreground/20" : "border-border",
+                      )}
                     />
                   }
                   aria-label={m.editor_more()}
