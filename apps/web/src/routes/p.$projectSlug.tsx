@@ -265,6 +265,13 @@ function ProjectLayout() {
       icon: <HugeiconsIcon icon={PlusSignIcon} className="size-4" />,
       run: () => setNewProject(true),
     },
+    {
+      id: "account",
+      group: m.palette_group_actions(),
+      label: m.nav_account(),
+      icon: <HugeiconsIcon icon={UserCircleIcon} className="size-4" />,
+      run: () => navigate({ to: "/account" }),
+    },
     ...(instanceAdmin
       ? [
           {
@@ -421,6 +428,10 @@ function ProjectLayout() {
                   {m.nav_send_feedback()}
                 </button>
               )}
+              <Link to="/account" onClick={() => setNavOpen(false)} className={sheetButton}>
+                <HugeiconsIcon icon={UserCircleIcon} className="size-4" />
+                {m.nav_account()}
+              </Link>
               {instanceAdmin && (
                 <Link to="/system" onClick={() => setNavOpen(false)} className={sheetButton}>
                   <HugeiconsIcon icon={ServerStack01Icon} className="size-4" />
@@ -588,6 +599,10 @@ function ProjectLayout() {
                   {m.nav_send_feedback()}
                 </DropdownMenuItem>
               )}
+              <DropdownMenuItem onClick={() => navigate({ to: "/account" })}>
+                <HugeiconsIcon icon={UserCircleIcon} className="size-4" />
+                {m.nav_account()}
+              </DropdownMenuItem>
               {instanceAdmin && (
                 <DropdownMenuItem onClick={() => navigate({ to: "/system" })}>
                   <HugeiconsIcon icon={ServerStack01Icon} className="size-4" />
