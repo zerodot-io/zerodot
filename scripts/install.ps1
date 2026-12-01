@@ -42,7 +42,9 @@ param(
   [string[]]$Set = @(),
   [string]$EnvFile = "",
   # Stop and remove the containers. The data and the folder stay.
-  [switch]$Uninstall
+  [switch]$Uninstall,
+  # With -Uninstall: also remove the data volumes and the folder. A copy of .env stays in $HOME.
+  [switch]$Purge
 )
 
 Set-StrictMode -Version 3.0
@@ -285,15 +287,32 @@ catch { Die "Another run of install.ps1 is active. Wait for it to finish." }
 if ($Uninstall) {
   if (-not $IsInstall) { Die "-Uninstall given but $Dir has no install." }
   Say "Uninstall $Dir"
-  Write-Host "  This stops Zerodot and removes its containers. The folder, .env and the data volumes stay."
+  if ($Purge) {
+    Write-Host "  This stops Zerodot and removes its containers, its data volumes and the folder. Cannot be undone."
+    Write-Host "  All workflows, runs, credentials and files of this instance are lost. A copy of .env stays in your home folder."
+  } else {
+    Write-Host "  This stops Zerodot and removes its containers. The folder, .env and the data volumes stay."
+  }
   if (-not $Yes) {
     $r = Read-Host "Type the name of the folder ($(Split-Path $Dir -Leaf)) to continue"
     if ($r -ne (Split-Path $Dir -Leaf)) { Write-Host "Stopped. Nothing was changed."; exit 0 }
   }
   Set-Location $Dir
+  if ($Purge) {
+    Run docker @("compose", "down", "--volumes", "--remove-orphans") "docker compose down failed in $Dir."
+    $saved = Join-Path $HOME ("$(Split-Path $Dir -Leaf).env.removed-" + (Get-Date -Format "yyyyMMddHHmmss"))
+    Copy-Item (Join-Path $Dir ".env") $saved
+    Set-Location $HOME
+    Remove-Item -Recurse -Force $Dir
+    Say "Done. $Dir is removed."
+    Write-Host "  Copy of .env: $saved"
+    if ($Proxy -eq "cloudflared" -or (Get-State "PROXY") -eq "cloudflared") { Write-Host "  Remove the public hostname from your tunnel in Cloudflare." }
+    exit 0
+  }
   Run docker @("compose", "down", "--remove-orphans") "docker compose down failed in $Dir."
   $p = Get-Project $Dir
   Say "Done. To remove the rest (this cannot be undone):"
+  Write-Host "  Run the script again with -Uninstall -Purge, or do it by hand."
   Write-Host "  First keep a copy of $Dir\.env: it holds the key of the saved credentials."
   Write-Host "  Data:    docker volume rm ${p}_postgres-data ${p}_valkey-data ${p}_blob-data ${p}_node-packages"
   Write-Host "  Folder:  Remove-Item -Recurse -Force $Dir"

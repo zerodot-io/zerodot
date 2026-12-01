@@ -49,6 +49,7 @@ case "$(uname -s)" in
         --set) sets+="${2:-}"$'\n'; shift ;;
         --env-file) [[ -r "${2:-}" ]] || { echo "error: cannot read ${2:-}." >&2; exit 1; }; sets="$(cat "$2")"$'\n'"$sets"; shift ;;
         --uninstall) args+=(-Uninstall) ;;
+        --purge) args+=(-Purge) ;;
         -*) echo "error: $1 is not available on Windows. See: install.ps1 (Docker mode, localhost or Cloudflare Tunnel)." >&2; exit 1 ;;
         *) args+=(-Domain "$1") ;;
       esac
@@ -116,6 +117,7 @@ BACKUP_DIR_ARG=""
 BACKUP_KEEP_ARG=""
 AUTO_UPDATE_ARG="" # daily | weekly | off
 UNINSTALL=0
+PURGE=""           # with --uninstall: 1 = also remove the data and the folder
 SETUP=""           # recommended | advanced. A new install asks.
 AUTO=0             # 1: the questions take their default answer (recommended setup)
 ENV_SETS=()        # KEY=VALUE for .env, from the options. The last one for a key wins.
@@ -206,6 +208,8 @@ Maintenance:
   --acme-email EMAIL      Email for Let's Encrypt (--proxy nginx). Same as CERTBOT_EMAIL.
   --uninstall             Stop and remove the services of an install. Keeps the folder, the data
                           and the proxy site, and prints how to remove them.
+  --purge                 With --uninstall: also remove the database, the files and the folder.
+                          A copy of .env stays in your home folder. Cannot be undone.
 
 Options that you do not give again keep their value on an update.
 
@@ -317,6 +321,7 @@ while (($#)); do
     --auto-update) opt_when "$1" "${2:-}"; AUTO_UPDATE_ARG="$2"; shift ;;
     --acme-email) opt_value "$1" "${2:-}"; CERTBOT_EMAIL="$2"; shift ;;
     --uninstall) UNINSTALL=1 ;;
+    --purge) PURGE=1 ;;
     --recommended) SETUP=recommended ;;
     --advanced) SETUP=advanced ;;
     -y | --yes) YES=1 ;;
@@ -340,6 +345,7 @@ fi
 [[ -z "$DATA_DIR_ARG" || "$DATA_DIR_ARG" == /* ]] || opt_fail "--data-dir must be a full path (starts with /)."
 [[ -z "$BACKUP_DIR_ARG" || "$BACKUP_DIR_ARG" == /* ]] || opt_fail "--backup-dir must be a full path (starts with /)."
 ((UNINSTALL == 0 || CHECK == 0)) || opt_fail "Give --uninstall or --check, not both."
+[[ -z "$PURGE" ]] || ((UNINSTALL)) || opt_fail "--purge goes with --uninstall."
 
 # ---------------------------------------------------------------------------
 # Output
@@ -1385,47 +1391,107 @@ setup_jobs() {
 
 # --uninstall: stop and remove the services. The data, the folder and the proxy site stay.
 uninstall_instance() {
-  local proxy="$1" dbname="${NAME//-/_}" project
+  local proxy="$1" dbname="${NAME//-/_}" project data_dir backup_dir url saved conf pg_mode rd_mode
+  is_zerodot_dir "$DIR" || die "$DIR does not look like a Zerodot install. Nothing was changed."
+  project=$(compose_project "$DIR")
+  pg_mode=$(state_get "$DIR" PG_MODE); pg_mode="${pg_mode:-docker}"
+  rd_mode=$(state_get "$DIR" RD_MODE); rd_mode="${rd_mode:-docker}"
+  data_dir=$(state_get "$DIR" DATA_DIR)
+  backup_dir=""
+  [[ ! "$(state_get "$DIR" BACKUP)" =~ ^(daily|weekly)$ ]] || backup_dir=$(state_get "$DIR" BACKUP_DIR)
+  url=$(grep -m1 '^DATABASE_URL=' "$DIR/.env" 2>/dev/null | cut -d= -f2- || true)
   say "Uninstall ${NAME}: $DIR ($DOMAIN, $MODE)"
-  cat <<EOM
+  if [[ -z "$PURGE" ]]; then
+    choose "Uninstall" "What do you want to remove?" keep \
+      keep "The services only. Keep the data and the folder, to install again later" \
+      all "Everything: services, database, files and the folder. Cannot be undone"
+    if [[ "$REPLY" == all ]]; then PURGE=1; else PURGE=0; fi
+  fi
+  if ((PURGE)); then
+    cat <<EOM
+  This stops Zerodot and removes its services$([[ $MODE == docker ]] && echo ", containers and volumes"), the timers,
+  $([[ $MODE == native ]] && echo "the files in /var/lib/${NAME}, the user ${NAME}, ")the folder $DIR${data_dir:+ and $data_dir}.
+  All workflows, runs, credentials and files of this instance are lost. A copy of .env stays in your home folder.
+EOM
+  else
+    cat <<EOM
   This stops Zerodot and removes its services$([[ $MODE == docker ]] && echo " (containers)"), backup and update timers.
   It keeps the folder, .env, the database, the files and the proxy site.
 EOM
+  fi
   if ((YES == 0)) && have_tty; then
     ask "Type the name of the instance (${NAME}) to continue: " ""
     [[ "$REPLY" == "$NAME" ]] || { echo "Stopped. Nothing was changed."; exit 0; }
   fi
   remove_job backup
   remove_job update
+  if ((IS_MAC)); then rm -f "$HOME/.zerodot/${NAME}-backup.sh"; else rm -f "/usr/local/sbin/${NAME}-backup"; fi
   if [[ "$MODE" == docker ]]; then
-    project=$(compose_project "$DIR")
-    (cd "$DIR" && docker compose down --remove-orphans) || die "docker compose down failed in $DIR."
-    changed "Removed the containers of ${NAME} (the volumes stay)"
+    if ((PURGE)); then
+      (cd "$DIR" && docker compose down --volumes --remove-orphans) || die "docker compose down failed in $DIR."
+      changed "Removed the containers and the volumes of ${NAME}"
+    else
+      (cd "$DIR" && docker compose down --remove-orphans) || die "docker compose down failed in $DIR."
+      changed "Removed the containers of ${NAME} (the volumes stay)"
+    fi
   else
     systemctl disable --now "${NAME}-web" "${NAME}-api" "${NAME}-worker" "${NAME}-sandbox" >/dev/null 2>&1 || true
     rm -f "/etc/systemd/system/${NAME}-"{web,api,worker,sandbox}.service
     systemctl daemon-reload
     changed "Removed the services ${NAME}-web, -api, -worker and -sandbox"
   fi
-  say "Done. To remove the rest (this cannot be undone):"
-  echo "  First keep a copy of $DIR/.env: it holds the key of the saved credentials."
-  if [[ "$MODE" == docker ]]; then
-    echo "  Data:    docker volume rm ${project}_postgres-data ${project}_valkey-data ${project}_blob-data ${project}_node-packages"
+
+  if ((PURGE == 0)); then
+    say "Done. To remove the rest (this cannot be undone):"
+    echo "  Run the script again with --uninstall --purge, or do it by hand."
+    echo "  First keep a copy of $DIR/.env: it holds the key of the saved credentials."
+    if [[ "$MODE" == docker ]]; then
+      echo "  Data:    docker volume rm ${project}_postgres-data ${project}_valkey-data ${project}_blob-data ${project}_node-packages"
+    else
+      echo "  Data:    runuser -u postgres -- dropdb ${dbname} && runuser -u postgres -- dropuser ${dbname}"
+      echo "           rm -rf /var/lib/${NAME} && userdel ${NAME}"
+    fi
+    [[ -z "$data_dir" ]] || echo "           rm -rf $data_dir"
+    echo "  Folder:  rm -rf $DIR"
   else
-    echo "  Data:    runuser -u postgres -- dropdb ${dbname} && runuser -u postgres -- dropuser ${dbname}"
-    echo "           rm -rf /var/lib/${NAME} && userdel ${NAME}"
+    # The key of the saved credentials: keep a copy, in case the database has a backup somewhere.
+    saved="$HOME/${NAME}.env.removed-$(date +%Y%m%d%H%M%S)"
+    (umask 077 && cp "$DIR/.env" "$saved") && ok "Copy of .env: $saved"
+    # A database that the script made on this server: a user and a database named after the instance.
+    if [[ "$url" =~ ^postgres(ql)?://${dbname}:[^@]*@(127\.0\.0\.1|localhost|host\.docker\.internal):[0-9]+/${dbname}(\?|$) ]] && ((IS_MAC == 0)); then
+      if runuser -u postgres -- dropdb --if-exists "$dbname" && runuser -u postgres -- dropuser --if-exists "$dbname"; then
+        changed "Postgres: removed the database and the user ${dbname}"
+      else
+        note "Cannot remove the Postgres database ${dbname}. Remove it by hand: dropdb ${dbname}; dropuser ${dbname}"
+      fi
+    elif [[ "$MODE" == native || "$pg_mode" != docker ]]; then
+      note "The database is not one that the script made. It stays: ${url%%@*}@..."
+    fi
+    if [[ "$MODE" == native ]]; then
+      rm -rf "/var/lib/${NAME}"
+      id "$NAME" >/dev/null 2>&1 && userdel "$NAME" 2>/dev/null && changed "Removed the system user ${NAME}"
+    fi
+    [[ -z "$data_dir" ]] || { rm -rf "$data_dir"; changed "Removed $data_dir"; }
+    # An nginx site that the script wrote. A site edited by certbot still has the first line.
+    for conf in "/etc/nginx/sites-available/${NAME}.conf" "/etc/nginx/conf.d/${NAME}.conf"; do
+      if [[ -f "$conf" ]] && head -1 "$conf" | grep -q "^# Written by Zerodot install.sh (${NAME})"; then
+        rm -f "$conf" "/etc/nginx/sites-enabled/${NAME}.conf"
+        changed "nginx: removed the site $conf"
+        nginx -t >/dev/null 2>&1 && systemctl reload nginx 2>/dev/null || note "nginx -t fails after the site was removed. Look at nginx."
+      fi
+    done
+    rm -rf "$DIR"
+    changed "Removed $DIR"
+    say "Done. ${NAME} is removed."
+    [[ "$MODE" == docker && "$rd_mode" == docker ]] || echo "  Valkey/Redis outside Docker: the keys of ${NAME} stay in its database."
   fi
-  [[ -z "$(state_get "$DIR" DATA_DIR)" ]] || echo "           rm -rf $(state_get "$DIR" DATA_DIR)"
-  echo "  Folder:  rm -rf $DIR"
   case "$proxy" in
     caddy) echo "  Proxy:   remove the ${DOMAIN} block from $CADDYFILE, then reload Caddy" ;;
-    nginx) echo "  Proxy:   rm /etc/nginx/sites-*/${NAME}.conf /etc/nginx/conf.d/${NAME}.conf, then: systemctl reload nginx" ;;
+    nginx) ((PURGE)) || echo "  Proxy:   rm /etc/nginx/sites-*/${NAME}.conf /etc/nginx/conf.d/${NAME}.conf, then: systemctl reload nginx" ;;
     cloudflared) echo "  Proxy:   remove the public hostname ${DOMAIN} from your tunnel in Cloudflare" ;;
   esac
-  if [[ "$(state_get "$DIR" BACKUP)" =~ ^(daily|weekly)$ ]]; then
-    echo "  Backups: $(state_get "$DIR" BACKUP_DIR) (keep them, or remove by hand)"
-  fi
-  echo "  To install again: bash $DIR/scripts/install.sh ${DOMAIN}"
+  [[ -z "$backup_dir" ]] || echo "  Backups: $backup_dir (kept. Remove by hand when you do not need them.)"
+  ((PURGE)) || echo "  To install again: bash $DIR/scripts/install.sh ${DOMAIN}"
 }
 
 # The questions of "More settings". Each answer is like the option of the same name.
@@ -1470,14 +1536,16 @@ if ((${#INSTALLS[@]} > 0)); then
     elif ((TUI)); then
       tui_menu "Zerodot is already installed" "Found ${#INSTALLS[@]} install(s) on this server.\nWhat do you want to do?" \
         u "Update an install that exists" \
-        n "Set up another instance on this server"
-      case "$REPLY" in u) ACTION=update ;; *) ACTION=new ;; esac
+        n "Set up another instance on this server" \
+        r "Uninstall an install"
+      case "$REPLY" in u) ACTION=update ;; r) ACTION=update; UNINSTALL=1 ;; *) ACTION=new ;; esac
     else
-      printf '\nWhat do you want to do?\n  u) Update an install that exists\n  n) Set up another instance on this server\n  q) Quit\n'
-      ask "Choose [u/n/q]: " "u"
+      printf '\nWhat do you want to do?\n  u) Update an install that exists\n  n) Set up another instance on this server\n  r) Uninstall an install\n  q) Quit\n'
+      ask "Choose [u/n/r/q]: " "u"
       case "$REPLY" in
         [Uu]*) ACTION=update ;;
         [Nn]*) ACTION=new ;;
+        [Rr]*) ACTION=update; UNINSTALL=1 ;;
         *) echo "Stopped. Nothing was changed."; exit 0 ;;
       esac
     fi
@@ -1486,7 +1554,7 @@ if ((${#INSTALLS[@]} > 0)); then
     if ((${#INSTALLS[@]} == 1)); then
       TARGET="${INSTALLS[0]}"
     elif ((YES)) || ! have_tty; then
-      die "More than one install found. Give the domain of the one to update, for example: install.sh zerodot.example.com"
+      die "More than one install found. Give the domain of the one to $( ((UNINSTALL)) && echo uninstall || echo update), for example: install.sh zerodot.example.com"
     else
       if ((TUI)); then
         items=()
@@ -1495,9 +1563,10 @@ if ((${#INSTALLS[@]} > 0)); then
           items+=("$i" "$d  $(state_get "$d" DOMAIN)  $(state_get "$d" MODE)  $(install_status "$d")")
           i=$((i + 1))
         done
-        tui_menu "Update which install?" "Pick the install to update." "${items[@]}"
+        if ((UNINSTALL)); then tui_menu "Uninstall which install?" "Pick the install to uninstall." "${items[@]}"
+        else tui_menu "Update which install?" "Pick the install to update." "${items[@]}"; fi
       else
-        ask "Which one? [1-${#INSTALLS[@]}]: " "1"
+        ask "Which install do you want to $( ((UNINSTALL)) && echo uninstall || echo update)? [1-${#INSTALLS[@]}]: " "$( ((UNINSTALL)) || echo 1)"
       fi
       [[ "$REPLY" =~ ^[0-9]+$ ]] && ((REPLY >= 1 && REPLY <= ${#INSTALLS[@]})) || die "Not a valid choice."
       TARGET="${INSTALLS[$((REPLY - 1))]}"
