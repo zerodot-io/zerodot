@@ -59,6 +59,7 @@ import {
 } from "@zerodot/ui";
 import "@xyflow/react/dist/style.css";
 import {
+  ArrowDown01Icon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
   CheckListIcon,
@@ -70,7 +71,6 @@ import {
   FullScreenIcon,
   MagicWand01Icon,
   MinusSignIcon,
-  MoreVerticalIcon,
   PlayIcon,
   PlusSignIcon,
   Rocket01Icon,
@@ -2293,65 +2293,6 @@ export function Editor({
           </span>
         </span>
         <div className="ml-auto flex items-center gap-2">
-          <DropdownMenu>
-            <Tooltip label={m.editor_more()} side="bottom">
-              <DropdownMenuTrigger render={<Button variant="ghost" size="icon" />}>
-                <HugeiconsIcon icon={MoreVerticalIcon} />
-              </DropdownMenuTrigger>
-            </Tooltip>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem
-                onClick={() => {
-                  setSettingsOpen(false);
-                  setHistoryOpen(false);
-                  setRunsOpen(true);
-                }}
-              >
-                <HugeiconsIcon icon={CheckListIcon} />
-                {m.editor_runs()}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => {
-                  setSettingsOpen(false);
-                  setRunsOpen(false);
-                  setHistoryOpen(true);
-                }}
-              >
-                <HugeiconsIcon icon={Clock01Icon} />
-                {m.editor_version_history()}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => {
-                  setHistoryOpen(false);
-                  setRunsOpen(false);
-                  setSettingsOpen(true);
-                }}
-              >
-                <HugeiconsIcon icon={Settings02Icon} />
-                {m.editor_settings()}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={stableExportFile}>
-                <HugeiconsIcon icon={Download01Icon} />
-                {m.editor_export_file()}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setShareOpen(true)}>
-                <HugeiconsIcon icon={Share08Icon} />
-                {m.editor_share()}
-              </DropdownMenuItem>
-              {moveTargets.length > 0 && (
-                <DropdownMenuItem
-                  onClick={() => {
-                    // Save first: the draft must not stay behind in this project.
-                    void stableSaveNow().then(() => setMoveOpen(true));
-                  }}
-                >
-                  <HugeiconsIcon icon={FolderTransferIcon} />
-                  Move to project
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
           {moveOpen && (
             <MoveDialog
               projectSlug={projectSlug}
@@ -2622,15 +2563,89 @@ export function Editor({
               </div>
             </SheetContent>
           </Sheet>
-          <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />
-          <Button
-            onClick={stablePublish}
-            disabled={!hasChanges}
-            title={hasChanges ? m.editor_publish_hint() : m.editor_publish_none()}
-          >
-            <HugeiconsIcon icon={Rocket01Icon} />
-            {m.editor_publish()}
-          </Button>
+          {/* Publish and the workflow menu are one split button. */}
+          <div className="flex">
+            <Button
+              className="rounded-r-none"
+              onClick={stablePublish}
+              disabled={!hasChanges}
+              title={hasChanges ? m.editor_publish_hint() : m.editor_publish_none()}
+            >
+              <HugeiconsIcon icon={Rocket01Icon} />
+              {m.editor_publish()}
+            </Button>
+            <DropdownMenu>
+              <Tooltip label={m.editor_more()} side="bottom">
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      size="icon"
+                      variant={hasChanges ? "default" : "secondary"}
+                      className={cn(
+                        "rounded-l-none border-l",
+                        hasChanges ? "border-primary-foreground/20" : "border-border",
+                      )}
+                    />
+                  }
+                  aria-label={m.editor_more()}
+                >
+                  <HugeiconsIcon icon={ArrowDown01Icon} />
+                </DropdownMenuTrigger>
+              </Tooltip>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    setHistoryOpen(false);
+                    setRunsOpen(true);
+                  }}
+                >
+                  <HugeiconsIcon icon={CheckListIcon} />
+                  {m.editor_runs()}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    setRunsOpen(false);
+                    setHistoryOpen(true);
+                  }}
+                >
+                  <HugeiconsIcon icon={Clock01Icon} />
+                  {m.editor_version_history()}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => {
+                    setHistoryOpen(false);
+                    setRunsOpen(false);
+                    setSettingsOpen(true);
+                  }}
+                >
+                  <HugeiconsIcon icon={Settings02Icon} />
+                  {m.editor_settings()}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={stableExportFile}>
+                  <HugeiconsIcon icon={Download01Icon} />
+                  {m.editor_export_file()}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setShareOpen(true)}>
+                  <HugeiconsIcon icon={Share08Icon} />
+                  {m.editor_share()}
+                </DropdownMenuItem>
+                {moveTargets.length > 0 && (
+                  <DropdownMenuItem
+                    onClick={() => {
+                      // Save first: the draft must not stay behind in this project.
+                      void stableSaveNow().then(() => setMoveOpen(true));
+                    }}
+                  >
+                    <HugeiconsIcon icon={FolderTransferIcon} />
+                    Move to project
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
           <div className="ml-1 flex items-center gap-2">
             <Switch id="workflow-active" checked={active} onCheckedChange={stableToggleActive} />
             <label htmlFor="workflow-active">{m.editor_active()}</label>
