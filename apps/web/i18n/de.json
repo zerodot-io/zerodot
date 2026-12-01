@@ -460,6 +460,7 @@
   "editor_edit_credential": "Anmeldedaten bearbeiten",
   "editor_node_name": "Knotenname",
   "editor_execute_step": "Schritt ausführen",
+  "editor_run_to_here": "Bis hier ausführen",
   "editor_panes": "Bereiche",
   "editor_listening_test_event": "Lauscht auf Testereignis",
   "editor_send_request_to": "Sende eine Anfrage an:",
