@@ -1418,7 +1418,7 @@ EOM
   It keeps the folder, .env, the database, the files and the proxy site.
 EOM
   fi
-  if ((YES == 0 && DONE == 1)) && have_tty; then
+  if ((YES == 0 && DONE == 1 && REINSTALL == 0)) && have_tty; then
     # Ask again until the name is right. q stops.
     while true; do
       ask "Type ${NAME} to remove it, or q to stop: " ""
@@ -1629,14 +1629,17 @@ if [[ "$ACTION" == update ]]; then
     # Keep the port, so a proxy site for this domain still points to the app.
     PORT_ARG="${PORT_ARG:-$(state_get "$DIR" "$([[ $MODE == docker ]] && echo PORT || echo WEB_PORT)")}"
     # The old install is removed after the plan is accepted. Until then nothing changes.
-    PURGE=1; OLD_MODE="$MODE"; OLD_PROXY="${STORED_PROXY:-caddy}"; OLD_DONE="$DONE"
-    # A new install with the same name, folder and domain.
+    PURGE=1; OLD_MODE="$MODE"; OLD_PROXY="${STORED_PROXY:-caddy}"; OLD_NAME="$NAME"; OLD_DIR="$DIR"
+    # A new install with the same domain. Enter keeps the name and the folder.
+    input "Instance name" "Name of the new install. Used for the folder, the services and the database.\nLower-case letters, digits and '-'." "$NAME"
+    NAME="${REPLY:-$NAME}"
+    [[ "$NAME" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || die "Name '$NAME' is not valid. Use lower-case letters, digits and '-'."
     left=()
     for d in "${INSTALLS[@]}"; do [[ "$d" == "$DIR" ]] || left+=("$d"); done
     INSTALLS=(${left[@]+"${left[@]}"})
     ACTION=new
     DONE=0
-    DIR_ARG="${DIR_ARG:-$DIR}"
+    [[ "$NAME" != "$OLD_NAME" ]] || DIR_ARG="${DIR_ARG:-$DIR}"
     MODE="$MODE_ARG"; PG_MODE="$PG_ARG"; RD_MODE="$RD_ARG"
     # macOS local install: DOMAIN is localhost:PORT. The new install makes it again.
     if [[ "$DOMAIN" == localhost* ]]; then DOMAIN=""; ADDR=local; PROXY_ARG=none; fi
@@ -1743,7 +1746,7 @@ else
   fi
   [[ "$NAME" =~ ^[a-z][a-z0-9-]{0,30}$ ]] || die "Name '$NAME' is not valid. Use lower-case letters, digits and '-'."
   if ((IS_MAC)); then DIR="${DIR_ARG:-$HOME/$NAME}"; else DIR="${DIR_ARG:-/var/www/$NAME}"; fi
-  if [[ -e "$DIR" ]] && ((REINSTALL == 0)); then
+  if [[ -e "$DIR" && "$DIR" != "${OLD_DIR:-}" ]]; then
     is_zerodot_dir "$DIR" && die "$DIR is already a Zerodot install. Use --update, or pick another --name."
     [[ -z "$(ls -A "$DIR" 2>/dev/null)" ]] || die "$DIR exists and is not empty."
   fi
@@ -1889,7 +1892,8 @@ fi
 # The ports must be free. A port that this install has now is fine.
 CUR_PORTS=""
 if [[ "$ACTION" == update ]] || ((REINSTALL)); then
-  CUR_PORTS=" $(override_port "$DIR/docker-compose.override.yml") $(state_get "$DIR" PORT) $(state_get "$DIR" WEB_PORT) $(state_get "$DIR" API_PORT) $(state_get "$DIR" WORKER_PORT) $(state_get "$DIR" SANDBOX_PORT) "
+  old="${OLD_DIR:-$DIR}"
+  CUR_PORTS=" $(override_port "$old/docker-compose.override.yml") $(state_get "$old" PORT) $(state_get "$old" WEB_PORT) $(state_get "$old" API_PORT) $(state_get "$old" WORKER_PORT) $(state_get "$old" SANDBOX_PORT) "
 fi
 for p in $PORT_ARG $API_PORT_ARG $WORKER_PORT_ARG $SANDBOX_PORT_ARG; do
   [[ "$CUR_PORTS" == *" $p "* ]] && continue
@@ -1966,6 +1970,7 @@ fi
 # ---------------------------------------------------------------------------
 plan_text() {
   [[ "$SETUP" != recommended ]] || echo "  Setup:    recommended. For more choices: answer No, run again, pick 'Set up again', then Advanced"
+  ((REINSTALL == 0)) || echo "  Removes:  ${OLD_NAME} in ${OLD_DIR} ($OLD_MODE), with its data"
   printf '  Action:   %s\n  Mode:     %s\n  Name:     %s\n  Folder:   %s\n  Address:  %s://%s\n' "$ACTION" "$MODE" "$NAME" "$DIR" "$SCHEME" "$DOMAIN"
   if [[ "$MODE" == native ]]; then
     case "$PG_STATE" in
@@ -2032,10 +2037,10 @@ else
 fi
 # Set up again: remove the old install now. A new mode uses the old mode for the removal.
 if ((REINSTALL)); then
-  NEW_MODE="$MODE"; NEW_DONE="$DONE"
-  MODE="$OLD_MODE"; DONE="$OLD_DONE"
+  NEW_MODE="$MODE"; NEW_NAME="$NAME"; NEW_DIR="$DIR"
+  MODE="$OLD_MODE"; NAME="$OLD_NAME"; DIR="$OLD_DIR"
   uninstall_instance "$OLD_PROXY"
-  MODE="$NEW_MODE"; DONE="$NEW_DONE"
+  MODE="$NEW_MODE"; NAME="$NEW_NAME"; DIR="$NEW_DIR"
 fi
 
 # ---------------------------------------------------------------------------
