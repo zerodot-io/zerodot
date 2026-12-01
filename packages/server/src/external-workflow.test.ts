@@ -147,10 +147,13 @@ describe("convertExternalWorkflow", () => {
     assert.deepEqual(http?.config.headers, { "x-key": "abc" });
     assert.deepEqual(http?.config.body, { limit: 10 });
     assert.deepEqual(http?.retry, { max: 4, backoffMs: 1000 });
-    assert.equal(
-      byName.get("Big?")?.config.condition,
-      '{{ ($input.total) > 100 && ($node["Get orders"].data.status) == "paid" }}',
-    );
+    assert.deepEqual(byName.get("Big?")?.config.condition, {
+      combinator: "and",
+      conditions: [
+        "{{ ($input.total) > 100 }}",
+        '{{ ($node["Get orders"].data.status) == "paid" }}',
+      ],
+    });
     assert.deepEqual(byName.get("Mark")?.config, {
       fields: { big: true, id: "{{ $input.id }}" },
       keepInput: true,
@@ -232,6 +235,35 @@ describe("convertExternalWorkflow", () => {
       ["a>input1", "b>input2"],
     );
     if (registry.get("logic.switch")) assert.deepEqual(validateGraphNodes(result.graph), []);
+  });
+
+  it("maps an if with one condition to an expression and with an or to a group", () => {
+    const cond = (value: string) => ({
+      leftValue: "={{ $json.kind }}",
+      rightValue: value,
+      operator: { operation: "equals" },
+    });
+    const ifWith = (combinator: string, values: string[]) =>
+      convertExternalWorkflow({
+        nodes: [
+          {
+            name: "Check",
+            type: "acme.if",
+            typeVersion: 2,
+            parameters: { conditions: { combinator, conditions: values.map(cond) } },
+          },
+        ],
+        connections: {},
+      });
+    assert.deepEqual(ifWith("and", ["a"])?.graph.nodes[0]?.config, {
+      condition: '{{ ($input.kind) == "a" }}',
+    });
+    assert.deepEqual(ifWith("or", ["a", "b"])?.graph.nodes[0]?.config, {
+      condition: {
+        combinator: "or",
+        conditions: ['{{ ($input.kind) == "a" }}', '{{ ($input.kind) == "b" }}'],
+      },
+    });
   });
 
   it("flags an expression that zerodot cannot read", () => {

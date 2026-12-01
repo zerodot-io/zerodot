@@ -66,6 +66,47 @@ describe("logic.if", () => {
     assert.deepEqual(run(true), { port: "true", data: "in" });
     assert.deepEqual(run(0), { port: "false", data: "in" });
   });
+
+  it("joins a group with and / or", () => {
+    const port = (condition: unknown) => {
+      const result = node("logic.if").run({
+        config: { condition },
+        input: "in",
+        credential: null,
+        signal,
+        scope: {},
+        sandbox: null,
+        tables: null,
+      });
+      return (result as { port: string }).port;
+    };
+    assert.equal(port({ combinator: "and", conditions: [true, true] }), "true");
+    assert.equal(port({ combinator: "and", conditions: [true, false] }), "false");
+    assert.equal(port({ combinator: "or", conditions: [false, true] }), "true");
+    assert.equal(port({ combinator: "or", conditions: [false, 0, ""] }), "false");
+    assert.equal(port({ combinator: "and", conditions: [] }), "false");
+    assert.equal(port({ combinator: "or", conditions: [] }), "false");
+    // Old shapes: a resolved expression value, a missing value.
+    assert.equal(port("yes"), "true");
+    assert.equal(port(undefined), "false");
+    assert.equal(port(false), "false");
+  });
+
+  it("shows a short subtitle", () => {
+    const subtitle = node("logic.if").subtitle;
+    assert.equal(subtitle?.({ condition: "{{ a == 1 }}" }), "{{ a == 1 }}");
+    assert.equal(
+      subtitle?.({ condition: { combinator: "and", conditions: ["{{ a == 1 }}"] } }),
+      "{{ a == 1 }}",
+    );
+    assert.equal(
+      subtitle?.({
+        condition: { combinator: "or", conditions: ["{{ a == 1 }}", "{{ b }}", "{{ c }}"] },
+      }),
+      "{{ a == 1 }} or 2 more",
+    );
+    assert.equal(subtitle?.({ condition: { combinator: "or", conditions: [] } }), undefined);
+  });
 });
 
 describe("http.request", () => {

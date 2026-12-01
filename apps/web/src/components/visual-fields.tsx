@@ -554,7 +554,23 @@ const COMPARE = [
 
 const COMPARISON = /^\{\{\s*(.+?)\s*(==|!=|>=|<=|>|<)\s*(.+?)\s*\}\}$/;
 
-type Comparison = { left: string; op: string; right: string };
+/** One condition: a comparison, or an expression that is not a comparison. */
+type Row =
+  | { kind: "compare"; left: string; op: string; right: string }
+  | { kind: "raw"; text: string };
+type Comparison = Extract<Row, { kind: "compare" }>;
+type Combinator = "and" | "or";
+
+const WRAPPED = /^\{\{\s*([^{}]+?)\s*\}\}$/;
+
+/** `{{ $input.a }}` (from a drag) gives `$input.a`. Other text stays as it is. */
+function unwrap(text: string): { text: string; wrapped: boolean } {
+  const match = WRAPPED.exec(text.trim());
+  return match ? { text: match[1] ?? "", wrapped: true } : { text, wrapped: false };
+}
+
+/** A path shows as a chip: `$input.a` gives `{{ $input.a }}`. */
+const show = (text: string) => (/^\$[\w.[\]"']+$/.test(text) ? `{{ ${text} }}` : text);
 
 function readComparison(value: unknown): Comparison | null {
   if (typeof value !== "string") return null;
@@ -564,11 +580,13 @@ function readComparison(value: unknown): Comparison | null {
   // A quoted string shows without quotes.
   try {
     const parsed: unknown = JSON.parse(right);
-    if (typeof parsed === "string") return { left, op, right: parsed };
+    if (typeof parsed === "string") {
+      return { kind: "compare", left: show(left), op, right: parsed };
+    }
   } catch {
     // Not JSON: a number, a $input path or an expression part. Show it as it is.
   }
-  return { left, op, right };
+  return { kind: "compare", left: show(left), op, right: show(right) };
 }
 
 /** A number, a keyword or a path stays bare. Other text gets quotes. */
@@ -578,8 +596,37 @@ function quote(right: string): string {
   return JSON.stringify(text);
 }
 
-export function isComparison(value: unknown): boolean {
-  return value === undefined || value === "" || readComparison(value) !== null;
+const BLANK: Comparison = { kind: "compare", left: "", op: "==", right: "" };
+
+function readRow(value: unknown): Row {
+  if (value === undefined || value === "") return BLANK;
+  return readComparison(value) ?? { kind: "raw", text: typeof value === "string" ? value : "" };
+}
+
+/** The expression of a row. A value in `{{ }}` is not wrapped again and not quoted. */
+function rowText(row: Row): string {
+  if (row.kind === "raw") return row.text;
+  const left = unwrap(row.left).text.trim();
+  if (left === "") return "";
+  const right = unwrap(row.right);
+  const rightText = right.wrapped ? right.text.trim() : quote(row.right);
+  return `{{ ${left} ${row.op} ${rightText || '""'} }}`;
+}
+
+type GroupValue = { combinator: Combinator; conditions: unknown[] };
+
+function readGroup(value: unknown): GroupValue | null {
+  if (!isRecord(value) || !Array.isArray(value.conditions)) return null;
+  if (value.combinator !== "and" && value.combinator !== "or") return null;
+  return { combinator: value.combinator, conditions: value.conditions };
+}
+
+/** True when the visual editor can show the value: nothing, a comparison, or a group of text. */
+export function isCondition(value: unknown): boolean {
+  if (value === undefined || value === "") return true;
+  if (typeof value === "string") return readComparison(value) !== null;
+  const group = readGroup(value);
+  return group?.conditions.every((item) => typeof item === "string") === true;
 }
 
 export function ConditionEditor({
@@ -587,48 +634,108 @@ export function ConditionEditor({
   onChange,
 }: {
   value: unknown;
-  onChange: (next: string | undefined) => void;
+  onChange: (next: string | GroupValue | undefined) => void;
 }) {
-  const [state, setState] = useState<Comparison>(
-    () => readComparison(value) ?? { left: "", op: "==", right: "" },
-  );
-  const emit = (next: Comparison) => {
+  const [state, setState] = useState<{ rows: Row[]; combinator: Combinator }>(() => {
+    const group = readGroup(value);
+    if (group) {
+      const rows = group.conditions.map(readRow);
+      return { rows: rows.length > 0 ? rows : [BLANK], combinator: group.combinator };
+    }
+    return { rows: [readRow(value)], combinator: "and" };
+  });
+  const emit = (next: { rows: Row[]; combinator: Combinator }) => {
     setState(next);
-    onChange(
-      next.left.trim() === ""
-        ? undefined
-        : `{{ ${next.left.trim()} ${next.op} ${quote(next.right) || '""'} }}`,
-    );
+    const texts = next.rows.map(rowText);
+    if (texts.length === 1) onChange(texts[0] === "" ? undefined : texts[0]);
+    else onChange({ combinator: next.combinator, conditions: texts });
   };
+  const setRow = (index: number, row: Row) =>
+    emit({ ...state, rows: state.rows.map((old, i) => (i === index ? row : old)) });
+  const combine = (
+    <Select
+      value={state.combinator}
+      items={[
+        { value: "and", label: m.field_and() },
+        { value: "or", label: m.field_or() },
+      ]}
+      onValueChange={(next) => emit({ ...state, combinator: next === "or" ? "or" : "and" })}
+    >
+      <SelectTrigger aria-label={m.field_combine_with()} className="w-20">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="and">{m.field_and()}</SelectItem>
+        <SelectItem value="or">{m.field_or()}</SelectItem>
+      </SelectContent>
+    </Select>
+  );
   return (
-    <div className="flex flex-col divide-y overflow-hidden rounded-md border bg-card">
-      <ExpressionInput
-        value={state.left}
-        placeholder="value"
-        className={plain}
-        onChange={(left) => emit({ ...state, left })}
-      />
-      <Select
-        value={state.op}
-        items={COMPARE.map((o) => ({ value: o.value, label: msg(o.labelKey) }))}
-        onValueChange={(op) => op && emit({ ...state, op })}
-      >
-        <SelectTrigger aria-label={m.field_operator()} className={plainSelect}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {COMPARE.map((op) => (
-            <SelectItem key={op.value} value={op.value}>
-              {msg(op.labelKey)}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <ExpressionInput
-        value={state.right}
-        placeholder="value"
-        className={plain}
-        onChange={(right) => emit({ ...state, right })}
+    <div className="flex flex-col gap-2">
+      {state.rows.map((row, index) => (
+        // The rows have no ids. The index is the identity.
+        // biome-ignore lint/suspicious/noArrayIndexKey: see above
+        <div key={index} className="flex flex-col gap-2">
+          {index === 1 && combine}
+          {index > 1 && (
+            <span className="text-muted-foreground">
+              {state.combinator === "or" ? m.field_or() : m.field_and()}
+            </span>
+          )}
+          <div className="flex items-start gap-2">
+            <div className="flex min-w-0 flex-1 flex-col divide-y overflow-hidden rounded-md border bg-card">
+              {row.kind === "raw" ? (
+                <ExpressionInput
+                  value={row.text}
+                  placeholder="value"
+                  className={plain}
+                  onChange={(text) => setRow(index, { kind: "raw", text })}
+                />
+              ) : (
+                <>
+                  <ExpressionInput
+                    value={row.left}
+                    placeholder="value"
+                    className={plain}
+                    onChange={(left) => setRow(index, { ...row, left })}
+                  />
+                  <Select
+                    value={row.op}
+                    items={COMPARE.map((o) => ({ value: o.value, label: msg(o.labelKey) }))}
+                    onValueChange={(op) => op && setRow(index, { ...row, op })}
+                  >
+                    <SelectTrigger aria-label={m.field_operator()} className={plainSelect}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {COMPARE.map((op) => (
+                        <SelectItem key={op.value} value={op.value}>
+                          {msg(op.labelKey)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <ExpressionInput
+                    value={row.right}
+                    placeholder="value"
+                    className={plain}
+                    onChange={(right) => setRow(index, { ...row, right })}
+                  />
+                </>
+              )}
+            </div>
+            {state.rows.length > 1 && (
+              <RemoveButton
+                label={m.field_remove_condition()}
+                onClick={() => emit({ ...state, rows: state.rows.filter((_, i) => i !== index) })}
+              />
+            )}
+          </div>
+        </div>
+      ))}
+      <AddZone
+        label={m.field_add_condition()}
+        onClick={() => emit({ ...state, rows: [...state.rows, BLANK] })}
       />
     </div>
   );

@@ -46,7 +46,7 @@ import {
   FieldsEditor,
   FilterEditor,
   formatAny,
-  isComparison,
+  isCondition,
   isFieldPairs,
   isFlatFilter,
   isRecord,
@@ -424,7 +424,7 @@ export function SchemaForm({
       control = <FilterEditor value={current} onChange={(next) => set(key, next)} />;
     } else if (prop.ui === "sort" && isSortList(current)) {
       control = <SortEditor value={current} onChange={(next) => set(key, next)} />;
-    } else if (prop.ui === "condition" && isComparison(current)) {
+    } else if (prop.ui === "condition" && isCondition(current)) {
       control = <ConditionEditor value={current} onChange={(next) => set(key, next)} />;
     } else if (prop.ui === "timezone" && (current === undefined || typeof current === "string")) {
       control = (

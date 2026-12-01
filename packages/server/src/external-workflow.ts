@@ -221,12 +221,12 @@ function readConditions(params: Params): { list: Condition[]; joiner: "&&" | "||
   return { list, joiner: params.combineOperation === "any" ? "||" : "&&" };
 }
 
-/** The conditions as one expression body. `ok` is false when a part has no match. */
-function conditionsBody(
+/** One expression body for each condition. `ok` is false when a part has no match. */
+function conditionParts(
   conditions: { list: Condition[]; joiner: "&&" | "||" },
   root: Root,
   issues: Issues,
-): { body: string; ok: boolean } {
+): { parts: string[]; ok: boolean } {
   let ok = true;
   const parts = conditions.list.map((condition) => {
     const left = operand(condition.left, root, issues);
@@ -238,6 +238,16 @@ function conditionsBody(
     }
     return text;
   });
+  return { parts, ok };
+}
+
+/** The conditions as one expression body. `ok` is false when a part has no match. */
+function conditionsBody(
+  conditions: { list: Condition[]; joiner: "&&" | "||" },
+  root: Root,
+  issues: Issues,
+): { body: string; ok: boolean } {
+  const { parts, ok } = conditionParts(conditions, root, issues);
   if (parts.length === 0) return { body: "true", ok: false };
   return { body: parts.join(` ${conditions.joiner} `), ok };
 }
@@ -426,10 +436,20 @@ const webhook: Mapper = ({ params }) => {
 };
 
 const ifNode: Mapper = ({ params, issues }) => {
-  const { body, ok } = conditionsBody(readConditions(params), "$input", issues);
+  const conditions = readConditions(params);
+  const { parts, ok: partsOk } = conditionParts(conditions, "$input", issues);
+  const ok = partsOk && parts.length > 0;
+  // One condition is an expression. Many conditions are a group, the same as in the editor.
+  const condition =
+    parts.length > 1
+      ? {
+          combinator: conditions.joiner === "||" ? "or" : "and",
+          conditions: parts.map((part) => `{{ ${part} }}`),
+        }
+      : `{{ ${parts[0] ?? "true"} }}`;
   return {
     type: "logic.if",
-    config: { condition: `{{ ${body} }}` },
+    config: { condition },
     out: (index) => (index === 1 ? "false" : "true"),
     checks: ok ? [] : ["A condition has no zerodot operator. Write it again."],
   };

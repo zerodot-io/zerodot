@@ -11,6 +11,15 @@
 - `Execute Command` runs a shell command on the worker and returns `exitCode`, `stdout`, and `stderr`. It is off unless `ZERODOT_ENABLE_EXECUTE_COMMAND=true`, because everyone who can edit a workflow could run commands on the worker. In Docker, the command runs inside the worker container.
 - `Stop and Error` fails the run with a message or the `message` field of an object. It has no output, so the error workflow and `onError` of the run see it.
 
+## If node
+
+- The `If` node sends items to the `true` output or the `false` output.
+- Each condition has two values and an operator. Click **Add Condition** to add more conditions.
+- Choose **And** or **Or** to join the conditions. **And**: all conditions must be true. **Or**: one true condition is enough. The choice applies to all conditions.
+- With no conditions, the node uses the `false` output.
+- In the saved workflow, one condition is an expression, for example `{{ $input.status == 200 }}`. Many conditions are `{ "combinator": "and" | "or", "conditions": ["{{ ... }}", ...] }`.
+- An n8n `If` node with many conditions imports as many conditions with the same join.
+
 ## Code node
 
 The `Code` node runs JavaScript in a separate sandbox container (`isolated-vm`). The code can read `$input`, `$trigger`, `$node["Name"].data`, `$vars` (read only), and `$run`. It has no network, no file access, and no Node API. A run stops after `timeoutMs` and at 128 MB of memory.
