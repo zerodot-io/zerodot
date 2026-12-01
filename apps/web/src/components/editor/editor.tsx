@@ -2708,11 +2708,18 @@ export function Editor({
     [fit, arrangeAndFit],
   );
 
+  const nodeOpen = openId !== null;
   // The add and run buttons over the canvas.
   const canvasOverlay = useMemo(
     () => (
       <>
-        <div className="absolute top-4 right-4 z-10 flex flex-col items-center gap-2">
+        {/* The node dialog covers the canvas. The menu would show over its backdrop. */}
+        <div
+          className={cn(
+            "absolute top-4 right-4 z-10 flex flex-col items-center gap-2",
+            nodeOpen && "hidden",
+          )}
+        >
           <Button
             size="icon-lg"
             variant="outline"
@@ -2821,6 +2828,7 @@ export function Editor({
       </>
     ),
     [
+      nodeOpen,
       listeningId,
       openBuildWithAi,
       runActive,
