@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { apiKeys } from "./api-keys";
 import type { BlobSetup } from "./blob-setup";
 import type { Db } from "./client";
@@ -98,6 +98,34 @@ export async function findWebhookTrigger(db: Db, token: string) {
   if (!row) return null;
   const config = row.config as Record<string, unknown>;
   return { ...row, nodeId: String(config.nodeId ?? ""), nodeType: String(config.nodeType ?? "") };
+}
+
+/** Batch webhook lookup by path/token for publish validation. */
+export async function findWebhookTriggers(db: Db, tokens: string[]) {
+  const unique = [...new Set(tokens)];
+  if (unique.length === 0) return [];
+  const rows = await db
+    .select({
+      triggerId: trigger.id,
+      organizationId: trigger.organizationId,
+      workflowId: trigger.workflowId,
+      config: trigger.config,
+    })
+    .from(trigger)
+    .where(
+      and(
+        eq(trigger.type, "webhook"),
+        inArray(
+          sql`coalesce(nullif(${trigger.config}->>'path', ''), ${trigger.config}->>'token')`,
+          unique,
+        ),
+      ),
+    );
+  return rows.map((row) => {
+    const config = row.config as Record<string, unknown>;
+    const address = (typeof config.path === "string" && config.path) || String(config.token ?? "");
+    return { ...row, address, nodeId: String(config.nodeId ?? "") };
+  });
 }
 
 /** The share link of a token. The caller has no session. Null when the token is unknown. */
@@ -210,6 +238,21 @@ function toSchedule(row: {
 
 /** Cron triggers of the active workflows that have a published version. Used at worker start. */
 export async function listActiveCronSchedules(db: Db): Promise<CronScheduleRow[]> {
+  return listCronSchedulesWhere(db);
+}
+
+/** All active cron schedules of one project. Used when the project time zone changes. */
+export async function listProjectCronSchedules(
+  db: Db,
+  organizationId: string,
+): Promise<CronScheduleRow[]> {
+  return listCronSchedulesWhere(db, eq(trigger.organizationId, organizationId));
+}
+
+async function listCronSchedulesWhere(
+  db: Db,
+  extra?: ReturnType<typeof eq>,
+): Promise<CronScheduleRow[]> {
   const rows = await db
     .select({
       triggerId: trigger.id,
@@ -224,6 +267,7 @@ export async function listActiveCronSchedules(db: Db): Promise<CronScheduleRow[]
     .leftJoin(projectSettings, eq(projectSettings.organizationId, trigger.organizationId))
     .where(
       and(
+        extra,
         eq(trigger.type, "cron"),
         eq(workflow.active, true),
         isNotNull(workflow.publishedVersionId),
@@ -316,6 +360,21 @@ function toPollSchedule(row: {
 
 /** Poll triggers of the active workflows that have a published version. Used at worker start. */
 export async function listActivePollSchedules(db: Db): Promise<PollScheduleRow[]> {
+  return listPollSchedulesWhere(db);
+}
+
+/** All active poll schedules of one project. Used when the project time zone changes. */
+export async function listProjectPollSchedules(
+  db: Db,
+  organizationId: string,
+): Promise<PollScheduleRow[]> {
+  return listPollSchedulesWhere(db, eq(trigger.organizationId, organizationId));
+}
+
+async function listPollSchedulesWhere(
+  db: Db,
+  extra?: ReturnType<typeof eq>,
+): Promise<PollScheduleRow[]> {
   const rows = await db
     .select({
       triggerId: trigger.id,
@@ -327,6 +386,7 @@ export async function listActivePollSchedules(db: Db): Promise<PollScheduleRow[]
     .innerJoin(workflow, eq(trigger.workflowId, workflow.id))
     .where(
       and(
+        extra,
         eq(trigger.type, "poll"),
         eq(workflow.active, true),
         isNotNull(workflow.publishedVersionId),

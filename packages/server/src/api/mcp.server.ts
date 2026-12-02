@@ -443,14 +443,17 @@ export const tools: Tool[] = [
     },
     admin: true,
     async call(ctx, args) {
-      const existing = (await invoke(ctx, "GET", "/variables")) as { items: { key: string }[] };
-      if (existing.items.some((v) => v.key === args.key)) {
-        return invoke(ctx, "PATCH", "/variables/:key", {
+      try {
+        return await invoke(ctx, "PATCH", "/variables/:key", {
           params: { key: args.key },
           body: { type: args.type, value: args.value, description: args.description },
         });
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) {
+          return invoke(ctx, "POST", "/variables", { body: args });
+        }
+        throw error;
       }
-      return invoke(ctx, "POST", "/variables", { body: args });
     },
   }),
   tool({

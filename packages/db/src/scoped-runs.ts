@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomUUID } from "node:crypto";
 import { containsBlobRef, hydrate, storeValue } from "@zerodot/engine";
-import { and, desc, eq, lt, or, sql } from "drizzle-orm";
+import { and, eq, lt, or, sql } from "drizzle-orm";
 import { type BlobSetup, getBlobSetup } from "./blob-setup";
 import type { Db } from "./client";
 import { decodeCursor, type Page, pageOf } from "./cursor";
@@ -171,7 +171,7 @@ export function runs(
               : undefined,
           ),
         )
-        .orderBy(desc(run.createdAt), desc(run.id))
+        .orderBy(sql`${run.createdAt} desc nulls last`, sql`${run.id} desc nulls last`)
         .limit(limit + 1);
       return pageOf(
         rows.map((r) => ({ ...r.run, workflowName: r.workflowName })),

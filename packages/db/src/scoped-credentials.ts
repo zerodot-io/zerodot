@@ -58,6 +58,38 @@ export function credentials(db: Db, organizationId: string, secretKey: Buffer | 
   };
 
   return {
+    async getSummary(id: string): Promise<CredentialSummary | null> {
+      const [row] = await db
+        .select({
+          id: credential.id,
+          name: credential.name,
+          type: credential.type,
+          status: credential.status,
+          createdAt: credential.createdAt,
+          updatedAt: credential.updatedAt,
+        })
+        .from(credential)
+        .where(owned(id))
+        .limit(1);
+      return row ?? null;
+    },
+
+    /** Lists credential metadata without fetching or decrypting secret payloads. */
+    async listSummaries(): Promise<CredentialSummary[]> {
+      return db
+        .select({
+          id: credential.id,
+          name: credential.name,
+          type: credential.type,
+          status: credential.status,
+          createdAt: credential.createdAt,
+          updatedAt: credential.updatedAt,
+        })
+        .from(credential)
+        .where(eq(credential.organizationId, organizationId))
+        .orderBy(asc(credential.name));
+    },
+
     async list(): Promise<CredentialListItem[]> {
       const rows = await db
         .select({

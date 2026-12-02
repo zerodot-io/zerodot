@@ -53,6 +53,7 @@ export const dataTableRow = pgTable(
   },
   (t) => [
     index("data_table_row_page_idx").on(t.tableId, t.createdAt, t.id),
+    index("data_table_row_updated_idx").on(t.tableId, t.updatedAt, t.id),
     index("data_table_row_data_idx").using("gin", t.data),
   ],
 );

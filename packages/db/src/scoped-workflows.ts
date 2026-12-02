@@ -106,20 +106,21 @@ export function workflows(db: Db, organizationId: string) {
               : undefined,
           ),
         )
-        .orderBy(desc(workflow.createdAt), desc(workflow.id))
+        .orderBy(sql`${workflow.createdAt} desc nulls last`, sql`${workflow.id} desc nulls last`)
         .limit(limit + 1);
       return pageOf(rows, limit);
     },
 
     /** Names of the workflows that are the name, or the name with a number after it. */
     async namesLike(name: string): Promise<string[]> {
+      const escaped = name.replace(/[\\%_]/g, "\\$&");
       const rows = await db
         .select({ name: workflow.name })
         .from(workflow)
         .where(
           and(
             eq(workflow.organizationId, organizationId),
-            or(eq(workflow.name, name), sql`starts_with(${workflow.name}, ${`${name} `})`),
+            or(eq(workflow.name, name), sql`${workflow.name} like ${`${escaped} %`} escape '\\'`),
           ),
         );
       return rows.map((row) => row.name);
@@ -287,6 +288,20 @@ export function workflows(db: Db, organizationId: string) {
       return row?.version ?? null;
     },
 
+    /** Many version rows in one query. Checked through their workflows for this organization. */
+    async getVersions(versionIds: string[]): Promise<WorkflowVersionRow[]> {
+      const unique = [...new Set(versionIds)];
+      if (unique.length === 0) return [];
+      const rows = await db
+        .select({ version: workflowVersion })
+        .from(workflowVersion)
+        .innerJoin(workflow, eq(workflowVersion.workflowId, workflow.id))
+        .where(
+          and(eq(workflow.organizationId, organizationId), inArray(workflowVersion.id, unique)),
+        );
+      return rows.map((r) => r.version);
+    },
+
     /** Versions of one workflow, newest first. Checked through the workflow row. */
     async listVersions(
       workflowId: string,
@@ -312,7 +327,10 @@ export function workflows(db: Db, organizationId: string) {
               : undefined,
           ),
         )
-        .orderBy(desc(workflowVersion.createdAt), desc(workflowVersion.id))
+        .orderBy(
+          sql`${workflowVersion.createdAt} desc nulls last`,
+          sql`${workflowVersion.id} desc nulls last`,
+        )
         .limit(limit + 1);
       return pageOf(
         rows.map((r) => r.version),
@@ -377,6 +395,17 @@ export function workflows(db: Db, organizationId: string) {
           existing.map((t) => [String((t.config as { nodeId?: string }).nodeId), t]),
         );
         const keep: string[] = [];
+        const toUpdate: {
+          id: string;
+          type: TriggerRow["type"];
+          config: Record<string, unknown>;
+        }[] = [];
+        const toInsert: {
+          workflowId: string;
+          organizationId: string;
+          type: TriggerRow["type"];
+          config: Record<string, unknown>;
+        }[] = [];
         for (const node of options.triggerNodes) {
           const type = triggerKind(node.type, node.poll, node.listen, node.webhook);
           if (!type) continue;
@@ -400,15 +429,25 @@ export function workflows(db: Db, organizationId: string) {
                 ? { ...node.config, nodeId: node.id, nodeType: node.type }
                 : { ...node.config, nodeId: node.id };
           if (previous) {
-            await tx.update(trigger).set({ type, config }).where(eq(trigger.id, previous.id));
+            toUpdate.push({ id: previous.id, type, config });
             keep.push(previous.id);
           } else {
-            const [row] = await tx
-              .insert(trigger)
-              .values({ workflowId: id, organizationId, type, config })
-              .returning({ id: trigger.id });
-            if (row) keep.push(row.id);
+            toInsert.push({ workflowId: id, organizationId, type, config });
           }
+        }
+        if (toUpdate.length > 0) {
+          await Promise.all(
+            toUpdate.map((u) =>
+              tx
+                .update(trigger)
+                .set({ type: u.type, config: u.config })
+                .where(eq(trigger.id, u.id)),
+            ),
+          );
+        }
+        if (toInsert.length > 0) {
+          const inserted = await tx.insert(trigger).values(toInsert).returning({ id: trigger.id });
+          for (const row of inserted) keep.push(row.id);
         }
         await tx
           .delete(trigger)
@@ -518,6 +557,22 @@ export function workflows(db: Db, organizationId: string) {
           and(
             eq(trigger.organizationId, organizationId),
             eq(trigger.workflowId, workflowId),
+            keep.length > 0 ? notInArray(trigger.id, keep) : undefined,
+          ),
+        );
+      await db.delete(triggerState).where(inArray(triggerState.triggerId, triggers));
+    },
+
+    /** Batch version of `resetPollState` for multiple workflows of the organization. */
+    async resetPollStates(workflowIds: string[], keep: string[]): Promise<void> {
+      if (workflowIds.length === 0) return;
+      const triggers = db
+        .select({ id: trigger.id })
+        .from(trigger)
+        .where(
+          and(
+            eq(trigger.organizationId, organizationId),
+            inArray(trigger.workflowId, workflowIds),
             keep.length > 0 ? notInArray(trigger.id, keep) : undefined,
           ),
         );

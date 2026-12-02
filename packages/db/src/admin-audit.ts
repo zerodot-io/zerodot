@@ -30,7 +30,7 @@ export async function listAudit(db: Db, limit = 20): Promise<AuditRow[]> {
   return db
     .select()
     .from(adminAudit)
-    .orderBy(desc(adminAudit.createdAt), desc(adminAudit.id))
+    .orderBy(sql`${adminAudit.createdAt} desc nulls last`, desc(adminAudit.id))
     .limit(Math.min(Math.max(1, Math.floor(limit)), 500));
 }
 
