@@ -61,7 +61,7 @@ import { m } from "../../lib/i18n";
 import { loadNodeOptionsFn } from "../../server/settings-fns";
 import { CredentialDialog, type SavedCredential } from "../credential-dialog";
 import { ExpressionInput, FromAIContext, ReadOnlyContext } from "../expression-input";
-import { openFeedback } from "../feedback-widget";
+import { isFeedbackTarget, openFeedback } from "../feedback-widget";
 import { McpToolFields } from "../mcp-tool-fields";
 import { NodeIcon } from "../node-icon";
 import { OptionsLoadContext } from "../options-field";
@@ -792,7 +792,11 @@ export const NodeDialog = memo(function NodeDialog({
   );
 
   return (
-    <Dialog open={node !== null} onOpenChange={(open) => !open && close()}>
+    <Dialog
+      open={node !== null}
+      onOpenChange={(open) => !open && close()}
+      ignoreOutsidePress={isFeedbackTarget}
+    >
       <DialogContent className="top-[calc(50%+1.5rem)] flex h-[min(60rem,calc(100svh-6rem))] w-[min(112rem,92vw)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none">
         {graphNode && (
           <>

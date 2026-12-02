@@ -446,6 +446,8 @@
   "csv_could_not_import": "Could not import",
   "csv_file": "CSV file",
   "editor_replace_me": "Replace Me",
+  "editor_add_first_step": "Add first step...",
+  "editor_manual_trigger_name": "When clicking 'Execute'",
   "editor_group_recommended": "Recommended",
   "editor_group_action_in_app": "Action in an app",
   "editor_mock_data": "Mock data (JSON)",

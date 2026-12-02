@@ -240,6 +240,7 @@ type AddRow =
 const appOf = (entry: { app?: string; label: string; actions?: unknown[] }) =>
   entry.app ?? (entry.actions?.length ? entry.label : undefined);
 
+const MANUAL_TYPE = "trigger.manual";
 const isWebhookType = (type: string) => type === "trigger.webhook";
 
 /** What the Add node search reads of a node: name, text, and type, but not the actions. */
@@ -1132,6 +1133,14 @@ export function Editor({
   ) {
     const node = newNode(type, nodes, config);
     const parent = from ? nodes.find((n) => n.id === from.nodeId) : undefined;
+    // The first node is not a trigger: a Manual trigger starts it, as in n8n.
+    const starter =
+      nodes.length === 0 && !from && !isTriggerType(type) ? newNode(MANUAL_TYPE, nodes) : null;
+    if (starter) {
+      starter.data.graphNode.name = m.editor_manual_trigger_name();
+      node.position = { x: starter.position.x + NEXT_NODE_DX, y: starter.position.y };
+      node.data.graphNode.position = node.position;
+    }
     if (parent && from) {
       const entry = catalogByType.get(parent.data.graphNode.type);
       const ports = entry?.ports.out ?? ["out"];
@@ -1142,7 +1151,7 @@ export function Editor({
       };
       node.data.graphNode.position = node.position;
     }
-    placeAtDrop(node);
+    if (!starter) placeAtDrop(node);
     // A new loop comes with a placeholder node in the loop, wired back to the loop.
     const placeholder = type === LOOP_TYPE ? newNode(NOOP_TYPE, [...nodes, node]) : null;
     if (placeholder) {
@@ -1158,12 +1167,25 @@ export function Editor({
     }
     setNodes((current) => [
       ...current.map((n) => ({ ...n, selected: false })),
+      ...(starter ? [starter] : []),
       { ...node, selected: true },
       ...(placeholder ? [placeholder] : []),
     ]);
     const edgeId = () => `e_${crypto.randomUUID().slice(0, 8)}`;
     setEdges((current) => [
       ...current,
+      ...(starter
+        ? [
+            {
+              id: edgeId(),
+              source: starter.id,
+              sourceHandle: "out",
+              target: node.id,
+              targetHandle: catalogByType.get(type)?.ports.in[0] ?? "in",
+              type: "zerodot",
+            },
+          ]
+        : []),
       ...(parent && from
         ? [
             {
@@ -3160,6 +3182,23 @@ export function Editor({
                               <FlowReveal />
                               {canvasControls}
                             </ReactFlow>
+                            {nodes.length === 0 && (
+                              <div className="pointer-events-none absolute inset-0 grid place-items-center">
+                                <button
+                                  type="button"
+                                  onClick={() => setAddOpen(true)}
+                                  className="pointer-events-auto flex flex-col items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground"
+                                >
+                                  <span className="grid size-24 place-items-center rounded-xl border-2 border-dashed bg-card">
+                                    <HugeiconsIcon
+                                      icon={PlusSignIcon}
+                                      className="size-8 fill-none"
+                                    />
+                                  </span>
+                                  {m.editor_add_first_step()}
+                                </button>
+                              </div>
+                            )}
                           </EditorActionsContext.Provider>
                         </NodeStatusContext.Provider>
                       </EdgeCountContext.Provider>
