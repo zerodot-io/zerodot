@@ -171,6 +171,7 @@ export function TwoFactorSettings() {
         </form>
       ) : step.name === "password" ? (
         <form
+          method="post"
           onSubmit={(event) => void onPassword(event, step.action)}
           className="flex flex-col gap-4"
         >

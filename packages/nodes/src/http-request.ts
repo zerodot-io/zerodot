@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { defineNode, resolveTemplate } from "@zerodot/engine";
-import { Agent, ProxyAgent } from "undici";
+import type { Agent, ProxyAgent } from "undici";
 import { z } from "zod";
 import { credentialHeader } from "./credential-header";
 
@@ -685,13 +685,16 @@ async function executeOnce(
   const ignoreSSL = config.ignoreSSL === true;
   const connectOptions = ignoreSSL ? { rejectUnauthorized: false } : undefined;
 
-  if (proxyUrl) {
-    dispatcher = new ProxyAgent({
+  // Load undici only when a request runs. A static import puts it in the browser build, and it
+  // reads `process` when it loads, so the page fails to start.
+  const undici = proxyUrl || ignoreSSL ? await import("undici") : undefined;
+  if (proxyUrl && undici) {
+    dispatcher = new undici.ProxyAgent({
       uri: proxyUrl,
       ...(connectOptions ? { connect: connectOptions } : {}),
     });
-  } else if (ignoreSSL) {
-    dispatcher = new Agent({ connect: connectOptions });
+  } else if (ignoreSSL && undici) {
+    dispatcher = new undici.Agent({ connect: connectOptions });
   }
 
   // Execute the request
@@ -703,8 +706,7 @@ async function executeOnce(
   let response: Response;
   const bodyForFetch =
     body instanceof Buffer ? body.toString() : (body as string | FormData | undefined);
-  if (dispatcher) {
-    const undici = await import("undici");
+  if (dispatcher && undici) {
     response = (await undici.fetch(url, {
       method,
       headers,

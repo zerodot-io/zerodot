@@ -62,7 +62,7 @@ export function AccountForm() {
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-4 rounded-xl border p-4">
+    <form method="post" onSubmit={onSubmit} className="flex flex-col gap-4 rounded-xl border p-4">
       <FieldGroup>
         <Field>
           <FieldLabel htmlFor="account-name">{m.common_name()}</FieldLabel>
@@ -117,7 +117,7 @@ export function PasswordForm() {
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-4 rounded-xl border p-4">
+    <form method="post" onSubmit={onSubmit} className="flex flex-col gap-4 rounded-xl border p-4">
       <FieldGroup>
         <Field>
           <FieldLabel htmlFor="current-password">{m.auth_current_password()}</FieldLabel>

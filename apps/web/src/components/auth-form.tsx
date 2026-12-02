@@ -34,6 +34,9 @@ export function AuthForm({
   /** True after the password was right and the account asks for a second code. */
   const [needsCode, setNeedsCode] = useState(false);
   const [useBackup, setUseBackup] = useState(false);
+  /** False until React runs. A submit before that would skip onSubmit. */
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
   const isSignUp = mode === "sign-up";
   const search = redirectTo ? { redirect: redirectTo } : undefined;
 
@@ -131,7 +134,7 @@ export function AuthForm({
       </div>
       <Card className="w-full max-w-sm p-6">
         {needsCode ? (
-          <form onSubmit={onCode} className="flex flex-col gap-4">
+          <form method="post" onSubmit={onCode} className="flex flex-col gap-4">
             <Logo className="text-lg" />
             <h1 className="font-semibold">{m.twofa_title()}</h1>
             <p className="text-muted-foreground">
@@ -158,7 +161,7 @@ export function AuthForm({
                 {error}
               </p>
             )}
-            <Button type="submit" disabled={pending}>
+            <Button type="submit" disabled={pending || !hydrated}>
               {m.twofa_verify()}
             </Button>
             <Button
@@ -184,7 +187,7 @@ export function AuthForm({
             </Button>
           </form>
         ) : (
-          <form onSubmit={onSubmit} className="flex flex-col gap-4">
+          <form method="post" onSubmit={onSubmit} className="flex flex-col gap-4">
             <Logo className="text-lg" />
             <h1 className="font-semibold">
               {isSignUp ? m.auth_title_sign_up() : m.auth_title_sign_in()}
@@ -223,7 +226,7 @@ export function AuthForm({
                 {error}
               </p>
             )}
-            <Button type="submit" disabled={pending}>
+            <Button type="submit" disabled={pending || !hydrated}>
               {isSignUp ? m.auth_title_sign_up() : m.auth_title_sign_in()}
             </Button>
             {!isSignUp && (
