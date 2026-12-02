@@ -4,3 +4,7 @@ node_modules
 **/.output
 .turbo
 .env
+.env.*
+!.env.example
+.zerodot-install
+docker-compose.override.yml

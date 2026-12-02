@@ -385,6 +385,24 @@ $UpHost = if ($Bind -eq "0.0.0.0") { "127.0.0.1" } else { $Bind }
 $CurPort = if ($IsInstall) { Get-State "PORT" } else { "" }
 if ($Port -and "$Port" -ne $CurPort -and (Test-PortInUse $Port)) { Die "Port $Port is in use. Give another -Port." }
 
+# For the plan: the release in the folder now, and the newest release.
+$CurVersion = ""
+if ($IsInstall -and (Test-Path (Join-Path $Dir "package.json"))) {
+  try { $CurVersion = [string](Get-Content -Raw (Join-Path $Dir "package.json") | ConvertFrom-Json).version } catch { $CurVersion = "" }
+}
+$NewestVersion = ""
+if (-not $Version -and -not $Branch -and (Has git)) {
+  $env:GIT_TERMINAL_PROMPT = "0"
+  $tags = git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=10 ls-remote --tags --refs -- $Repo "v*" 2>$null
+  $NewestVersion = $tags | ForEach-Object { ($_ -split 'refs/tags/v')[-1] } |
+    Where-Object { $_ -match '^[0-9]+\.[0-9]+\.[0-9]+$' } | Sort-Object { [version]$_ } | Select-Object -Last 1
+  if (-not $NewestVersion) { $NewestVersion = "" }
+}
+# The release tag to check out. "latest" is the newest release, as the image tag latest is.
+$CodeVersion = if ($Version) { $Version } else { $NewestVersion }
+$To = if ($Version) { $Version } elseif ($Branch) { "branch $Branch" } elseif ($NewestVersion) { "latest ($NewestVersion)" } else { "latest (newest release unknown, follows the main branch)" }
+$VersionText = if (-not $CurVersion) { $To } elseif ($To -eq $CurVersion -or $NewestVersion -eq $CurVersion) { "$To, already installed" } else { "$CurVersion to $To" }
+
 Say "Plan"
 Write-Host "  Action:   $Action"
 Write-Host "  Folder:   $Dir"
@@ -392,7 +410,7 @@ Write-Host "  Address:  $(if ($Domain -like 'localhost*') { 'this computer only 
 Write-Host "  Proxy:    $Proxy"
 Write-Host "  Database: Postgres 17 container. Queue: Valkey 8 container."
 Write-Host "  Port:     ${Bind}:$(if ($Port) { $Port } elseif ($CurPort) { $CurPort } else { 'first free from 3000' })"
-Write-Host "  Version:  $(if ($Version) { $Version } else { 'latest' })"
+Write-Host "  Version:  $VersionText"
 foreach ($kv in $Sets) { Write-Host "  Setting:  $(if ($kv -match '^[^=]*(SECRET|PASSWORD|TOKEN|KEY)[^=]*=') { $kv.Split('=')[0] + '=(hidden)' } else { $kv })" }
 if (-not (Confirm-Step "Continue?")) { Write-Host "Stopped. Nothing was changed."; exit 0 }
 
@@ -402,22 +420,26 @@ if (-not (Confirm-Step "Continue?")) { Write-Host "Stopped. Nothing was changed.
 Say "Getting the code in $Dir"
 $env:GIT_TERMINAL_PROMPT = "0"
 if (Test-Path (Join-Path $Dir ".git")) {
-  if ($Version) {
+  if ($CodeVersion) {
     Run git @("-C", $Dir, "fetch", "--quiet", "--tags", "--force", "origin") "git fetch failed in $Dir."
-    Run git @("-C", $Dir, "-c", "advice.detachedHead=false", "checkout", "--quiet", "v$Version") "Cannot switch to release v$Version. No such release, or local changes."
+    Run git @("-C", $Dir, "-c", "advice.detachedHead=false", "checkout", "--quiet", "v$CodeVersion") "Cannot switch to release v$CodeVersion. No such release, or local changes."
   } else {
-    # It was on a fixed release before: go back to the branch.
+    $KeepHead = $false
+    # ZERODOT_BRANCH, or the newest release is unknown. A detached HEAD stays, unless ZERODOT_BRANCH is set.
     git -C $Dir symbolic-ref -q HEAD *> $null
     if ($LASTEXITCODE -ne 0) {
-      $b = if ($Branch) { $Branch } else { (git -C $Dir symbolic-ref --short refs/remotes/origin/HEAD 2>$null) -replace '^origin/', '' }
-      if (-not $b) { $b = "main" }
-      Run git @("-C", $Dir, "checkout", "--quiet", $b) "Cannot switch $Dir back to the branch $b."
+      if (-not $Branch) {
+        Write-Host "  ! Newest release unknown. The code stays at $(git -C $Dir describe --tags --always)."
+        $KeepHead = $true
+      } else {
+        Run git @("-C", $Dir, "checkout", "--quiet", $Branch) "Cannot switch $Dir back to the branch $Branch."
+      }
     }
-    Run git @("-C", $Dir, "pull", "--ff-only") "git pull failed in $Dir. Local changes or another branch? See: git -C $Dir status"
+    if (-not $KeepHead) { Run git @("-C", $Dir, "pull", "--ff-only") "git pull failed in $Dir. Local changes or another branch? See: git -C $Dir status" }
   }
 } else {
   $argv = @("clone", "-c", "core.autocrlf=false", "-c", "advice.detachedHead=false")
-  if ($Branch) { $argv += @("-b", $Branch) } elseif ($Version) { $argv += @("-b", "v$Version") }
+  if ($Branch) { $argv += @("-b", $Branch) } elseif ($CodeVersion) { $argv += @("-b", "v$CodeVersion") }
   $argv += @($Repo, $Dir)
   Run git $argv "Clone failed. Check the network and ZERODOT_REPO ($Repo)."
 }

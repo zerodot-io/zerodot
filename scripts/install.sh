@@ -87,6 +87,8 @@ ZERODOT_BRANCH="${ZERODOT_BRANCH:-}"
 CADDYFILE="/etc/caddy/Caddyfile"
 ((IS_MAC == 0)) || CADDYFILE="$(brew --prefix 2>/dev/null || echo /opt/homebrew)/etc/Caddyfile"
 STATE_FILE=".zerodot-install"
+# systemd can start a job without HOME.
+((IS_MAC)) || export HOME="${HOME:-/root}"
 
 DOMAIN=""
 MODE=""            # docker | native
@@ -1309,6 +1311,7 @@ After=network-online.target
 
 [Service]
 Type=oneshot
+Environment=HOME=/root
 ExecStart=${cmd# }
 UNIT
     cat >"/etc/systemd/system/${NAME}-${kind}.timer" <<UNIT
@@ -1353,12 +1356,23 @@ cd "\$dir"
 url=\$(grep -m1 '^DATABASE_URL=' .env | cut -d= -f2- || true)
 umask 077
 mkdir -p "\$out"
-file="\$out/${NAME}-\$(date +%Y%m%d-%H%M%S).sql.gz"
+[[ -d "\$out" && -w "\$out" ]] || { echo "Backup folder \$out is not a folder you can write to." >&2; exit 1; }
+# Never overwrite a backup. The .part file is made with noclobber, so two backups at the same time get -2, -3 ...
+stamp=\$(date +%Y%m%d-%H%M%S); n=1
+file="\$out/${NAME}-\$stamp.sql.gz"
+until [[ ! -e "\$file" ]] && (set -o noclobber; : >"\$file.part") 2>/dev/null; do
+  [[ -e "\$file" || -e "\$file.part" ]] || { echo "Cannot make a backup file in \$out." >&2; exit 1; }
+  n=\$((n + 1))
+  ((n <= 100)) || { echo "Too many backups with the same name in \$out." >&2; exit 1; }
+  file="\$out/${NAME}-\$stamp-\$n.sql.gz"
+done
+trap 'rm -f "\$file.part"' ERR
 ${dump} | gzip >"\$file.part"
 mv "\$file.part" "\$file"
 cp .env "\$out/${NAME}.env"
+cp .env "\${file%.sql.gz}.env"
 # Keep the newest \$keep.
-ls -1t "\$out"/${NAME}-*.sql.gz | tail -n +\$((keep + 1)) | while IFS= read -r old; do rm -f "\$old"; done
+ls -1t "\$out"/${NAME}-*.sql.gz | tail -n +\$((keep + 1)) | while IFS= read -r old; do rm -f "\$old" "\${old%.sql.gz}.env"; done
 echo "Backup: \$file"
 SCRIPT
   chmod 700 "$f"
@@ -1366,7 +1380,7 @@ SCRIPT
 
 # Backups and updates as chosen. Off removes the timer.
 setup_jobs() {
-  local script
+  local script cli
   if [[ "$BACKUP" == off ]]; then
     remove_job backup
   else
@@ -1382,10 +1396,69 @@ setup_jobs() {
   if [[ "$AUTO_UPDATE" == off ]]; then
     remove_job update
   else
-    add_job update "$AUTO_UPDATE" 4 "Zerodot update (${NAME})" \
-      "$(command -v bash)" "$DIR/scripts/install.sh" "$DOMAIN" --update --yes --no-tui
+    # The timer runs the installed zerodot command (a copy owned by root). It gets the newest installer first.
+    # No copy (an old checkout without scripts/zerodot): use install.sh.
+    cli=$(cli_path)
+    if [[ -f "$cli" ]]; then
+      add_job update "$AUTO_UPDATE" 4 "Zerodot update (${NAME})" \
+        "$(command -v bash)" "$cli" update "$DIR" --yes --no-tui
+    else
+      add_job update "$AUTO_UPDATE" 4 "Zerodot update (${NAME})" \
+        "$(command -v bash)" "$DIR/scripts/install.sh" "$DOMAIN" --update --yes --no-tui
+    fi
     ok "Updates: ${AUTO_UPDATE}$([[ -n $VERSION ]] && echo " (stays on release $VERSION until you give another --version)")"
   fi
+}
+
+# The zerodot command: a copy of scripts/zerodot in the PATH. A copy, not a link: root runs it,
+# and the folder of a native install belongs to the service user.
+cli_path() {
+  local d
+  if ((IS_MAC == 0)); then echo /usr/local/bin/zerodot; return 0; fi
+  for d in /opt/homebrew/bin /usr/local/bin; do
+    [[ -f "$d/zerodot" && -w "$d/zerodot" ]] && { echo "$d/zerodot"; return 0; }
+  done
+  for d in /opt/homebrew/bin /usr/local/bin; do
+    [[ -d "$d" && -w "$d" ]] && { echo "$d/zerodot"; return 0; }
+  done
+  echo "$HOME/.local/bin/zerodot"
+}
+install_cli() {
+  local src="$DIR/scripts/zerodot" dest
+  [[ -f "$src" ]] || return 0
+  dest=$(cli_path)
+  # Root runs the copy. Native mode: the service user owns the folder and could change the file.
+  # Copy only the file as the release has it.
+  if ((IS_MAC == 0)) && [[ -n "$(git -c safe.directory="$DIR" -C "$DIR" status --porcelain -- scripts/zerodot 2>/dev/null || echo changed)" ]]; then
+    note "$src has local changes. The zerodot command was not updated."
+    return 0
+  fi
+  mkdir -p "$(dirname "$dest")"
+  if [[ -f "$dest" && ! -L "$dest" ]] && cmp -s "$src" "$dest"; then
+    ok "The zerodot command: $dest"
+    return 0
+  fi
+  rm -f "$dest"  # an old link, or an older copy
+  if ((IS_MAC)); then
+    cp "$src" "$dest" && chmod 755 "$dest"
+  else
+    install -o root -g root -m 755 "$src" "$dest"
+  fi
+  changed "The zerodot command: $dest"
+  ok "The zerodot command: $dest"
+  case ":$PATH:" in
+    *":$(dirname "$dest"):"*) ;;
+    *) note "Add $(dirname "$dest") to your PATH to use the zerodot command." ;;
+  esac
+}
+# other_installs: how many Zerodot installs, other than $DIR, are on this server.
+other_installs() {
+  local d n=0 real
+  real=$(readlink -f "$DIR" 2>/dev/null || echo "$DIR")
+  for d in "${INSTALLS[@]}"; do
+    [[ "$(readlink -f "$d" 2>/dev/null || echo "$d")" == "$real" ]] || n=$((n + 1))
+  done
+  echo "$n"
 }
 
 # --uninstall: stop and remove the services. The data, the folder and the proxy site stay.
@@ -1430,6 +1503,15 @@ EOM
   remove_job backup
   remove_job update
   if ((IS_MAC)); then rm -f "$HOME/.zerodot/${NAME}-backup.sh"; else rm -f "/usr/local/sbin/${NAME}-backup"; fi
+  if ((PURGE)) && (($(other_installs) == 0)); then
+    # The last install: the zerodot command goes too.
+    for link in /usr/local/bin/zerodot /opt/homebrew/bin/zerodot "$HOME/.local/bin/zerodot"; do
+      if [[ -f "$link" ]] && grep -q 'zerodot: manage a Zerodot install' "$link" 2>/dev/null; then
+        rm -f "$link"
+        changed "Removed the zerodot command $link"
+      fi
+    done
+  fi
   if [[ "$MODE" == docker ]]; then
     if ((PURGE)); then
       (cd "$DIR" && docker compose down --volumes --remove-orphans) || die "docker compose down failed in $DIR."
@@ -1485,6 +1567,7 @@ EOM
       fi
     done
     rm -rf "$DIR"
+    rm -f "/etc/zerodot/${NAME}.state"
     changed "Removed $DIR"
     say "Done. ${NAME} is removed."
     [[ "$MODE" == docker && "$rd_mode" == docker ]] || echo "  Valkey/Redis outside Docker: the keys of ${NAME} stay in its database."
@@ -1859,6 +1942,37 @@ moved_upstream() { [[ "$1" == "$2" ]] || MOVES+=("$1 $2"); }
 STORED_VERSION=$(stored VERSION)
 VERSION="${VERSION_ARG:-$STORED_VERSION}"
 [[ "$VERSION" != latest ]] || VERSION=""
+# For the plan: the release on this server now, and the newest release.
+CUR_VERSION=""
+[[ "$ACTION" != update || ! -f "$DIR/package.json" ]] \
+  || CUR_VERSION=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$DIR/package.json" | head -1)
+newest_release() {
+  local tags=""
+  if command -v git >/dev/null; then
+    tags=$(GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=10 ls-remote --tags --refs -- "$ZERODOT_REPO" 'v*' 2>/dev/null | sed 's#.*refs/tags/v##' || true)
+  fi
+  if [[ -z "$tags" ]] && command -v curl >/dev/null && [[ "$ZERODOT_REPO" == https://github.com/* ]]; then
+    local slug="${ZERODOT_REPO#https://github.com/}"; slug="${slug%.git}"
+    tags=$(curl -fsSL --max-time 8 "https://api.github.com/repos/${slug}/releases/latest" 2>/dev/null \
+      | sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' || true)
+  fi
+  printf '%s\n' "$tags" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1 || true
+}
+NEWEST_VERSION=""
+[[ -n "$VERSION" || -n "$ZERODOT_BRANCH" ]] || NEWEST_VERSION=$(newest_release)
+# The release tag to check out. "latest" is the newest release, as the image tag latest is.
+# Empty: follow the branch (ZERODOT_BRANCH, or the newest release is unknown).
+CODE_VERSION="${VERSION:-$NEWEST_VERSION}"
+version_text() {
+  local to
+  if [[ -n "$VERSION" ]]; then to="$VERSION"
+  elif [[ -n "$ZERODOT_BRANCH" ]]; then to="branch $ZERODOT_BRANCH"
+  elif [[ -n "$NEWEST_VERSION" ]]; then to="latest ($NEWEST_VERSION)"
+  else to="latest (newest release unknown, follows the main branch)"; fi
+  if [[ -z "$CUR_VERSION" ]]; then echo "$to"
+  elif [[ "$to" == "$CUR_VERSION" || "$NEWEST_VERSION" == "$CUR_VERSION" ]]; then echo "$to, already installed"
+  else echo "$CUR_VERSION to $to"; fi
+}
 STORED_DATA_DIR=$(stored DATA_DIR)
 DATA_DIR="${DATA_DIR_ARG:-$STORED_DATA_DIR}"
 if [[ "$ACTION" == update && -n "$DATA_DIR_ARG" && "$DATA_DIR_ARG" != "$STORED_DATA_DIR" ]]; then
@@ -2004,7 +2118,7 @@ plan_text() {
   local port="${PORT_ARG:-}"
   [[ -n "$port" ]] || { [[ "$ACTION" == update ]] && port=$(state_get "$DIR" "$([[ $MODE == docker ]] && echo PORT || echo WEB_PORT)"); }
   echo "  Port:     ${BIND}:${port:-first free from 3000}"
-  echo "  Version:  ${VERSION:-latest}"
+  echo "  Version:  $(version_text)"
   [[ -z "$DATA_DIR" ]] || echo "  Data:     $DATA_DIR"
   [[ "$BACKUP" == off ]] || echo "  Backups:  $BACKUP to $BACKUP_DIR (keep $BACKUP_KEEP)"
   [[ "$AUTO_UPDATE" == off ]] || echo "  Updates:  $AUTO_UPDATE"
@@ -2093,27 +2207,37 @@ if [[ -d "$DIR/.git" ]]; then
     [[ "$owner" == root ]] || as_owner=(runuser -u "$owner" -- env HOME="$DIR")
   fi
   git_dir() { GIT_TERMINAL_PROMPT=0 "${as_owner[@]}" git -C "$DIR" -c advice.detachedHead=false "$@"; }
-  if [[ -n "$VERSION" ]]; then
-    # A fixed release: the tag vX.Y.Z.
+  if [[ -n "$CODE_VERSION" ]]; then
+    # A release: the tag vX.Y.Z (fixed, or the newest for "latest").
     git_dir fetch --quiet --tags --force origin || die "git fetch failed in $DIR. Check the network."
-    git_dir checkout --quiet "v${VERSION}" \
-      || die "Cannot switch $DIR to release v${VERSION}. No such release, or local changes. Releases: https://github.com/zerodot-io/zerodot/releases"
-    ok "Code at release v${VERSION}"
-  else
-    # It was on a fixed release before: go back to the branch.
-    if ! git_dir symbolic-ref -q HEAD >/dev/null; then
-      branch="${ZERODOT_BRANCH:-$(git_dir symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)}"
-      git_dir checkout --quiet "${branch:-main}" || die "Cannot switch $DIR back to the branch ${branch:-main}. See: git -C $DIR status"
+    cur_branch=$(git_dir symbolic-ref -q --short HEAD 2>/dev/null || true)
+    if [[ -n "$cur_branch" ]] && git_dir merge-base --is-ancestor "v${CODE_VERSION}" HEAD 2>/dev/null \
+      && [[ "$(git_dir rev-parse HEAD)" != "$(git_dir rev-parse "v${CODE_VERSION}^{commit}" 2>/dev/null)" ]]; then
+      note "The code moves from the branch ${cur_branch} (ahead of v${CODE_VERSION}) to release v${CODE_VERSION}."
     fi
+    git_dir checkout --quiet "v${CODE_VERSION}" \
+      || die "Cannot switch $DIR to release v${CODE_VERSION}. No such release, or local changes. Releases: https://github.com/zerodot-io/zerodot/releases"
+    ok "Code at release v${CODE_VERSION}"
+  elif [[ -n "$ZERODOT_BRANCH" ]]; then
+    # ZERODOT_BRANCH: follow the branch.
+    if ! git_dir symbolic-ref -q HEAD >/dev/null; then
+      git_dir checkout --quiet "$ZERODOT_BRANCH" || die "Cannot switch $DIR to the branch ${ZERODOT_BRANCH}. See: git -C $DIR status"
+    fi
+    git_dir pull --ff-only \
+      || die "git pull failed in $DIR. Local changes or another branch? See: git -C $DIR status"
+  elif ! git_dir symbolic-ref -q HEAD >/dev/null; then
+    # The newest release is unknown and HEAD is on a release: keep it.
+    note "Newest release unknown. The code stays at $(git_dir describe --tags --always 2>/dev/null || echo HEAD)."
+  else
     git_dir pull --ff-only \
       || die "git pull failed in $DIR. Local changes or another branch? See: git -C $DIR status"
   fi
 else
   mkdir -p "$(dirname "$DIR")"
-  ref="${ZERODOT_BRANCH:-${VERSION:+v$VERSION}}"
+  ref="${ZERODOT_BRANCH:-${CODE_VERSION:+v$CODE_VERSION}}"
   GIT_TERMINAL_PROMPT=0 git -c advice.detachedHead=false clone ${ref:+-b "$ref"} "$ZERODOT_REPO" "$DIR" \
-    || die "Clone failed. Check the network, ZERODOT_REPO ($ZERODOT_REPO)$([[ -n $VERSION ]] && echo " and that release v$VERSION exists")."
-  changed "Cloned the code to $DIR${VERSION:+ (release v$VERSION)}"
+    || die "Clone failed. Check the network, ZERODOT_REPO ($ZERODOT_REPO)$([[ -n $CODE_VERSION ]] && echo " and that release v$CODE_VERSION exists")."
+  changed "Cloned the code to $DIR${CODE_VERSION:+ (release v$CODE_VERSION)}"
 fi
 cd "$DIR"
 
@@ -2149,7 +2273,24 @@ write_state() {
     [[ "$MODE" == docker ]] && printf 'PG_MODE=%s\nRD_MODE=%s\n' "$PG_MODE" "$RD_MODE"
     printf 'DONE=%s\n' "$DONE"
     for k in "$@"; do printf '%s=%s\n' "$k" "${!k}"; done
-  } > "$STATE_FILE"
+    # Keep the ports of an earlier run that this call does not give. Else a run that stops
+    # half way loses them, and the next run picks new ports that the proxy site does not know.
+    local pk old
+    for pk in PORT WEB_PORT API_PORT WORKER_PORT SANDBOX_PORT; do
+      [[ " $* " == *" $pk "* ]] && continue
+      old=$(grep -m1 "^${pk}=" "$STATE_FILE" 2>/dev/null | cut -d= -f2- || true)
+      [[ "$old" =~ ^[0-9]+$ ]] && printf '%s=%s\n' "$pk" "$old"
+    done
+  } > "$STATE_FILE.new"
+  mv -f "$STATE_FILE.new" "$STATE_FILE"
+  # Linux: a copy that only root can change. Native mode gives the folder to the service user,
+  # so the zerodot command trusts this copy, not the one in the folder.
+  if ((IS_MAC == 0)); then
+    mkdir -p /etc/zerodot && chmod 755 /etc/zerodot
+    rm -f "/etc/zerodot/${NAME}.state"
+    { cat "$STATE_FILE"; printf 'DIR=%s\n' "$(readlink -f "$DIR")"; } > "/etc/zerodot/${NAME}.state"
+    chmod 644 "/etc/zerodot/${NAME}.state"
+  fi
 }
 write_state
 
@@ -2837,6 +2978,17 @@ native_mode() {
   # GCC 13+ (Fedora 44 has GCC 16) does not include <cstdint> by itself. isolated-vm needs it.
   export CXXFLAGS="${CXXFLAGS:-} -include cstdint"
   "$PNPM" install --frozen-lockfile || die "pnpm install failed. Look at the messages above."
+  # Node gives a process about 2 GB heap on servers with less than 16 GB RAM. The type build of
+  # node-sdk needs more. Give it RAM plus swap minus 1 GB, between 2 and 4 GB. An own NODE_OPTIONS stays.
+  if [[ "${NODE_OPTIONS:-}" != *max-old-space-size* ]]; then
+    # Swap may be new: the script can add it. Read it again.
+    local swap_now heap
+    swap_now=$(awk '/SwapTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)
+    heap=$((MEM_MB + ${swap_now:-0} - 1024))
+    ((heap >= 2048)) || heap=2048
+    ((heap <= 4096)) || heap=4096
+    export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=${heap}"
+  fi
   "$PNPM" run build || die "The build failed. Look at the messages above. Low memory is a common cause (check: free -m, dmesg | grep -i oom)."
 
   if ! id "$NAME" >/dev/null 2>&1; then
@@ -3350,6 +3502,7 @@ if [[ "$PROXY" == caddy || "$PROXY" == nginx ]] && [[ "$SCHEME" == https ]]; the
 fi
 
 # Backups and updates.
+install_cli
 setup_jobs
 
 say "Done"
@@ -3374,6 +3527,19 @@ elif [[ "$MODE" == docker ]]; then
 else
   backup="runuser -u postgres -- pg_dump ${DBNAME} | gzip > ${NAME}-\$(date +%F).sql.gz"
 fi
+# The zerodot lines only when the command is installed. NAME is needed when there are more installs.
+sfx=""
+(($(other_installs) > 0)) && sfx=" ${NAME}"
+if [[ -f "$(cli_path)" ]]; then
+  update_line="  Update later:  zerodot update${sfx}"
+  manage_line="  Manage:        zerodot status${sfx} | logs${sfx} | restart${sfx} | backup${sfx} (zerodot help)
+  Without it:    ${manage}"
+  uninstall_line="zerodot uninstall${sfx}"
+else
+  update_line="  Update later:  $( ((IS_MAC)) || echo "sudo ")bash ${DIR}/scripts/install.sh ${DOMAIN}"
+  manage_line="  Manage:        ${manage}"
+  uninstall_line="$( ((IS_MAC)) || echo "sudo ")bash ${DIR}/scripts/install.sh ${DOMAIN} --uninstall"
+fi
 cat <<EOM
 
   Open:    ${SCHEME}://${DOMAIN}
@@ -3382,15 +3548,15 @@ $(signup_text)
   Save this key somewhere safe. If you lose it, saved credentials cannot be opened:
     ZERODOT_SECRET_KEY in ${DIR}/.env
 
-  Update later:  $( ((IS_MAC)) || echo "sudo ")bash ${DIR}/scripts/install.sh ${DOMAIN}
-  Manage:        ${manage}
+${update_line}
+${manage_line}
   Back up:       ${backup}
 EOM
 [[ "$BACKUP" == off ]] || echo "  Backups:       ${BACKUP}, in ${BACKUP_DIR} (newest ${BACKUP_KEEP})"
 [[ "$AUTO_UPDATE" == off ]] || echo "  Auto-update:   ${AUTO_UPDATE}$( ((IS_MAC)) && echo " (log: ~/Library/Logs/${NAME}-update.log)" || echo " (log: journalctl -u ${NAME}-update)")"
 [[ -z "$VERSION" ]] || echo "  Release:       ${VERSION} (fixed). Follow new releases: --version latest"
 [[ "$BIND" == 127.0.0.1 ]] || echo "  Also open on:  http://${BIND}:${UPSTREAM_PORT} (plain HTTP)"
-echo "  Uninstall:     $( ((IS_MAC)) || echo "sudo ")bash ${DIR}/scripts/install.sh ${DOMAIN} --uninstall"
+echo "  Uninstall:     ${uninstall_line}"
 [[ "$PROXY" != cloudflared ]] || echo "  The address works after you add the public hostname in Cloudflare (see above)."
 [[ "$PROXY" != none || "$DOMAIN" == localhost:* ]] || echo "  The address works after you add the rule to your proxy (see above)."
 if ((IS_MAC)); then

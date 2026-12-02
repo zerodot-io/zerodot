@@ -164,7 +164,7 @@ The script writes these choices to `docker-compose.override.yml` and `.zerodot-i
 
 Run the script again. If it finds a Zerodot install, it asks:
 
-- **Update** an install that exists. It pulls the new code and images, and restarts. It keeps `.env` and secrets.
+- **Update** an install that exists. It checks out the newest release tag, pulls the images, and restarts. It keeps `.env` and secrets.
 - **Set up another instance.** Each instance has its own name, folder, domain, ports, database and services. Example:
 
   ```sh
@@ -179,6 +179,62 @@ To skip the question: `--update` or `--new`. If you give the domain of an existi
 bash /var/www/zerodot/scripts/install.sh zerodot.example.com
 ```
 
+## Manage with the zerodot command
+
+The script adds the `zerodot` command to your server. Use it to manage an install. On Linux, it asks for `sudo` when it needs root.
+
+NAME is the name, the domain or the folder of an install. You can leave it out when the server has only one install. With more than one install and no NAME, the command shows a list and asks which install to use.
+
+```sh
+zerodot list                    # all installs, with domain, mode and version
+zerodot status [NAME]           # address, version and state of each service
+zerodot version [NAME]          # installed version and newest release
+zerodot update [NAME]           # update to the newest release (alias: zerodot upgrade)
+zerodot restart [NAME] [SERVICE]  # restart all services, or one: web, api, worker, sandbox
+zerodot logs [NAME] [SERVICE]   # follow the logs
+zerodot backup [NAME]           # back up the database and .env now
+zerodot restore [NAME] FILE [--yes] [--no-backup] [--force]  # replace the database with a backup (.sql.gz)
+zerodot stop [NAME]             # stop the services (data stays)
+zerodot start [NAME]            # start the services again
+zerodot clear-logs [NAME|--all] # delete the logs of one install, or of all installs
+zerodot doctor [NAME|--all]    # check the health of one install, or of all installs
+zerodot workers [NAME] [set N | concurrency N | sandboxes N]  # show or change the workers
+zerodot config [NAME] [list | get KEY | set KEY=VALUE | unset KEY]  # show or change .env
+zerodot uninstall [NAME]        # remove the install
+```
+
+With no command, `zerodot` shows the list of installs. With more than one install and no NAME, a picker asks which install to use.
+
+On Linux, every command uses `sudo`. The command asks for your password when it needs it.
+
+`zerodot update` goes to the newest release. If you fixed the install with `--version`, it stays on that release. To follow new releases again, run `zerodot update --version latest`.
+
+`zerodot update` and `zerodot uninstall` first download the `install.sh` of the newest release. If the download fails, they use the installer in the install folder. On Linux, they do this only when root owns that file. To use your own installer, set `ZERODOT_INSTALL_URL` to an `https://` address.
+
+`zerodot doctor` checks the health of an install. It looks at disk space, memory, the version, the services, the health address, the proxy and the TLS certificate, the backups, the update timer and the `.env` file. Each line shows a check mark (ok), `!` (warning) or a cross (problem), with a short hint to fix it. The last line counts them. The command exits with code 1 when it finds a problem. Warnings do not change the exit code. It changes nothing.
+
+`zerodot stop` stops the services. It keeps the containers, volumes and data. Docker mode runs `docker compose stop`. Native mode stops the four systemd units. Users cannot open the app until you run `zerodot start`. The command asks before it stops. Add `--yes` to not ask. If the auto-update timer is on, it starts the services again at the next update.
+
+`zerodot start` starts the services again. Docker mode starts the existing containers, or makes them if none exist. Native mode starts the four units.
+
+`zerodot restore` replaces the database with a backup made by `zerodot backup` or the backup timer. FILE is a `.sql.gz` or `.sql` file. The command works only when Zerodot runs the database: the Postgres container (Docker mode), or Postgres on the same server (native mode, Linux). For another Postgres, restore by hand with `psql`. The command checks the file before it stops anything. It then asks you to type the name of the install. Add `--yes` to not ask. Without a terminal, `--yes` is required. These steps follow:
+
+1. It makes a safety backup of the current data and prints the path. Add `--no-backup` to skip this step.
+2. It stops the app services. The database keeps running.
+3. It deletes the database and makes an empty one.
+4. It loads FILE.
+5. It starts the services.
+
+The command checks `ZERODOT_SECRET_KEY` first against the `.env` copy of the backup itself (FILE without `.sql.gz`, plus `.env`). If this copy does not exist, it uses `NAME.env` in the same folder. `NAME.env` is the newest copy, not the copy from an older backup. If the keys differ, it shows a warning. Saved credentials in the backup open only with the key in that file. The command never prints a key. With `--yes`, a key mismatch needs `--force` too. In native mode, the database and the user must have the name of the install (NAME with `-` as `_`). If the load fails, the services stay stopped. The command prints the safety backup path. To go back, run `zerodot restore NAME SAFETY_FILE`.
+
+`zerodot clear-logs` asks before it deletes. Add `--yes` to not ask. In Docker mode, it empties the log files of the containers, removes the rotated log files and restarts the containers. The install is offline for a few seconds. Native mode writes the logs to journald. journald cannot delete the logs of one service, so the command does not change them. On macOS, Docker Desktop and OrbStack keep the container logs in their VM. The command clears only the update and backup logs there.
+
+`zerodot workers` shows the number of workers, the runs for each worker, the sandboxes and the database connections. It shows the estimated use of connections as "N of M". To change a value, use `set N` (workers, Docker mode), `concurrency N` or `sandboxes N` (Docker mode). The command copies `.env` to the backup folder (`env/` subfolder, newest 20 kept), writes `.env` and applies the change. Before it writes, it checks the estimate against `max_connections`. If the estimate is more than 90% of the limit, the command stops. In Docker mode with the Postgres of the install, add `--raise-db` to raise the limit. Postgres then restarts, and the install is offline for a few seconds. With another Postgres, raise `max_connections` there. The command asks before it changes anything. Add `--yes` to not ask.
+
+`zerodot config` shows and changes the settings in `.env`. `list` is the default. It hides secrets, passwords and the user part of URLs. `get KEY` hides a secret too. Add `--show` on a terminal to see it. `set KEY=VALUE` and `unset KEY` first copy `.env` to the backup folder (`env/` subfolder). The newest 20 copies stay. Then they apply the change: Docker mode runs `docker compose up -d`, and native mode restarts the four services. Add `--no-restart` to apply it later. `set` refuses values with `$ # ' " \ \`` or a line break. The command also refuses `ZERODOT_SECRET_KEY`and`ZERODOT_DB_PASSWORD`without`--force`, because a wrong change makes saved credentials or the database unreachable. Add `--force`only when you know the result.`zerodot update`can set`ZERODOT_BASE_URL`, `ZERODOT_TRUST_PROXY`and`ZERODOT_VERSION` again.
+
+Other options go to the installer, for example `zerodot update --version 0.2.25` or `zerodot update --backup daily`.
+
 ## Image versions
 
 Each release tag (`v0.1.0`) publishes four images to GHCR with the tags `latest`, `0.1.0` and `0.1`. Compose uses `latest`. To stay on one release, give it to the script:
@@ -190,6 +246,10 @@ bash install.sh zerodot.example.com --version 0.2.25
 The script puts the code on the tag `v0.2.25` and sets `ZERODOT_VERSION=0.2.25` in `.env`. Updates stay on that release until you give another one. `--version latest` follows new releases again.
 
 For an image mirror, give the image without the tag: `--image registry.example.com/zerodot`.
+
+## Logs
+
+Docker caps the logs at 10 MB x 3 files for each container. Old lines are deleted, so logs cannot fill the disk. To change the limits, set `ZERODOT_LOG_MAX_SIZE` (for example `50m`) and `ZERODOT_LOG_MAX_FILES` in `.env`. Then run `docker compose up -d`. Docker applies new limits when it makes the container again. These limits force the `json-file` log driver.
 
 ## Customize the install
 
@@ -259,7 +319,7 @@ bash install.sh zerodot.example.com --backup daily --auto-update weekly
 ```
 
 - `--backup daily|weekly|off`: back up the database (`pg_dump`, gzip) and a copy of `.env` at about 03:00. Default folder: `/var/backups/NAME` (macOS: `~/NAME-backups`). Change it with `--backup-dir PATH`. `--backup-keep N` keeps the newest N (default 14).
-- `--auto-update daily|weekly|off`: run the script with `--update --yes` at about 04:00. A fixed `--version` stays.
+- `--auto-update daily|weekly|off`: run `zerodot update --yes` at about 04:00. It goes to the newest release. A fixed `--version` stays.
 
 Linux uses systemd timers (`systemctl list-timers 'NAME-*'`). macOS uses launchd (logs in `~/Library/Logs`). Run a backup now: `sudo /usr/local/sbin/NAME-backup` (macOS: `~/.zerodot/NAME-backup.sh`).
 
@@ -438,8 +498,10 @@ You can also set `ZERODOT_SIGNUP_DISABLED=true` in `.env`. Then signup stays off
 ## Update
 
 ```sh
-cd /var/www/zerodot && git pull && docker compose pull && docker compose up -d
+cd /var/www/zerodot && git fetch --tags && git checkout vX.Y.Z && docker compose pull && docker compose up -d
 ```
+
+Replace `vX.Y.Z` with the release tag. The code is on a release tag, not on a branch, so `git pull` does not work. To update without these steps, run `zerodot update`.
 
 ### Fix blob permissions on an older install
 
