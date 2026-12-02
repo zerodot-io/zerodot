@@ -519,9 +519,12 @@ function ProjectLayout() {
       </button>
       <div
         inert={hidden}
-        className={`fixed top-1/2 left-3 z-20 flex -translate-y-1/2 items-stretch max-md:hidden rounded-xl border bg-card shadow-md motion-reduce:transition-none ${animate ? "transition-[translate,opacity] duration-150 ease-out" : ""} ${hidden ? "pointer-events-none -translate-x-2 opacity-0" : ""}`}
+        className={`fixed top-1/2 left-3 z-20 flex max-h-[calc(100dvh-15rem)] -translate-y-1/2 items-stretch max-md:hidden rounded-xl border bg-card shadow-md motion-reduce:transition-none ${animate ? "transition-[translate,opacity] duration-150 ease-out" : ""} ${hidden ? "pointer-events-none -translate-x-2 opacity-0" : ""}`}
       >
-        <nav aria-label={m.nav_project()} className="flex flex-col items-center gap-1 p-1.5">
+        <nav
+          aria-label={m.nav_project()}
+          className="flex min-h-0 flex-col items-center gap-1 overflow-y-auto p-1.5"
+        >
           <Tooltip label={m.nav_about()} side="right">
             <button
               type="button"
