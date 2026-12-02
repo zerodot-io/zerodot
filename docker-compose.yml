@@ -159,7 +159,9 @@ services:
       ZERODOT_MAX_LISTEN_TRIGGERS: ${ZERODOT_MAX_LISTEN_TRIGGERS:-100}
       ZERODOT_SAVE_SUCCESS_NODE_DATA: ${ZERODOT_SAVE_SUCCESS_NODE_DATA:-true}
     # Set ZERODOT_BLOB_DIR=/blobs to keep files and large outputs on disk. web, api and worker share it.
-    volumes: [blob-data:/blobs, node-packages:/nodes]
+    # Set ZERODOT_FILES_DIR=/files to turn on Read/Write Files. /files is the host folder ZERODOT_FILES_HOST_DIR
+    # (default ./files). The container user (uid 1000) must own it: chown 1000:1000 ./files
+    volumes: [blob-data:/blobs, node-packages:/nodes, "${ZERODOT_FILES_HOST_DIR:-./files}:/files"]
     # default: Postgres and Valkey. internal: the sandbox.
     networks: [default, internal]
     depends_on:

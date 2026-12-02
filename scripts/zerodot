@@ -1291,6 +1291,19 @@ show_value() {
   else printf '%s\n' "$2" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@#\1***@#'; fi
 }
 
+# prepare_files_dir: Docker mode. ZERODOT_FILES_DIR is set, so make the host folder for /files and give it to
+# the container user (uid 1000). Else the worker cannot write there.
+prepare_files_dir() {
+  local host
+  [[ "$MODE" == docker ]] || return 0
+  host=$(env_get "$DIR" ZERODOT_FILES_HOST_DIR)
+  host="${host:-./files}"
+  [[ "$host" == /* ]] || host="$DIR/${host#./}"
+  mkdir -p "$host"
+  if ((IS_MAC == 0)); then chown 1000:1000 "$host" 2>/dev/null || note "Run: chown 1000:1000 $host"; fi
+  ok "Folder for /files: $host"
+}
+
 config_usage() { echo "Use: zerodot config [NAME] [list | available | get KEY | set KEY=VALUE... | on KEY... | off KEY... | unset KEY...] [--yes] [--no-restart] [--force] [--show]"; }
 
 cmd_config() {
@@ -1410,6 +1423,9 @@ cmd_config() {
     if [[ "$action" == set ]]; then env_set "$DIR" "${keys[$i]}" "${pairs[$i]}"; else env_unset "$DIR" "${keys[$i]}"; fi
   done
   ok "Wrote .env"
+  for i in "${!keys[@]}"; do
+    if [[ "${keys[$i]}" == ZERODOT_FILES_DIR || "${keys[$i]}" == ZERODOT_FILES_HOST_DIR ]] && [[ -n "$(env_get "$DIR" ZERODOT_FILES_DIR)" ]]; then prepare_files_dir; break; fi
+  done
   if ((!norestart && !yes)); then
     if [[ "$MODE" == docker ]]; then echo "  Docker recreates the services that the change affects."
     else echo "  The 4 services restart (a few seconds offline)."; fi
