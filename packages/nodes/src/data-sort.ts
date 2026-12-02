@@ -25,8 +25,8 @@ function shuffle<T>(items: T[], random: () => number): T[] {
   const result = items.slice();
   for (let i = result.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1));
-    const a = result[i] ?? (null as unknown as T);
-    const b = result[j] ?? (null as unknown as T);
+    const a = result[i] as T;
+    const b = result[j] as T;
     result[i] = b;
     result[j] = a;
   }
@@ -95,13 +95,10 @@ export default defineNode({
       .default(DEFAULT_CODE)
       .meta({ title: "Comparator Code", ui: "code" }),
     // When on, field paths like "user.name" are treated as a single literal key.
-    disableDotNotation: z
-      .boolean()
-      .default(false)
-      .meta({
-        title: "Disable Dot Notation",
-        hint: "Treat field names as literal keys (dots are not path separators)",
-      }),
+    disableDotNotation: z.boolean().default(false).meta({
+      title: "Disable Dot Notation",
+      hint: "Treat field names as literal keys (dots are not path separators)",
+    }),
     timeoutMs: z
       .number()
       .int()
@@ -125,10 +122,13 @@ export default defineNode({
   ports: { in: ["in"], out: ["out"] },
   subtitle: (config) => {
     const t = config.sortType ?? "singleField";
-    if (t === "singleField") return `${String(config.field || "item")} ${String(config.order ?? "ascending")}`;
+    if (t === "singleField")
+      return `${String(config.field || "item")} ${String(config.order ?? "ascending")}`;
     if (t === "multipleFields") {
       const fs = Array.isArray(config.fields) ? config.fields : [];
-      return fs.length > 0 ? fs.map((f: { fieldName: string }) => f.fieldName).join(", ") : "no fields";
+      return fs.length > 0
+        ? fs.map((f: { fieldName: string }) => f.fieldName).join(", ")
+        : "no fields";
     }
     if (t === "random") return "random";
     return "code";
@@ -180,8 +180,8 @@ export default defineNode({
 
     // Default: singleField
     const sign = config.order === "descending" ? -1 : 1;
-    const data = [...items].sort((x, y) =>
-      sign * compare(getField(x, config.field, dot), getField(y, config.field, dot)),
+    const data = [...items].sort(
+      (x, y) => sign * compare(getField(x, config.field, dot), getField(y, config.field, dot)),
     );
     return { port: "out", data };
   },
