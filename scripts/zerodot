@@ -56,8 +56,8 @@ Commands:
   doctor [NAME|--all]        Check the health of an install (changes nothing)
   workers [NAME] [set N | concurrency N | sandboxes N] [--raise-db] [--yes]
                              Show or change workers, runs per worker and sandboxes
-  config [NAME] [list | get KEY | set KEY=VALUE... | unset KEY...] [--yes] [--no-restart] [--force]
-                             Show or change .env settings (secrets stay hidden)
+  config [NAME] [list | available | get KEY | set KEY=VALUE... | on KEY... | off KEY... | unset KEY...] [--yes] [--no-restart] [--force]
+                             Show or change .env settings (secrets stay hidden). Asks before it restarts
   uninstall [NAME] [OPTIONS] Remove the install. Options go to install.sh (--purge)
   help                       Show this text
 USAGE
@@ -1291,11 +1291,11 @@ show_value() {
   else printf '%s\n' "$2" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@#\1***@#'; fi
 }
 
-config_usage() { echo "Use: zerodot config [NAME] [list | get KEY | set KEY=VALUE... | unset KEY...] [--yes] [--no-restart] [--force] [--show]"; }
+config_usage() { echo "Use: zerodot config [NAME] [list | available | get KEY | set KEY=VALUE... | on KEY... | off KEY... | unset KEY...] [--yes] [--no-restart] [--force] [--show]"; }
 
 cmd_config() {
   local yes=0 norestart=0 force=0 show=0 a action key value line pairs=() keys=() pos=() k v i
-  pick_named "list get set unset" "$@"
+  pick_named "list available get set on off unset" "$@"
   for a in ${REST[@]+"${REST[@]}"}; do
     case "$a" in
       -y | --yes) yes=1 ;;
@@ -1316,6 +1316,25 @@ cmd_config() {
         printf '%s=%s\n' "$key" "$(show_value "$key" "$value")"
       done < <(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' "$DIR/.env" | LC_ALL=C sort || true)
       return 0
+      ;;
+    available)
+      # Every setting that .env.example knows, with its comment. Shows if it is set in .env.
+      [[ -f "$DIR/.env.example" ]] || die "$DIR/.env.example not found."
+      while IFS= read -r line; do
+        key="${line%%=*}"; key="${key#\# }"
+        if grep -q "^${key}=" "$DIR/.env" 2>/dev/null; then v="set"; else v="-"; fi
+        printf '%-4s %s\n' "$v" "$key"
+      done < <(grep -E '^(# )?[A-Z][A-Z0-9_]*=' "$DIR/.env.example" || true)
+      return 0
+      ;;
+    on | off)
+      ((${#pos[@]} >= 2)) || die "Give a KEY. $(config_usage)"
+      [[ "$action" == on ]] && v=true || v=false
+      for k in "${pos[@]:1}"; do
+        [[ "$k" =~ ^[A-Z][A-Z0-9_]*$ ]] || die "'$k' is not a valid KEY."
+        keys+=("$k"); pairs+=("$v")
+      done
+      action=set
       ;;
     get)
       ((${#pos[@]} == 2)) || die "Give one KEY. $(config_usage)"
@@ -1385,19 +1404,19 @@ cmd_config() {
     k="${keys[$i]}"
     if [[ "$action" == set ]]; then echo "  set   $k=$(show_value "$k" "${pairs[$i]}")"; else echo "  unset $k"; fi
   done
-  if ((norestart)); then
-    echo "  The services are not restarted."
-  elif [[ "$MODE" == docker ]]; then
-    echo "  Docker recreates the services that the change affects."
-  else
-    echo "  The 4 services restart (a few seconds offline)."
-  fi
   ((yes)) || ask_yes "Change .env of ${NAME}?"
   env_backup "$DIR"
   for i in "${!keys[@]}"; do
     if [[ "$action" == set ]]; then env_set "$DIR" "${keys[$i]}" "${pairs[$i]}"; else env_unset "$DIR" "${keys[$i]}"; fi
   done
   ok "Wrote .env"
+  if ((!norestart && !yes)); then
+    if [[ "$MODE" == docker ]]; then echo "  Docker recreates the services that the change affects."
+    else echo "  The 4 services restart (a few seconds offline)."; fi
+    printf 'Restart now to apply it? [y/N] '
+    read -r a || a=""
+    [[ "$a" == [yY]* ]] || norestart=1
+  fi
   if ((norestart)); then
     if [[ "$MODE" == docker ]]; then note "Apply it with: cd $DIR && docker compose up -d"
     else note "Apply it with: zerodot restart $NAME"; fi
