@@ -5,7 +5,13 @@ import { catalog, credentialTypeCatalog, validateCredentialData } from "@zerodot
 import { runStreamKey } from "@zerodot/queue";
 import { z } from "zod";
 import type { CredentialWarning } from "../credential-link";
-import { buildInsights } from "../insights.server";
+import {
+  buildInsightsErrors,
+  buildInsightsNodes,
+  buildInsightsSummary,
+  buildInsightsTimeseries,
+  buildInsightsWorkflows,
+} from "../insights.server";
 import { catalogPackagesForTypes } from "../node-catalog";
 import { searchNodeCatalog } from "../node-lookup.server";
 import { streamEvents } from "../stream.server";
@@ -554,7 +560,7 @@ const credentials: Route[] = [
       const patch = Object.fromEntries(
         Object.entries(body.fields ?? {}).filter(([, v]) => v !== ""),
       );
-      const current = (await ctx.scope.credentials.list()).find((c) => c.id === params.id);
+      const current = await ctx.scope.credentials.getSummary(params.id);
       if (!current) throw notFound("Credential");
       const problem = validateCredentialData(current.type, patch, { partial: true });
       if (problem) throw badRequest(problem);
@@ -853,14 +859,13 @@ const tables: Route[] = [
 
 // ---- Insights ----
 
-function insightsFor(ctx: ApiContext, query: z.output<typeof s.insightsQuery>) {
-  const ids = query.workflowId === undefined ? [] : [query.workflowId].flat();
-  return buildInsights(ctx.scope, {
+function insightsInput(query: z.output<typeof s.insightsQuery>) {
+  return {
     range: query.range,
-    workflowIds: ids,
+    workflowIds: query.workflowId === undefined ? [] : [query.workflowId].flat(),
     triggerType: query.triggerType,
     includeTest: query.includeTest,
-  });
+  };
 }
 
 const insights: Route[] = [
@@ -872,8 +877,13 @@ const insights: Route[] = [
     query: s.insightsQuery,
     response: s.insightsSummary,
     async handler(ctx, { query }) {
-      const data = await insightsFor(ctx, query);
-      return { from: iso(data.from), to: iso(data.to), ...data.kpis };
+      const data = await buildInsightsSummary(ctx.scope, insightsInput(query));
+      return {
+        from: iso(data.from),
+        to: iso(data.to),
+        current: data.current,
+        previous: data.previous,
+      };
     },
   }),
   defineRoute({
@@ -884,7 +894,7 @@ const insights: Route[] = [
     query: s.insightsQuery,
     response: s.insightsTimeseries,
     async handler(ctx, { query }) {
-      const data = await insightsFor(ctx, query);
+      const data = await buildInsightsTimeseries(ctx.scope, insightsInput(query));
       return {
         from: iso(data.from),
         to: iso(data.to),
@@ -901,9 +911,9 @@ const insights: Route[] = [
     query: s.insightsQuery,
     response: s.insightsWorkflows,
     async handler(ctx, { query }) {
-      const data = await insightsFor(ctx, query);
+      const table = await buildInsightsWorkflows(ctx.scope, insightsInput(query));
       return {
-        workflows: data.table.map(({ trend: _trend, ...w }) => ({
+        workflows: table.map(({ trend: _trend, ...w }) => ({
           ...w,
           lastRunAt: w.lastRunAt ? iso(w.lastRunAt) : null,
           lastFailureAt: w.lastFailureAt ? iso(w.lastFailureAt) : null,
@@ -919,7 +929,7 @@ const insights: Route[] = [
     query: s.insightsQuery,
     response: s.insightsNodes,
     async handler(ctx, { query }) {
-      return { nodes: (await insightsFor(ctx, query)).allNodes };
+      return { nodes: await buildInsightsNodes(ctx.scope, insightsInput(query)) };
     },
   }),
   defineRoute({
@@ -930,9 +940,9 @@ const insights: Route[] = [
     query: s.insightsQuery,
     response: s.insightsErrors,
     async handler(ctx, { query }) {
-      const data = await insightsFor(ctx, query);
+      const errors = await buildInsightsErrors(ctx.scope, insightsInput(query));
       return {
-        errors: data.errors.map((e) => ({
+        errors: errors.map((e) => ({
           ...e,
           firstSeenAt: iso(e.firstSeenAt),
           lastSeenAt: iso(e.lastSeenAt),

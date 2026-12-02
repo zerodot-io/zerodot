@@ -14,8 +14,7 @@ export type InsightsInput = {
   includeTest: boolean;
 };
 
-/** Everything the insights page shows. The API routes and the MCP tool read parts of it. */
-export async function buildInsights(scope: OrganizationScope, data: InsightsInput) {
+function insightsContext(data: InsightsInput) {
   const length = RANGES[data.range].ms;
   const to = new Date(hourStart(new Date()).getTime() + HOUR_MS);
   const from = new Date(to.getTime() - length);
@@ -28,27 +27,20 @@ export async function buildInsights(scope: OrganizationScope, data: InsightsInpu
     triggerType: data.triggerType,
     includeTest: data.includeTest,
   };
-  const single = data.workflowIds.length === 1 ? data.workflowIds[0] : undefined;
+  return { from, to, previousFrom, granularity, filter };
+}
 
-  const [current, previous, series, workflowRows, nodeRows, errors, workflows, publishes] =
-    await Promise.all([
-      scope.stats.summary(filter),
-      scope.stats.summary({ ...filter, from: previousFrom, to: from }),
-      scope.stats.timeseries(filter, granularity),
-      scope.stats.workflows(filter, granularity),
-      scope.stats.nodes(filter),
-      scope.stats.errors(filter, 10),
-      scope.workflows.list({ limit: 200 }),
-      single ? scope.stats.publishes(single, filter) : Promise.resolve([]),
-    ]);
-
+function mapNodeRows(
+  nodeRows: Awaited<ReturnType<OrganizationScope["stats"]["nodes"]>>,
+  workflows: { id: string; draftGraph: unknown }[],
+): NodeRow[] {
   // Node names live in the graph. The rollup keeps the id and the type.
   const names = new Map<string, Map<string, string>>();
-  for (const wf of workflows.items) {
+  for (const wf of workflows) {
     const parsed = graphSchema.safeParse(wf.draftGraph);
     if (parsed.success) names.set(wf.id, new Map(parsed.data.nodes.map((n) => [n.id, n.name])));
   }
-  const nodes: NodeRow[] = nodeRows.map((n) => {
+  return nodeRows.map((n) => {
     const runs = n.succeeded + n.failed;
     const stats = durationStats({
       succeeded: n.succeeded,
@@ -69,6 +61,73 @@ export async function buildInsights(scope: OrganizationScope, data: InsightsInpu
       p95Ms: stats.p95Ms,
     };
   });
+}
+
+export async function buildInsightsSummary(scope: OrganizationScope, data: InsightsInput) {
+  const { from, to, previousFrom, filter } = insightsContext(data);
+  const [current, previous] = await Promise.all([
+    scope.stats.summary(filter),
+    scope.stats.summary({ ...filter, from: previousFrom, to: from }),
+  ]);
+  return { from, to, current: toKpis(current), previous: toKpis(previous) };
+}
+
+export async function buildInsightsTimeseries(scope: OrganizationScope, data: InsightsInput) {
+  const { from, to, granularity, filter } = insightsContext(data);
+  const series = await scope.stats.timeseries(filter, granularity);
+  return {
+    from,
+    to,
+    granularity,
+    series: series.map((p) => ({ bucket: p.bucket, ...toKpis({ ...p, hasTimeSaved: true }) })),
+  };
+}
+
+export async function buildInsightsWorkflows(scope: OrganizationScope, data: InsightsInput) {
+  const { granularity, filter } = insightsContext(data);
+  const workflowRows = await scope.stats.workflows(filter, granularity);
+  return workflowRows.map((w) => ({
+    workflowId: w.workflowId,
+    workflowName: w.workflowName,
+    lastRunAt: w.lastRunAt,
+    lastFailureAt: w.lastFailureAt,
+    trend: w.trend,
+    ...toKpis(w),
+  }));
+}
+
+export async function buildInsightsNodes(scope: OrganizationScope, data: InsightsInput) {
+  const { filter } = insightsContext(data);
+  const [nodeRows, workflows] = await Promise.all([
+    scope.stats.nodes(filter),
+    scope.workflows.list({ limit: 200 }),
+  ]);
+  return mapNodeRows(nodeRows, workflows.items).sort((a, b) => b.runs - a.runs);
+}
+
+export async function buildInsightsErrors(scope: OrganizationScope, data: InsightsInput) {
+  const { filter } = insightsContext(data);
+  return scope.stats.errors(filter, 10);
+}
+
+/** Everything the insights page shows. */
+export async function buildInsights(scope: OrganizationScope, data: InsightsInput) {
+  const { from, to, previousFrom, granularity, filter } = insightsContext(data);
+  const single = data.workflowIds.length === 1 ? data.workflowIds[0] : undefined;
+
+  const [current, previous, series, workflowRows, nodeRows, errors, workflows, publishes] =
+    await Promise.all([
+      scope.stats.summary(filter),
+      scope.stats.summary({ ...filter, from: previousFrom, to: from }),
+      scope.stats.timeseries(filter, granularity),
+      scope.stats.workflows(filter, granularity),
+      scope.stats.nodes(filter),
+      scope.stats.errors(filter, 10),
+      scope.workflows.list({ limit: 200 }),
+      single ? scope.stats.publishes(single, filter) : Promise.resolve([]),
+    ]);
+
+  const nodes = mapNodeRows(nodeRows, workflows.items);
 
   const toPoint = (p: (typeof series)[number]) => ({
     bucket: p.bucket,

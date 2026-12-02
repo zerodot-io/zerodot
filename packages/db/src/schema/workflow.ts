@@ -46,7 +46,10 @@ export const workflow = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("workflow_org_created_idx").on(t.organizationId, t.createdAt.desc(), t.id.desc())],
+  (t) => [
+    index("workflow_org_created_idx").on(t.organizationId, t.createdAt.desc(), t.id.desc()),
+    index("workflow_org_name_pattern_idx").on(t.organizationId, sql`${t.name} text_pattern_ops`),
+  ],
 );
 
 export const workflowVersion = pgTable(
@@ -61,7 +64,14 @@ export const workflowVersion = pgTable(
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [unique("workflow_version_unique").on(t.workflowId, t.version)],
+  (t) => [
+    unique("workflow_version_unique").on(t.workflowId, t.version),
+    index("workflow_version_workflow_created_idx").on(
+      t.workflowId,
+      t.createdAt.desc(),
+      t.id.desc(),
+    ),
+  ],
 );
 
 /**

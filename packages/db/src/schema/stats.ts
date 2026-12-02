@@ -46,6 +46,7 @@ export const runStats = pgTable(
       columns: [t.organizationId, t.workflowId, t.bucketStart, t.mode, t.triggerType],
     }),
     index("run_stats_org_bucket_idx").on(t.organizationId, t.bucketStart),
+    index("run_stats_bucket_idx").on(t.bucketStart),
   ],
 );
 
@@ -68,6 +69,7 @@ export const nodeStats = pgTable(
       columns: [t.organizationId, t.workflowId, t.nodeType, t.nodeId, t.bucketStart, t.mode],
     }),
     index("node_stats_org_bucket_idx").on(t.organizationId, t.bucketStart),
+    index("node_stats_bucket_idx").on(t.bucketStart),
   ],
 );
 
@@ -91,5 +93,6 @@ export const errorStats = pgTable(
       columns: [t.organizationId, t.workflowId, t.fingerprint, t.bucketStart, t.mode],
     }),
     index("error_stats_org_bucket_idx").on(t.organizationId, t.bucketStart),
+    index("error_stats_bucket_idx").on(t.bucketStart),
   ],
 );

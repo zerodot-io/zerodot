@@ -48,7 +48,7 @@ export function apiKeys(db: Db, organizationId: string) {
         .select(summaryColumns)
         .from(apiKey)
         .where(eq(apiKey.organizationId, organizationId))
-        .orderBy(desc(apiKey.createdAt), desc(apiKey.id));
+        .orderBy(sql`${apiKey.createdAt} desc nulls last`, desc(apiKey.id));
     },
 
     async create(input: {

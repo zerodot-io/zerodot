@@ -420,6 +420,7 @@ export const listenForTestEventFn = createServerFn({ method: "POST" })
       data.method ?? "POST",
       data.mode ?? "immediate",
       data.service && { type: data.service.type, config: data.service.config },
+      { claim: false },
     );
     return { ok: true };
   });
@@ -718,9 +719,7 @@ export const listRunsFn = createServerFn({ method: "GET" })
     const orgWorkflows = (await orgScope(ctx)).workflows;
     const versionIds = [...new Set(page.items.flatMap((r) => (r.versionId ? [r.versionId] : [])))];
     const versions = new Map(
-      await Promise.all(
-        versionIds.map(async (id) => [id, await orgWorkflows.getVersion(id)] as const),
-      ),
+      (await orgWorkflows.getVersions(versionIds)).map((v) => [v.id, v] as const),
     );
     /** The name of the trigger node of a run, so a run of an app trigger does not show as "webhook". */
     const triggerNameOf = (r: (typeof page.items)[number]): string | null => {

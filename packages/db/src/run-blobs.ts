@@ -60,29 +60,32 @@ export async function copyBlobsToRun(
     };
   };
   const rows = await db.select().from(runNodeResult).where(eq(runNodeResult.runId, targetId));
-  for (const row of rows) {
-    const next = {
-      input: await mapBlobRefs(row.input, move),
-      output: await mapBlobRefs(row.output, move),
-      inputRef: await mapBlobRefs(row.inputRef, move),
-      outputRef: await mapBlobRefs(row.outputRef, move),
-    };
-    const before = {
-      input: row.input,
-      output: row.output,
-      inputRef: row.inputRef,
-      outputRef: row.outputRef,
-    };
-    if (JSON.stringify(next) === JSON.stringify(before)) continue;
-    await db
-      .update(runNodeResult)
-      .set(next)
-      .where(
-        and(
-          eq(runNodeResult.runId, row.runId),
-          eq(runNodeResult.nodeId, row.nodeId),
-          eq(runNodeResult.attempt, row.attempt),
-        ),
-      );
-  }
+  const updates = await Promise.all(
+    rows.map(async (row) => {
+      const next = {
+        input: await mapBlobRefs(row.input, move),
+        output: await mapBlobRefs(row.output, move),
+        inputRef: await mapBlobRefs(row.inputRef, move),
+        outputRef: await mapBlobRefs(row.outputRef, move),
+      };
+      const before = {
+        input: row.input,
+        output: row.output,
+        inputRef: row.inputRef,
+        outputRef: row.outputRef,
+      };
+      if (JSON.stringify(next) === JSON.stringify(before)) return null;
+      return db
+        .update(runNodeResult)
+        .set(next)
+        .where(
+          and(
+            eq(runNodeResult.runId, row.runId),
+            eq(runNodeResult.nodeId, row.nodeId),
+            eq(runNodeResult.attempt, row.attempt),
+          ),
+        );
+    }),
+  );
+  void updates;
 }

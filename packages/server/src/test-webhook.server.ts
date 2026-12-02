@@ -89,9 +89,10 @@ export async function startListening(
   method: string,
   mode: string,
   check?: ListenCheck,
+  options: { claim?: boolean } = {},
 ) {
   const { redis } = await getServices();
-  await claimTestHook(token, owner);
+  if (options.claim !== false) await claimTestHook(token, owner);
   await redis.del(eventKey(token), runKey(token));
   await redis.set(listenKey(token), JSON.stringify({ method, mode, check }), "EX", LISTEN_SECONDS);
 }

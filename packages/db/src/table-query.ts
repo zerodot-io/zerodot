@@ -91,9 +91,14 @@ function compileCondition(columns: readonly Column[], c: FilterCondition): SQL {
   const key = column.key;
 
   switch (c.op) {
-    case "eq":
+    case "eq": {
       if (c.value === null) return isNullSql(key);
-      return sql`${dataValue(key)} = ${jsonb(checked(column, c.value, c.field))}`;
+      const val = checked(column, c.value, c.field);
+      const exact = sql`${dataValue(key)} = ${jsonb(val)}`;
+      if (column.type === "json") return exact;
+      // Redundant containment lets PostgreSQL use the GIN index on `data`.
+      return sql`(${exact} and r.data @> ${jsonb({ [key]: val })})`;
+    }
     case "neq":
       if (c.value === null) return sql`not ${isNullSql(key)}`;
       return sql`${dataValue(key)} is distinct from ${jsonb(checked(column, c.value, c.field))}`;
@@ -165,9 +170,10 @@ export function compileFilter(columns: readonly Column[], filter: Filter): SQL {
 export function compileSort(columns: readonly Column[], sort: Sort): SQL[] {
   const parts = sort.map(({ field, direction }) => {
     const dir = sql.raw(direction === "desc" ? "desc nulls last" : "asc nulls last");
+    const nonNullDir = sql.raw(direction === "desc" ? "desc" : "asc");
     const target = targetOf(columns, field);
-    if (target.kind === "id") return sql`r.id ${dir}`;
-    if (target.kind === "time") return sql`${target.sql} ${dir}`;
+    if (target.kind === "id") return sql`r.id ${nonNullDir}`;
+    if (target.kind === "time") return sql`${target.sql} ${nonNullDir}`;
     switch (target.column.type) {
       case "number":
         return sql`(${dataText(field)})::numeric ${dir}`;
@@ -179,7 +185,16 @@ export function compileSort(columns: readonly Column[], sort: Sort): SQL[] {
         return sql`${dataText(field)} ${dir}`;
     }
   });
-  return [...parts, sql`r.created_at asc`, sql`r.id asc`];
+  const tail: SQL[] = [];
+  const hasCreated = sort.some((s) => s.field === "createdAt");
+  const hasUpdated = sort.some((s) => s.field === "updatedAt");
+  const hasId = sort.some((s) => s.field === "id");
+  if (!hasCreated && !hasUpdated) tail.push(sql`r.created_at asc`);
+  if (!hasId) {
+    const timeDir = sort.find((s) => s.field === "createdAt" || s.field === "updatedAt")?.direction;
+    tail.push(timeDir === "desc" ? sql`r.id desc` : sql`r.id asc`);
+  }
+  return [...parts, ...tail];
 }
 
 export const isSystemField = (field: string) =>

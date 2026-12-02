@@ -30,6 +30,10 @@ export const trigger = pgTable(
   },
   (t) => [
     index("trigger_type_token_idx").on(t.type, sql`(${t.config}->>'token')`),
+    index("trigger_webhook_address_idx")
+      .on(sql`coalesce(nullif(${t.config}->>'path', ''), ${t.config}->>'token')`)
+      .where(sql`${t.type} = 'webhook'`),
+    index("trigger_org_type_idx").on(t.organizationId, t.type),
     index("trigger_workflow_idx").on(t.workflowId),
   ],
 );
@@ -71,7 +75,20 @@ export const run = pgTable(
   (t) => [
     unique("run_idempotency_unique").on(t.workflowId, t.idempotencyKey),
     index("run_org_created_idx").on(t.organizationId, t.createdAt.desc(), t.id.desc()),
+    index("run_org_status_created_idx").on(
+      t.organizationId,
+      t.status,
+      t.createdAt.desc(),
+      t.id.desc(),
+    ),
     index("run_workflow_created_idx").on(t.workflowId, t.createdAt.desc(), t.id.desc()),
+    index("run_created_idx").on(t.createdAt),
+    index("run_finished_idx")
+      .on(t.finishedAt)
+      .where(sql`${t.finishedAt} is not null and ${t.startedAt} is not null`),
+    index("run_active_workflow_idx")
+      .on(t.workflowId)
+      .where(sql`${t.status} in ('queued', 'running', 'waiting')`),
     // The sweeper looks for runs that never finished. Few rows match, so the index stays small.
     index("run_unfinished_idx")
       .on(t.status, t.createdAt)

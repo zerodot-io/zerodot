@@ -2,6 +2,8 @@
 import {
   forOrganization,
   listCronWorkflowIds,
+  listProjectCronSchedules,
+  listProjectPollSchedules,
   listWorkflowCronSchedules,
   listWorkflowPollSchedules,
 } from "@zerodot/db";
@@ -32,8 +34,43 @@ export async function syncWorkflowSchedules(organizationId: string, workflowId: 
 
 /** Sync every workflow of a project. A project time zone change needs it. */
 export async function syncProjectSchedules(organizationId: string) {
-  const { db } = await getServices();
-  for (const workflowId of await listCronWorkflowIds(db, organizationId)) {
-    await syncWorkflowSchedules(organizationId, workflowId);
+  const { db, systemQueue } = await getServices();
+  const [workflowIds, cronSchedules, pollSchedules] = await Promise.all([
+    listCronWorkflowIds(db, organizationId),
+    listProjectCronSchedules(db, organizationId),
+    listProjectPollSchedules(db, organizationId),
+  ]);
+  if (workflowIds.length === 0) return;
+
+  const cronsByWorkflow = new Map<string, typeof cronSchedules>();
+  for (const s of cronSchedules) {
+    const list = cronsByWorkflow.get(s.workflowId) ?? [];
+    list.push(s);
+    cronsByWorkflow.set(s.workflowId, list);
   }
+  const pollsByWorkflow = new Map<string, typeof pollSchedules>();
+  for (const p of pollSchedules) {
+    const list = pollsByWorkflow.get(p.workflowId) ?? [];
+    list.push(p);
+    pollsByWorkflow.set(p.workflowId, list);
+  }
+
+  await Promise.all(
+    workflowIds.map(async (workflowId) => {
+      await syncSchedulers(
+        systemQueue,
+        cronsByWorkflow.get(workflowId) ?? [],
+        workflowSchedulerPrefix(workflowId),
+      );
+      await syncPollers(
+        systemQueue,
+        pollsByWorkflow.get(workflowId) ?? [],
+        workflowPollerPrefix(workflowId),
+      );
+    }),
+  );
+  const keepTriggerIds = workflowIds.flatMap((id) =>
+    (pollsByWorkflow.get(id) ?? []).map((p) => p.triggerId),
+  );
+  await forOrganization(db, organizationId).workflows.resetPollStates(workflowIds, keepTriggerIds);
 }

@@ -229,49 +229,50 @@ export async function moveWorkflows(db: Db, input: MoveInput): Promise<{ moved: 
 
     // An error workflow must be in the same project as the workflow that uses it.
     const movedSet = new Set(ids);
-    for (const wf of rows) {
-      const graph = graphOf(wf.draftGraph);
-      const draftGraph =
-        graph === null
-          ? wf.draftGraph
-          : {
-              ...graph,
-              nodes: graph.nodes.map((n) =>
-                n.credentialId && !haveCredentials.has(n.credentialId)
-                  ? { ...n, credentialId: null }
-                  : n,
-              ),
-            };
-      await tx
-        .update(workflow)
-        .set({
-          organizationId: target,
-          active: false,
-          draftGraph,
-          errorWorkflowId:
-            wf.errorWorkflowId && movedSet.has(wf.errorWorkflowId) ? wf.errorWorkflowId : null,
-          updatedAt: new Date(),
-        })
-        .where(eq(workflow.id, wf.id));
-    }
+    const now = new Date();
+    await Promise.all(
+      rows.map((wf) => {
+        const graph = graphOf(wf.draftGraph);
+        const draftGraph =
+          graph === null
+            ? wf.draftGraph
+            : {
+                ...graph,
+                nodes: graph.nodes.map((n) =>
+                  n.credentialId && !haveCredentials.has(n.credentialId)
+                    ? { ...n, credentialId: null }
+                    : n,
+                ),
+              };
+        return tx
+          .update(workflow)
+          .set({
+            organizationId: target,
+            active: false,
+            draftGraph,
+            errorWorkflowId:
+              wf.errorWorkflowId && movedSet.has(wf.errorWorkflowId) ? wf.errorWorkflowId : null,
+            updatedAt: now,
+          })
+          .where(eq(workflow.id, wf.id));
+      }),
+    );
     // Workflows that stay use a moved workflow as error workflow: they lose it.
-    await tx
-      .update(workflow)
-      .set({ errorWorkflowId: null })
-      .where(and(eq(workflow.organizationId, source), inArray(workflow.errorWorkflowId, ids)));
-
-    await tx
-      .update(trigger)
-      .set({ organizationId: target })
-      .where(inArray(trigger.workflowId, ids));
-    await tx
-      .update(workflowShare)
-      .set({ organizationId: target })
-      .where(inArray(workflowShare.workflowId, ids));
-    await tx.update(run).set({ organizationId: target }).where(inArray(run.workflowId, ids));
-    for (const table of [runStats, nodeStats, errorStats]) {
-      await tx.update(table).set({ organizationId: target }).where(inArray(table.workflowId, ids));
-    }
+    await Promise.all([
+      tx
+        .update(workflow)
+        .set({ errorWorkflowId: null })
+        .where(and(eq(workflow.organizationId, source), inArray(workflow.errorWorkflowId, ids))),
+      tx.update(trigger).set({ organizationId: target }).where(inArray(trigger.workflowId, ids)),
+      tx
+        .update(workflowShare)
+        .set({ organizationId: target })
+        .where(inArray(workflowShare.workflowId, ids)),
+      tx.update(run).set({ organizationId: target }).where(inArray(run.workflowId, ids)),
+      ...[runStats, nodeStats, errorStats].map((table) =>
+        tx.update(table).set({ organizationId: target }).where(inArray(table.workflowId, ids)),
+      ),
+    ]);
     return { moved: ids };
   });
 }

@@ -75,7 +75,7 @@ export const updateCredentialFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const ctx = await projectFor(data.projectSlug, { admin: true });
     const patch = Object.fromEntries(Object.entries(data.fields ?? {}).filter(([, v]) => v !== ""));
-    const current = (await ctx.scope.credentials.list()).find((c) => c.id === data.id);
+    const current = await ctx.scope.credentials.getSummary(data.id);
     if (!current) throw new Error("Not found");
     const problem = validateCredentialData(current.type, patch, { partial: true });
     if (problem) throw new Error(problem);

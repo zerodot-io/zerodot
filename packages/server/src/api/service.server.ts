@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { findWebhookTrigger, projectSlugOf, type RunRow, webhookToken } from "@zerodot/db";
+import {
+  findWebhookTriggers,
+  projectSlugOf,
+  type RunRow,
+  type WorkflowRow,
+  webhookToken,
+} from "@zerodot/db";
 import {
   buildExport,
   type ExecuteTarget,
@@ -118,7 +124,7 @@ export async function checkedGraphWithHelp(
 async function checkCredentials(ctx: ApiContext, graph: Graph) {
   const used = graph.nodes.filter((n) => n.credentialId && !n.credentialExpression);
   if (used.length === 0) return;
-  const known = new Map((await ctx.scope.credentials.list()).map((c) => [c.id, c]));
+  const known = new Map((await ctx.scope.credentials.listSummaries()).map((c) => [c.id, c]));
   for (const node of used) {
     const found = node.credentialId ? known.get(node.credentialId) : undefined;
     if (!found) throw badRequest(`"${node.name}": the credential does not exist`);
@@ -143,7 +149,7 @@ export async function credentialWarnings(
   const probe = findMissingCredentials(graph, registry, new Set());
   if (probe.length === 0) return [];
   const [known, slug] = await Promise.all([
-    ctx.scope.credentials.list(),
+    ctx.scope.credentials.listSummaries(),
     projectSlugOf(ctx.services.db, ctx.principal.organizationId),
   ]);
   const existing = new Set(known.map((c) => c.id));
@@ -360,6 +366,7 @@ export async function publishWorkflow(
       throw badRequest(`"${node.name}": the poll interval must be a fixed number of seconds`);
     }
   }
+  const webhookPathChecks: { node: (typeof triggerNodes)[number]; path: string }[] = [];
   for (const node of triggerNodes.filter((n) => n.type === "trigger.webhook")) {
     const { authentication, path } = node.config;
     if (authentication && authentication !== "none" && !node.credentialId) {
@@ -367,7 +374,16 @@ export async function publishWorkflow(
     }
     // A path is the address of one trigger. Another trigger must not have it.
     if (typeof path === "string" && path !== "") {
-      const owner = await findWebhookTrigger(ctx.services.db, path);
+      webhookPathChecks.push({ node, path });
+    }
+  }
+  if (webhookPathChecks.length > 0) {
+    const owners = await findWebhookTriggers(
+      ctx.services.db,
+      webhookPathChecks.map((c) => c.path),
+    );
+    for (const { node, path } of webhookPathChecks) {
+      const owner = owners.find((o) => o.address === path);
       if (owner && (owner.workflowId !== workflowId || owner.nodeId !== node.id)) {
         throw badRequest(`"${node.name}": the path "${path}" is already in use`);
       }
@@ -394,8 +410,9 @@ export async function publishWorkflow(
   if (!version) throw notFound("Workflow");
   await ctx.services.syncSchedules(ctx.principal.organizationId, workflowId);
   if (wf.active) {
-    await removeStaleNodeWebhooks(ctx, workflowId, previousHooks, graph.nodes);
-    await syncNodeWebhooks(ctx, workflowId, true);
+    const publishedWf = { ...wf, publishedVersionId: version.id };
+    await removeStaleNodeWebhooks(ctx, publishedWf, previousHooks, graph.nodes);
+    await syncNodeWebhooks(ctx, publishedWf, true);
   }
   return version;
 }
@@ -435,7 +452,7 @@ async function nodeWebhookTargets(
 
 async function runNodeWebhook(
   ctx: ApiContext,
-  workflowId: string,
+  wf: WorkflowRow,
   target: NodeWebhookTarget,
   action: "activate" | "deactivate",
 ) {
@@ -444,7 +461,6 @@ async function runNodeWebhook(
   const definition = registry.get(node.type);
   const run = webhook?.[action];
   if (!definition || !run) return;
-  const wf = await requireWorkflow(ctx, workflowId);
   // An OAuth2 token that is near its end is refreshed first.
   const credential = node.credentialId
     ? await openCredential(ctx.scope.credentials, node.credentialId)
@@ -453,23 +469,22 @@ async function runNodeWebhook(
     config: definition.config.parse(node.config) as Record<string, unknown>,
     credential,
     url: `${ctx.services.baseUrl}/hooks/${token}`,
-    workflow: { id: workflowId, name: wf.name },
+    workflow: { id: wf.id, name: wf.name },
     node: { id: node.id, name: node.name },
     state,
     signal: AbortSignal.timeout(NODE_WEBHOOK_TIMEOUT_MS),
   });
-  if (next !== undefined) await ctx.scope.workflows.setTriggerState(workflowId, node.id, next);
+  if (next !== undefined) await ctx.scope.workflows.setTriggerState(wf.id, node.id, next);
 }
 
 /**
  * `on` registers the webhook of each trigger of the published version at its service. Off removes it.
  * A failed removal does not block a stop. A failed registration blocks the start.
  */
-async function syncNodeWebhooks(ctx: ApiContext, workflowId: string, on: boolean) {
-  const wf = await requireWorkflow(ctx, workflowId);
-  for (const target of await nodeWebhookTargets(ctx, workflowId, wf.publishedVersionId)) {
+async function syncNodeWebhooks(ctx: ApiContext, wf: WorkflowRow, on: boolean) {
+  for (const target of await nodeWebhookTargets(ctx, wf.id, wf.publishedVersionId)) {
     try {
-      await runNodeWebhook(ctx, workflowId, target, on ? "activate" : "deactivate");
+      await runNodeWebhook(ctx, wf, target, on ? "activate" : "deactivate");
     } catch (error) {
       if (on) {
         throw badRequest(
@@ -484,7 +499,7 @@ async function syncNodeWebhooks(ctx: ApiContext, workflowId: string, on: boolean
 /** A trigger that left the graph, or got another credential, must not keep its webhook. */
 async function removeStaleNodeWebhooks(
   ctx: ApiContext,
-  workflowId: string,
+  wf: WorkflowRow,
   previous: NodeWebhookTarget[],
   nodes: Graph["nodes"],
 ) {
@@ -493,7 +508,7 @@ async function removeStaleNodeWebhooks(
     if (kept.has(old.node.id) && kept.get(old.node.id) === (old.node.credentialId ?? null))
       continue;
     try {
-      await runNodeWebhook(ctx, workflowId, old, "deactivate");
+      await runNodeWebhook(ctx, wf, old, "deactivate");
     } catch (error) {
       console.error(JSON.stringify({ msg: "node.webhook_cleanup_failed", error: String(error) }));
     }
@@ -554,7 +569,7 @@ export async function restoreNodeAfterTest(
 ) {
   const wf = await requireWorkflow(ctx, input.workflowId);
   try {
-    if (wf.active) return await syncNodeWebhooks(ctx, input.workflowId, true);
+    if (wf.active) return await syncNodeWebhooks(ctx, wf, true);
     const { definition, webhook } = testableTrigger(input.nodeType);
     const credential = input.credentialId
       ? await openCredential(ctx.scope.credentials, input.credentialId)
@@ -582,7 +597,7 @@ export async function exportWorkflow(ctx: ApiContext, workflowId: string) {
 /** Checks a `.zerodot.json` file against this project. Throws a 400 for a bad file. */
 async function parseImportFile(ctx: ApiContext, file: unknown) {
   const [credentials, variables] = await Promise.all([
-    ctx.scope.credentials.list(),
+    ctx.scope.credentials.listSummaries(),
     ctx.scope.variables.list(),
   ]);
   try {
@@ -786,10 +801,10 @@ export async function setWorkflowActive(ctx: ApiContext, workflowId: string, act
   const wf = await requireWorkflow(ctx, workflowId);
   if (active && !wf.publishedVersionId) throw conflict("Publish the workflow first");
   // Set the webhooks first. When a service refuses the address, the workflow stays off.
-  if (active) await syncNodeWebhooks(ctx, workflowId, true);
+  if (active) await syncNodeWebhooks(ctx, wf, true);
   await ctx.scope.workflows.setActive(workflowId, active);
   await ctx.services.syncSchedules(ctx.principal.organizationId, workflowId);
-  if (!active) await syncNodeWebhooks(ctx, workflowId, false);
+  if (!active) await syncNodeWebhooks(ctx, wf, false);
   return { active };
 }
 
