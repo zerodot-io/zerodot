@@ -745,7 +745,7 @@ async function executeOnce(
     response = await fetch(url, {
       method,
       headers,
-      body: bodyForFetch,
+      body: bodyForFetch as never,
       redirect,
       signal: AbortSignal.any([signal, timeout]),
     });
