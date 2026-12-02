@@ -141,6 +141,8 @@ export default defineNode({
     // Simple mode (legacy)
     const text = typeof config.value === "string" ? config.value : JSON.stringify(config.value);
     const match = config.cases.find((c) => c === text);
-    return { port: match ?? SWITCH_DEFAULT_PORT, data: input };
+    if (match) return { port: match, data: input };
+    // No case matched - route to default port
+    return { port: SWITCH_DEFAULT_PORT, data: input };
   },
 });

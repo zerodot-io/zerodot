@@ -113,7 +113,7 @@ function runAllItemData(config: {
       if (config.include === "specified" && !config.fieldsToInclude.includes(key)) continue;
       if (config.include === "except" && config.fieldsToExclude.includes(key)) continue;
 
-      const value = config.disableDotNotation ? item[key] : getPath(item, key);
+      const value = item[key];
 
       if (!config.keepMissingAndNull && (value === undefined || value === null)) continue;
 

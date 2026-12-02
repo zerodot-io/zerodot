@@ -6,7 +6,7 @@ import { DEFAULT_LIST, getPath, isRecord, listField, toList } from "./list-commo
 /** Read a field by path, or as a literal key when dot notation is disabled. */
 function readField(item: unknown, path: string, dotNotation: boolean): unknown {
   if (!isRecord(item)) return undefined;
-  if (!dotNotation) return getPath(item, path);
+  if (dotNotation) return getPath(item, path);
   return path in item ? item[path] : undefined;
 }
 
