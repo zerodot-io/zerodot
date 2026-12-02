@@ -1,0 +1,1661 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# zerodot: manage a Zerodot install made by scripts/install.sh.
+# install.sh links this file to zerodot in your PATH. Run `zerodot help` for the commands.
+set -euo pipefail
+
+# macOS has bash 3.2 in /bin. This script needs bash 4.4 or newer.
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
+  for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do
+    [[ -x "$b" ]] && exec "$b" "$0" "$@"
+  done
+  echo "error: bash ${BASH_VERSION} is too old. Install a newer bash (macOS: brew install bash), then run again." >&2
+  exit 1
+fi
+
+IS_MAC=0
+case "$(uname -s)" in
+  Linux) ;;
+  Darwin) IS_MAC=1 ;;
+  *) echo "error: zerodot runs on Linux or macOS only." >&2; exit 1 ;;
+esac
+
+STATE_FILE=".zerodot-install"
+# systemd can start a job without HOME.
+((IS_MAC)) || export HOME="${HOME:-/root}"
+DEFAULT_REPO="https://github.com/zerodot-io/zerodot.git"
+SERVICES=(web api worker sandbox)
+
+if [[ -t 1 ]]; then B=$'\033[1m'; G=$'\033[32m'; Y=$'\033[33m'; R=$'\033[31m'; N=$'\033[0m'; else B=""; G=""; Y=""; R=""; N=""; fi
+ok() { printf '  %s✔%s %s\n' "$G" "$N" "$*"; }
+note() { printf '  %s!%s %s\n' "$Y" "$N" "$*"; }
+die() { printf '%serror:%s %s\n' "$R" "$N" "$*" >&2; exit 1; }
+
+usage() {
+  cat <<'USAGE'
+Usage: zerodot <command> [NAME] [options]
+
+NAME is the name, the domain or the folder of an install.
+It can be left out when there is only one install.
+
+Commands:
+  list                       Show all installs (default)
+  status [NAME]              Address, version and state of the services
+  version [NAME]             Installed version and newest release
+  update [NAME] [OPTIONS]    Update (or: upgrade). Options go to install.sh (--version 0.2.25, --backup daily)
+  restart [NAME] [SERVICE]   Restart all services, or one (web, api, worker, sandbox)
+  logs [NAME] [SERVICE]      Follow the logs
+  backup [NAME]              Back up the database and .env now
+  restore [NAME] FILE [--yes] [--no-backup] [--force]
+                             Replace the database with a backup (.sql.gz). Makes a safety backup first
+  stop [NAME] [--yes]        Stop the services. Data stays. Users cannot open the app
+  start [NAME]               Start the services again
+  clear-logs [NAME|--all] [--yes]
+                             Delete the logs of an install, or of all installs
+  doctor [NAME|--all]        Check the health of an install (changes nothing)
+  workers [NAME] [set N | concurrency N | sandboxes N] [--raise-db] [--yes]
+                             Show or change workers, runs per worker and sandboxes
+  config [NAME] [list | get KEY | set KEY=VALUE... | unset KEY...] [--yes] [--no-restart] [--force]
+                             Show or change .env settings (secrets stay hidden)
+  uninstall [NAME] [OPTIONS] Remove the install. Options go to install.sh (--purge)
+  help                       Show this text
+USAGE
+}
+
+# Root: Linux only. macOS never uses sudo.
+cmd="${1:-list}"
+[[ "$cmd" != upgrade ]] || cmd=update  # same command
+case "$cmd" in
+  help | -h | --help) usage; exit 0 ;;
+esac
+if ((IS_MAC == 0)) && ((EUID != 0)); then
+  command -v sudo >/dev/null 2>&1 || die "Run as root."
+  exec sudo --preserve-env=ZERODOT_INSTALL_URL,ZERODOT_REPO,ZERODOT_BRANCH bash "$(readlink -f "$0")" "$@"
+fi
+
+# ---------------------------------------------------------------------------
+# Installs
+# ---------------------------------------------------------------------------
+is_zerodot_dir() { [[ -f "$1/docker-compose.yml" && -f "$1/apps/web/package.json" ]] && grep -q '"@zerodot/web"' "$1/apps/web/package.json"; }
+is_zerodot_install() { is_zerodot_dir "$1" && [[ -f "$1/$STATE_FILE" || -f "$1/.env" ]]; }
+
+unit_exists() {
+  command -v systemctl >/dev/null 2>&1 || return 1
+  local out; out=$(systemctl list-unit-files "$1" 2>/dev/null || true); [[ "$out" == *"$1"* ]]
+}
+
+# state_trusted DIR: 0 when root may trust DIR/.zerodot-install. On Linux, a folder or state file
+# that root does not own (the service user owns the folder in native mode) can hold any text.
+state_trusted() {
+  local dir="$1" u
+  ((IS_MAC == 0)) || return 0
+  [[ -f "$dir/$STATE_FILE" ]] || return 0
+  for u in "$dir" "$dir/$STATE_FILE"; do
+    [[ -L "$u" ]] && return 1
+    [[ "$(stat -c %u "$u" 2>/dev/null || echo 1)" == 0 ]] || return 1
+  done
+  return 0
+}
+
+# state_get DIR KEY. Reads .zerodot-install, else guesses from .env.
+# Untrusted state (see state_trusted): only NAME is read, when it is a safe name. MODE comes from
+# systemd. Other keys use their defaults (so BACKUP_DIR and DATA_DIR are never read from it).
+# state_safe KEY VALUE: true when an untrusted state file may give this KEY with this VALUE.
+# MODE, BACKUP_DIR, DATA_DIR, PG_MODE and RD_MODE never come from an untrusted file.
+state_safe() {
+  case "$1" in
+    NAME) [[ "$2" =~ ^[a-z0-9][a-z0-9-]*$ ]] ;;
+    DOMAIN) [[ "$2" =~ ^[A-Za-z0-9.-]+(:[0-9]+)?$ ]] ;;
+    SCHEME) [[ "$2" =~ ^https?$ ]] ;;
+    PROXY) [[ "$2" =~ ^(caddy|nginx|cloudflared|none)$ ]] ;;
+    BIND) [[ "$2" =~ ^[0-9.]+$ ]] ;;
+    VERSION) [[ "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] ;;
+    BACKUP | AUTO_UPDATE) [[ "$2" =~ ^(off|daily|weekly)$ ]] ;;
+    BACKUP_KEEP | PORT | WEB_PORT | API_PORT | WORKER_PORT | SANDBOX_PORT) [[ "$2" =~ ^[0-9]{1,5}$ ]] ;;
+    DONE) [[ "$2" =~ ^[01]$ ]] ;;
+    *) return 1 ;;
+  esac
+}
+state_get() {
+  local dir="$1" key="$2" value="" trusted=1 nm src
+  src="$dir/$STATE_FILE"
+  state_trusted "$dir" || trusted=0
+  # Linux: install.sh keeps a root-only copy in /etc/zerodot. Use it when the folder is not trusted,
+  # and only when the copy names this folder (DIR=), so a changed NAME cannot point to another install.
+  if ((trusted == 0)) && [[ "$key" != NAME ]]; then
+    nm=$(state_get "$dir" NAME)
+    if [[ -f "/etc/zerodot/${nm}.state" && ! -L "/etc/zerodot/${nm}.state" ]] \
+      && [[ "$(stat -c %u "/etc/zerodot/${nm}.state" 2>/dev/null || echo 1)" == 0 ]] \
+      && grep -qxF "DIR=$dir" "/etc/zerodot/${nm}.state"; then
+      src="/etc/zerodot/${nm}.state"; trusted=1
+    fi
+  fi
+  if [[ -f "$src" ]]; then
+    value=$(grep -m1 "^${key}=" "$src" | cut -d= -f2- || true)
+    if ((trusted == 0)) && ! state_safe "$key" "$value"; then value=""; fi
+  fi
+  if [[ -z "$value" ]]; then
+    case "$key" in
+      DOMAIN) value=$(grep -m1 '^ZERODOT_BASE_URL=' "$dir/.env" 2>/dev/null | cut -d= -f2- | sed -E 's|^https?://||; s|/.*$||' || true) ;;
+      NAME) value=$(basename "$dir") ;;
+      SCHEME) value=$(grep -m1 '^ZERODOT_BASE_URL=' "$dir/.env" 2>/dev/null | sed -nE 's#^ZERODOT_BASE_URL=(https?)://.*#\1#p' || true); value="${value:-https}" ;;
+      MODE)
+        nm=$(state_get "$dir" NAME)
+        if unit_exists "${nm}-api.service"; then value=native; else value=docker; fi
+        ;;
+    esac
+  fi
+  echo "$value"
+}
+
+installed_version() {
+  sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$1/package.json" 2>/dev/null | head -1 || true
+}
+
+INSTALLS=()
+scan_installs() {
+  # $2 is the first argument after the command.
+  local d real seen=" " f h
+  local candidates=(/var/www/* /opt/* /srv/* "$HOME"/*)
+  if ((IS_MAC == 0)) && [[ -n "${SUDO_USER:-}" ]] && command -v getent >/dev/null 2>&1; then
+    h=$(getent passwd "$SUDO_USER" | cut -d: -f6 || true)
+    [[ -z "$h" || "$h" == "$HOME" ]] || candidates+=("$h"/*)
+  fi
+  # A folder in the first argument (the auto-update timer gives it), wherever it is.
+  [[ -z "${2:-}" || ! -d "${2:-}" ]] || candidates+=("$2")
+  if command -v docker >/dev/null 2>&1; then
+    while IFS= read -r f; do [[ -n "$f" ]] && candidates+=("$(dirname "$f")"); done < <(
+      docker compose ls -a --format json 2>/dev/null | grep -o '"ConfigFiles":"[^",]*' | cut -d'"' -f4 || true
+    )
+  fi
+  for d in "${candidates[@]}"; do
+    [[ -d "$d" ]] || continue
+    real=$(readlink -f "$d" 2>/dev/null || echo "$d")
+    [[ "$seen" == *" $real "* ]] && continue
+    seen="$seen$real "
+    ! is_zerodot_install "$real" || INSTALLS+=("$real")
+  done
+  return 0
+}
+
+print_list() {
+  local d
+  printf '  %s%-18s %-30s %-7s %-10s %s%s\n' "$B" NAME DOMAIN MODE VERSION FOLDER "$N"
+  for d in "${INSTALLS[@]}"; do
+    printf '  %-18s %-30s %-7s %-10s %s\n' "$(state_get "$d" NAME)" "$(state_get "$d" DOMAIN)" \
+      "$(state_get "$d" MODE)" "$(installed_version "$d")" "$d"
+  done
+}
+
+# match_install ARG -> sets DIR when ARG is the name, the domain or the folder of an install.
+DIR=""
+match_install() {
+  local arg="$1" d real
+  [[ -n "$arg" ]] || return 1
+  real=$(readlink -f "$arg" 2>/dev/null || echo "$arg")
+  for d in "${INSTALLS[@]}"; do
+    if [[ "$(state_get "$d" NAME)" == "$arg" || "$(state_get "$d" DOMAIN)" == "$arg" || "$d" == "$real" ]]; then
+      DIR="$d"; return 0
+    fi
+  done
+  return 1
+}
+
+# choose_install: asks which install, on a terminal. Sets DIR.
+choose_install() {
+  local i d reply
+  echo "Which install?"
+  for i in "${!INSTALLS[@]}"; do
+    d="${INSTALLS[$i]}"
+    printf '  %s%d)%s %-18s %-30s %-7s %s\n' "$B" $((i + 1)) "$N" "$(state_get "$d" NAME)" \
+      "$(state_get "$d" DOMAIN)" "$(state_get "$d" MODE)" "$(installed_version "$d")"
+  done
+  while true; do
+    printf 'Number or name (q to stop): '
+    read -r reply || { echo; exit 1; }
+    case "$reply" in
+      q | Q) echo "Stopped. Nothing was changed."; exit 0 ;;
+      '') ;;
+      *[!0-9]*) match_install "$reply" && return 0; echo "  No install matches '$reply'." ;;
+      *)
+        if ((reply >= 1 && reply <= ${#INSTALLS[@]})); then DIR="${INSTALLS[$((reply - 1))]}"; return 0; fi
+        echo "  Give a number from 1 to ${#INSTALLS[@]}."
+        ;;
+    esac
+  done
+}
+
+need_installs() {
+  ((${#INSTALLS[@]} > 0)) || die "No Zerodot install found. Install: curl -fsSL https://zerodot.io/install.sh -o install.sh && sudo bash install.sh DOMAIN"
+}
+
+# pick_install ARG: ARG may be empty. Sets DIR.
+pick_install() {
+  need_installs
+  if [[ -n "${1:-}" ]]; then
+    match_install "$1" || die "No install matches '$1'. Run: zerodot list"
+  elif ((${#INSTALLS[@]} == 1)); then
+    DIR="${INSTALLS[0]}"
+  elif [[ -t 0 && -t 1 ]]; then
+    choose_install
+  else
+    print_list
+    die "Give the name: zerodot $cmd NAME"
+  fi
+  NAME=$(state_get "$DIR" NAME)
+  DOMAIN=$(state_get "$DIR" DOMAIN)
+  MODE=$(state_get "$DIR" MODE)
+}
+
+# pick_with_extra ARGS...: the first argument is NAME if it matches an install. Sets DIR and REST.
+REST=()
+pick_with_extra() {
+  need_installs
+  local first="${1:-}"
+  REST=("$@")
+  if [[ -n "$first" && "$first" != -* ]]; then
+    match_install "$first" || die "No install matches '$first'. Run: zerodot list"
+    REST=("${@:2}")
+    pick_install "$first"
+  else
+    pick_install ""
+  fi
+}
+
+valid_service() {
+  local s
+  for s in "${SERVICES[@]}"; do [[ "$1" == "$s" ]] && return 0; done
+  return 1
+}
+
+# ---------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------
+newest_release() {
+  local repo="$1" tags=""
+  if command -v git >/dev/null; then
+    tags=$(GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=10 ls-remote --tags --refs -- "$repo" 'v*' 2>/dev/null | sed 's#.*refs/tags/v##' || true)
+  fi
+  if [[ -z "$tags" ]] && command -v curl >/dev/null && [[ "$repo" == https://github.com/* ]]; then
+    local slug="${repo#https://github.com/}"; slug="${slug%.git}"
+    tags=$(curl -fsSL --max-time 8 "https://api.github.com/repos/${slug}/releases/latest" 2>/dev/null \
+      | sed -n 's/.*"tag_name": *"v\{0,1\}\([^"]*\)".*/\1/p' || true)
+  fi
+  printf '%s\n' "$tags" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1 || true
+}
+
+# repo_of DIR: the origin URL of the install. Only https:// is used.
+repo_of() {
+  local repo=""
+  # ZERODOT_REPO comes from the admin. .git/config can be changed by the service user (native mode).
+  if [[ -n "${ZERODOT_REPO:-}" ]]; then echo "$ZERODOT_REPO"; return 0; fi
+  [[ ! -f "$1/.git/config" ]] || repo=$(git config -f "$1/.git/config" remote.origin.url 2>/dev/null || true)
+  [[ "$repo" == https://* ]] || repo="$DEFAULT_REPO"
+  echo "$repo"
+}
+
+# version_lines: prints the version lines for the install in DIR.
+version_lines() {
+  local cur newest fixed
+  cur=$(installed_version "$DIR")
+  fixed=$(state_get "$DIR" VERSION)
+  newest=$(newest_release "$(repo_of "$DIR")")
+  echo "  Installed:      ${cur:-unknown}"
+  echo "  Newest release: ${newest:-unknown}"
+  if [[ -z "$newest" ]]; then
+    echo "  The newest release is not known now. Check the network."
+  elif [[ -n "$cur" && "$cur" != "$newest" && "$(printf '%s\n%s\n' "$cur" "$newest" | sort -V | tail -1)" == "$newest" ]]; then
+    echo "  Update available: $cur to $newest. Run: zerodot update $NAME"
+  elif [[ -n "$cur" && "$cur" != "$newest" ]]; then
+    echo "  Installed is newer than the newest release."
+  else
+    echo "  Up to date."
+  fi
+  if [[ -n "$fixed" && "$fixed" != latest ]]; then
+    echo "  Fixed on release $fixed. Follow new releases: zerodot update $NAME --version latest"
+  fi
+}
+
+cmd_status() {
+  local s state
+  pick_install "${1:-}"
+  echo "  Name:      $NAME"
+  echo "  Address:   $(state_get "$DIR" SCHEME)://$DOMAIN"
+  echo "  Mode:      $MODE"
+  echo "  Folder:    $DIR"
+  echo "  Backups:   $(state_get "$DIR" BACKUP | sed 's/^$/off/')"
+  echo "  Updates:   $(state_get "$DIR" AUTO_UPDATE | sed 's/^$/off/')"
+  version_lines
+  echo "  Services:"
+  if [[ "$MODE" == native ]]; then
+    for s in "${SERVICES[@]}"; do
+      state=$(systemctl is-active "${NAME}-${s}" 2>/dev/null || true)
+      printf '    %-10s %s\n' "$s" "${state:-unknown}"
+    done
+  else
+    (cd "$DIR" && docker compose ps --all --format '{{.Service}}\t{{.State}}') | awk -F'\t' '{printf "    %-10s %s\n", $1, $2}'
+  fi
+}
+
+cmd_version() {
+  pick_install "${1:-}"
+  version_lines
+}
+
+# installer_url: the install.sh of the newest release. Else the one on zerodot.io.
+installer_url() {
+  local repo slug newest
+  if [[ -n "${ZERODOT_INSTALL_URL:-}" ]]; then
+    [[ "$ZERODOT_INSTALL_URL" == https://* ]] || die "ZERODOT_INSTALL_URL must start with https://"
+    echo "$ZERODOT_INSTALL_URL"; return 0
+  fi
+  repo=$(repo_of "$DIR")
+  newest=$(newest_release "$repo")
+  if [[ -n "$newest" && "$repo" == https://github.com/* ]]; then
+    slug="${repo#https://github.com/}"; slug="${slug%.git}"
+    echo "https://raw.githubusercontent.com/${slug}/v${newest}/scripts/install.sh"
+  else
+    echo "https://zerodot.io/install.sh"
+  fi
+}
+
+# root_owns FILE: true when root owns FILE and its folder (Linux). Root must not run files others can write.
+root_owns() {
+  [[ "$(stat -c %U "$1" 2>/dev/null)" == root && "$(stat -c %U "$(dirname "$1")" 2>/dev/null)" == root ]]
+}
+
+# run_installer FLAG ARGS...: run the newest install.sh with FLAG (--update or --uninstall).
+# It downloads the installer. If that fails, it uses the copy in the install folder.
+TMP_INSTALLER=""
+run_installer() {
+  local flag="$1" url status=0 first=""
+  shift
+  url=$(installer_url)
+  TMP_INSTALLER=$(mktemp)
+  trap 'rm -f "${TMP_INSTALLER:-}"' EXIT
+  if command -v curl >/dev/null 2>&1 \
+    && curl -fsSL --proto '=https' --proto-redir '=https' --max-time 30 "$url" -o "$TMP_INSTALLER" 2>/dev/null \
+    && [[ -s "$TMP_INSTALLER" ]] && { IFS= read -r first <"$TMP_INSTALLER" || true; } && [[ "$first" == '#!/usr/bin/env bash' ]] \
+    && bash -n "$TMP_INSTALLER" 2>/dev/null; then
+    ok "Installer: $url"
+    bash "$TMP_INSTALLER" "$DOMAIN" "$flag" "$@" || status=$?
+  else
+    note "Cannot download the newest installer from $url. Using the copy in $DIR."
+    [[ -f "$DIR/scripts/install.sh" ]] || die "$DIR/scripts/install.sh not found."
+    if ((IS_MAC == 0)) && ((EUID == 0)) && ! root_owns "$DIR/scripts/install.sh"; then
+      die "Root does not run $DIR/scripts/install.sh: root does not own it. Fix the network, or set ZERODOT_INSTALL_URL to an https:// installer."
+    fi
+    ok "Installer: $DIR/scripts/install.sh"
+    bash "$DIR/scripts/install.sh" "$DOMAIN" "$flag" "$@" || status=$?
+  fi
+  exit "$status"
+}
+
+cmd_update() {
+  pick_with_extra "$@"
+  run_installer --update ${REST[@]+"${REST[@]}"}
+}
+
+cmd_uninstall() {
+  pick_with_extra "$@"
+  run_installer --uninstall ${REST[@]+"${REST[@]}"}
+}
+
+# pick_service ARGS...: NAME and SERVICE, both optional. Sets DIR and SERVICE.
+SERVICE=""
+pick_service() {
+  need_installs
+  local a="${1:-}" b="${2:-}"
+  SERVICE=""
+  if [[ -n "$a" ]] && match_install "$a"; then
+    pick_install "$a"; SERVICE="$b"
+  elif [[ -n "$a" && ${#INSTALLS[@]} -eq 1 ]]; then
+    pick_install ""; SERVICE="$a"
+  else
+    pick_install "$a"
+  fi
+  [[ -z "$SERVICE" || "$MODE" != native ]] || valid_service "$SERVICE" || die "Unknown service '$SERVICE'. Use: web, api, worker or sandbox."
+}
+
+cmd_restart() {
+  local s units=()
+  pick_service "$@"
+  if [[ "$MODE" == native ]]; then
+    if [[ -n "$SERVICE" ]]; then units=("${NAME}-${SERVICE}"); else for s in "${SERVICES[@]}"; do units+=("${NAME}-${s}"); done; fi
+    systemctl restart "${units[@]}"
+    ok "Restarted ${units[*]}"
+  else
+    cd "$DIR"
+    docker compose restart ${SERVICE:+"$SERVICE"}
+    ok "Restarted ${SERVICE:-$NAME}"
+  fi
+}
+
+cmd_logs() {
+  local s args=()
+  pick_service "$@"
+  if [[ "$MODE" == native ]]; then
+    if [[ -n "$SERVICE" ]]; then args=(-u "${NAME}-${SERVICE}"); else for s in "${SERVICES[@]}"; do args+=(-u "${NAME}-${s}"); done; fi
+    exec journalctl -f "${args[@]}"
+  else
+    cd "$DIR"
+    exec docker compose logs -f --tail 200 ${SERVICE:+"$SERVICE"}
+  fi
+}
+
+# backup_dir_of: the backup folder of the install in DIR.
+backup_dir_of() {
+  local out
+  out=$(state_get "$DIR" BACKUP_DIR)
+  if [[ -z "$out" ]]; then
+    if ((IS_MAC)); then out="$HOME/${NAME}-backups"; else out="/var/backups/${NAME}"; fi
+  fi
+  echo "$out"
+}
+
+# do_backup: back up the database and .env of the install in DIR. Sets BACKUP_FILE.
+BACKUP_PART=""
+BACKUP_FILE=""
+do_backup() {
+  local out pg_mode url file
+  out=$(backup_dir_of)
+  pg_mode=$(state_get "$DIR" PG_MODE)
+  cd "$DIR"
+  umask 077
+  mkdir -p "$out"
+  [[ -d "$out" && -w "$out" ]] || die "Cannot write in the backup folder $out."
+  # Never overwrite a backup: two backups in the same second get -2, -3 ...
+  local stamp n=1
+  stamp=$(date +%Y%m%d-%H%M%S)
+  file="$out/${NAME}-${stamp}.sql.gz"
+  # The .part file is made with noclobber: two backups at the same time cannot take one name.
+  # Retry only while the name exists.
+  until [[ ! -e "$file" && ! -e "${file%.sql.gz}.env" ]] && (set -o noclobber; : >"$file.part") 2>/dev/null; do
+    [[ -e "$file" || -e "${file%.sql.gz}.env" || -e "$file.part" ]] || die "Cannot make files in $out."
+    n=$((n + 1))
+    ((n <= 100)) || die "Cannot find a free backup name in $out."
+    file="$out/${NAME}-${stamp}-${n}.sql.gz"
+  done
+  BACKUP_PART="$file.part"
+  if [[ "$MODE" == docker ]]; then
+    [[ -z "$pg_mode" || "$pg_mode" == docker ]] \
+      || die "The database of ${NAME} is outside Docker. Run: zerodot update ${NAME} --backup daily (it sets up backups)."
+    docker compose exec -T postgres pg_dump -U zerodot zerodot | gzip >"$file.part"
+  else
+    command -v pg_dump >/dev/null 2>&1 || die "pg_dump is not installed. Install the Postgres client, then run again."
+    [[ ! -L .env ]] || die "$DIR/.env is a symlink. Zerodot does not read it."
+    url=$(grep -m1 '^DATABASE_URL=' .env | cut -d= -f2- || true)
+    [[ -n "$url" ]] || die "DATABASE_URL is not in $DIR/.env."
+    pg_dump "$url" | gzip >"$file.part"
+  fi
+  mv "$file.part" "$file"
+  BACKUP_PART=""
+  # A safety backup (restore) keeps its own .env copy: NAME.env may hold the key of an older backup.
+  # (A copy is only kept next to its .sql.gz.)
+  [[ ! -L .env ]] || die "$DIR/.env is a symlink. Zerodot does not copy it."
+  if [[ "${1:-}" == safety ]]; then cp .env "${file%.sql.gz}.env"; else cp .env "$out/${NAME}.env"; fi
+  BACKUP_FILE="$file"
+  ok "Backup: $file"
+}
+
+cmd_backup() {
+  local script
+  pick_install "${1:-}"
+  if ((IS_MAC)); then script="$HOME/.zerodot/${NAME}-backup.sh"; else script="/usr/local/sbin/${NAME}-backup"; fi
+  if [[ -x "$script" ]]; then
+    exec "$script"
+  fi
+  trap 'rm -f "${BACKUP_PART:-}"' EXIT
+  do_backup
+}
+
+# clear_logs_of DIR: empties the logs of one install. Docker on Linux: the container log files.
+# Timer logs on macOS: ~/Library/Logs/NAME-{update,backup}.log. journald (native mode, timers on
+# Linux) cannot delete the logs of one service, so these stay.
+clear_logs_of() {
+  local dir="$1" name mode id path f n=0
+  name=$(state_get "$dir" NAME)
+  mode=$(state_get "$dir" MODE)
+  if [[ "$mode" == docker ]]; then
+    if ((IS_MAC)); then
+      note "${name}: Docker Desktop and OrbStack keep container logs inside their VM. They go when the containers are made again: cd $dir && docker compose up -d --force-recreate"
+    else
+      while IFS= read -r id; do
+        [[ -n "$id" ]] || continue
+        path=$(docker inspect --format '{{.LogPath}}' "$id" 2>/dev/null || true)
+        if [[ -n "$path" && -f "$path" ]]; then
+          truncate -s 0 "$path"
+          for f in "$path".[0-9]*; do [[ -f "$f" ]] && rm -f "$f"; done
+          n=$((n + 1))
+        fi
+      done < <(cd "$dir" && docker compose ps -aq 2>/dev/null || true)
+      if ((n > 0)); then
+        # Docker keeps its own place in the log file. Until a restart, docker logs --tail and -f show nothing.
+        (cd "$dir" && docker compose restart >/dev/null 2>&1) || note "${name}: restart failed. Run: zerodot restart ${name}"
+        ok "${name}: cleared the logs of $n container(s) and restarted them"
+      else note "${name}: no container log files found (a log driver other than json-file or local keeps them elsewhere)"; fi
+    fi
+  else
+    note "${name}: native mode logs to journald. journald cannot delete the logs of one service. They go by its size limit (journalctl --vacuum-size=...: all services)."
+  fi
+  if ((IS_MAC)); then
+    for f in "$HOME/Library/Logs/${name}-update.log" "$HOME/Library/Logs/${name}-backup.log"; do
+      [[ -s "$f" ]] || continue
+      : >"$f"
+      ok "${name}: cleared $f"
+    done
+  fi
+}
+
+cmd_clear_logs() {
+  local all=0 yes=0 target="" a d names=()
+  for a in "$@"; do
+    case "$a" in
+      --all) all=1 ;;
+      -y | --yes) yes=1 ;;
+      -*) die "Unknown option '$a'. Use: zerodot clear-logs [NAME|--all] [--yes]" ;;
+      *) [[ -z "$target" ]] || die "Give one NAME, or --all."; target="$a" ;;
+    esac
+  done
+  ((all == 0 || ${#target} == 0)) || die "Give NAME or --all, not both."
+  local dirs=()
+  if ((all)); then
+    need_installs
+    dirs=("${INSTALLS[@]}")
+  else
+    pick_install "$target"
+    dirs=("$DIR")
+  fi
+  for d in "${dirs[@]}"; do names+=("$(state_get "$d" NAME)"); done
+  if ((yes == 0)); then
+    [[ -t 0 ]] || die "No terminal to ask. Add --yes."
+    printf 'Delete the logs of %s? Docker mode restarts the services (a few seconds offline). This cannot be undone. [y/N] ' "${names[*]}"
+    read -r a || a=""
+    [[ "$a" == [yY]* ]] || { echo "Stopped. Nothing was changed."; exit 0; }
+  fi
+  for d in "${dirs[@]}"; do clear_logs_of "$d"; done
+}
+
+# ---------------------------------------------------------------------------
+# doctor: read-only health checks. Never changes anything.
+# ---------------------------------------------------------------------------
+D_OK=0; D_WARN=0; D_BAD=0
+d_ok() { D_OK=$((D_OK + 1)); ok "$1"; }
+d_warn() { D_WARN=$((D_WARN + 1)); note "$1${2:+. $2}"; }
+bad() { D_BAD=$((D_BAD + 1)); printf '  %s✘%s %s\n' "$R" "$N" "$1${2:+. $2}"; }
+d_info() { printf '  - %s\n' "$*"; }
+sec() { printf '\n%s%s%s\n' "$B" "$*" "$N"; }
+
+# tmo SECONDS CMD...: run CMD with a time limit. macOS has no timeout command unless coreutils is there.
+tmo() {
+  local s="$1"
+  shift
+  if command -v timeout >/dev/null 2>&1; then timeout "$s" "$@"
+  elif command -v gtimeout >/dev/null 2>&1; then gtimeout "$s" "$@"
+  else "$@"; fi
+}
+
+# env_get DIR KEY: a value from .env. Never printed by doctor.
+env_get() {
+  local v
+  v=$(grep -m1 "^$2=" "$1/.env" 2>/dev/null | cut -d= -f2- || true)
+  v="${v%\"}"; v="${v#\"}"; v="${v%\'}"; v="${v#\'}"
+  echo "$v"
+}
+
+# env_file_get FILE KEY: a value from any env file.
+env_file_get() {
+  local v
+  v=$(grep -m1 "^$2=" "$1" 2>/dev/null | cut -d= -f2- || true)
+  v="${v%\"}"; v="${v#\"}"; v="${v%\'}"; v="${v#\'}"
+  echo "$v"
+}
+
+local_url() {
+  case "$1" in
+    *@localhost[:/]* | *@127.0.0.1[:/]* | *://localhost[:/]* | *://127.0.0.1[:/]*) return 0 ;;
+  esac
+  return 1
+}
+
+# set_ctx DIR: sets DIR, NAME, DOMAIN and MODE.
+set_ctx() {
+  DIR="$1"
+  NAME=$(state_get "$DIR" NAME)
+  DOMAIN=$(state_get "$DIR" DOMAIN)
+  MODE=$(state_get "$DIR" MODE)
+}
+
+D_FS_SEEN=" "
+# doc_disk LABEL PATH: free space of the filesystem of PATH. One line for each filesystem.
+doc_disk() {
+  local label="$1" path="$2" line dev total avail pct gb
+  [[ -n "$path" && -d "$path" ]] || return 0
+  line=$(df -Pk "$path" 2>/dev/null | awk 'NR==2 {print $1, $2, $4}' || true)
+  [[ -n "$line" ]] || return 0
+  read -r dev total avail <<<"$line"
+  [[ "$total" =~ ^[0-9]+$ && "$avail" =~ ^[0-9]+$ ]] && ((total > 0)) || return 0
+  [[ "$D_FS_SEEN" != *" $dev "* ]] || return 0
+  D_FS_SEEN="$D_FS_SEEN$dev "
+  pct=$((avail * 100 / total))
+  gb=$(awk -v a="$avail" 'BEGIN {printf "%.1f", a / 1048576}')
+  if ((pct < 5 || avail < 1048576)); then
+    bad "Disk ${label}$([[ "$label" != "$path" ]] && echo " (${path})"): ${pct}% free, ${gb} GB" "Free space now: delete old backups, run: zerodot clear-logs --all"
+  elif ((pct < 15 || avail < 5242880)); then
+    d_warn "Disk ${label}$([[ "$label" != "$path" ]] && echo " (${path})"): ${pct}% free, ${gb} GB" "Free some space soon"
+  else
+    d_ok "Disk ${label}$([[ "$label" != "$path" ]] && echo " (${path})"): ${pct}% free, ${gb} GB"
+  fi
+}
+
+# doc_system DIR...: the host checks. Run once.
+doc_system() {
+  local d mode name data bdir hasdocker=0 root="" avail_kb swap_kb mb load cpus over inode df_out
+  sec "System"
+  for d in "$@"; do [[ "$(state_get "$d" MODE)" != docker ]] || hasdocker=1; done
+  doc_disk "/" /
+  if ((hasdocker)) && command -v docker >/dev/null 2>&1; then
+    root=$(tmo 10 docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)
+    doc_disk "Docker" "$root"
+  fi
+  for d in "$@"; do
+    name=$(state_get "$d" NAME)
+    data=$(state_get "$d" DATA_DIR)
+    bdir=$(state_get "$d" BACKUP_DIR)
+    doc_disk "data of ${name}" "$data"
+    if [[ "$(state_get "$d" BACKUP)" =~ ^(daily|weekly)$ ]]; then doc_disk "backups of ${name}" "$bdir"; fi
+  done
+  mode=""
+  if ((IS_MAC)); then
+    mb=$(sysctl -n hw.memsize 2>/dev/null | awk '{printf "%d", $1 / 1048576}' || true)
+    [[ -z "$mb" ]] || d_info "Memory: ${mb} MB installed"
+  elif [[ -r /proc/meminfo ]]; then
+    avail_kb=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo || true)
+    swap_kb=$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo || true)
+    if [[ "$avail_kb" =~ ^[0-9]+$ ]]; then
+      mb=$((avail_kb / 1024))
+      swap_kb="${swap_kb:-0}"
+      local swaptxt="no swap"
+      ((swap_kb == 0)) || swaptxt="swap $((swap_kb / 1024)) MB"
+      if ((mb < 100)); then bad "Memory: ${mb} MB available, ${swaptxt}" "Add RAM or swap, or stop other programs"
+      elif ((mb < 300)); then d_warn "Memory: ${mb} MB available, ${swaptxt}" "Add RAM or swap"
+      else d_ok "Memory: ${mb} MB available, ${swaptxt}"; fi
+    fi
+  fi
+  if ((IS_MAC)); then
+    load=$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}' || true)
+    cpus=$(sysctl -n hw.ncpu 2>/dev/null || true)
+  else
+    load=$(awk '{print $1}' /proc/loadavg 2>/dev/null || true)
+    cpus=$(nproc 2>/dev/null || true)
+  fi
+  if [[ "$load" =~ ^[0-9.]+$ && "$cpus" =~ ^[0-9]+$ ]] && ((cpus > 0)); then
+    over=$(awk -v l="$load" -v c="$cpus" 'BEGIN {print (l > 2 * c) ? 1 : 0}')
+    if [[ "$over" == 1 ]]; then d_warn "Load: ${load} on ${cpus} CPU(s)" "Look for a heavy process: top"
+    else d_ok "Load: ${load} on ${cpus} CPU(s)"; fi
+  fi
+  if ((IS_MAC == 0)); then
+    df_out=$(df -Pi / 2>/dev/null | awk 'NR==2 {gsub("%", "", $5); print $5}' || true)
+    inode="$df_out"
+    if [[ "$inode" =~ ^[0-9]+$ ]]; then
+      if ((inode > 90)); then d_warn "Inodes on /: ${inode}% used" "Delete many small files (old logs, caches)"
+      else d_ok "Inodes on /: ${inode}% used"; fi
+    fi
+  fi
+  if ((hasdocker)) && command -v docker >/dev/null 2>&1 && docker_up; then
+    local rec
+    rec=$(tmo 30 docker system df --format '{{.Type}}|{{.Reclaimable}}' 2>/dev/null | awk -F'|' '
+      $1 == "Images" || $1 == "Build Cache" {
+        split($2, a, " "); v = a[1]; n = v + 0; u = v; sub(/^[0-9.]+/, "", u); m = 1
+        if (u == "kB" || u == "KB") m = 1e3; else if (u == "MB") m = 1e6; else if (u == "GB") m = 1e9; else if (u == "TB") m = 1e12
+        s += n * m
+      }
+      END {printf "%d", s}' || true)
+    if [[ "$rec" =~ ^[0-9]+$ ]]; then
+      local gbs
+      gbs=$(awk -v b="$rec" 'BEGIN {printf "%.1f", b / 1e9}')
+      if ((rec > 5000000000)); then d_warn "Docker: ${gbs} GB of old images and build cache" "Run: docker system prune (it deletes unused data. Read what it lists first)"
+      else d_ok "Docker: ${gbs} GB of old images and build cache"; fi
+    fi
+  fi
+}
+
+D_DOCKER_UP=""
+docker_up() {
+  if [[ -z "$D_DOCKER_UP" ]]; then
+    if command -v docker >/dev/null 2>&1 && tmo 10 docker info >/dev/null 2>&1; then D_DOCKER_UP=1; else D_DOCKER_UP=0; fi
+  fi
+  [[ "$D_DOCKER_UP" == 1 ]]
+}
+
+doc_version() {
+  local cur newest fixed
+  cur=$(installed_version "$DIR")
+  fixed=$(state_get "$DIR" VERSION)
+  newest=$(newest_release "$(repo_of "$DIR")")
+  if [[ -z "$newest" ]]; then
+    d_warn "Newest release is not known (installed ${cur:-unknown})" "Check the network"
+  elif [[ -n "$cur" && "$cur" != "$newest" && "$(printf '%s\n%s\n' "$cur" "$newest" | sort -V | tail -1)" == "$newest" ]]; then
+    d_warn "Update available: $cur to $newest" "Run: zerodot update $NAME"
+  else
+    d_ok "Version ${cur:-unknown} (newest release: $newest)"
+  fi
+  if [[ -n "$fixed" && "$fixed" != latest ]]; then
+    d_info "Fixed on release $fixed. Follow new releases: zerodot update $NAME --version latest"
+  fi
+  return 0
+}
+
+# doc_host_db: Postgres and Valkey on this server, when the install uses them.
+doc_host_db() {
+  local pg=0 rd=0 u rdu="" st
+  if [[ "$MODE" == docker ]]; then
+    [[ "$(state_get "$DIR" PG_MODE)" != host ]] || pg=1
+    [[ "$(state_get "$DIR" RD_MODE)" != host ]] || rd=1
+  else
+    local_url "$(env_get "$DIR" DATABASE_URL)" && pg=1
+    local_url "$(env_get "$DIR" VALKEY_URL)" && rd=1
+  fi
+  ((IS_MAC == 0)) && command -v systemctl >/dev/null 2>&1 || return 0
+  if ((pg)); then
+    st=$(systemctl is-active postgresql 2>/dev/null || true)
+    if [[ "$st" == active ]]; then d_ok "postgresql: active"
+    else bad "postgresql: ${st:-unknown}" "Run: systemctl status postgresql"; fi
+  fi
+  if ((rd)); then
+    for u in valkey-server valkey redis-server redis; do
+      if unit_exists "${u}.service"; then rdu="$u"; break; fi
+    done
+    if [[ -z "$rdu" ]]; then d_warn "No Valkey or Redis service found" "Check VALKEY_URL in $DIR/.env"
+    else
+      st=$(systemctl is-active "$rdu" 2>/dev/null || true)
+      if [[ "$st" == active ]]; then d_ok "${rdu}: active"
+      else bad "${rdu}: ${st:-unknown}" "Run: systemctl status ${rdu}"; fi
+    fi
+  fi
+  return 0
+}
+
+doc_services() {
+  local s u st nr id line svc state health restarts oom logpath size total=0 ids found=" "
+  if [[ "$MODE" == native ]]; then
+    if ((IS_MAC)) || ! command -v systemctl >/dev/null 2>&1; then
+      d_info "Native services: not checked here (no systemd)"
+    else
+      for s in "${SERVICES[@]}"; do
+        u="${NAME}-${s}"
+        st=$(systemctl is-active "$u" 2>/dev/null || true)
+        if [[ "$st" != active ]]; then bad "${u}: ${st:-unknown}" "Run: journalctl -u ${u} -n 50, then: zerodot restart ${NAME} ${s}"; continue; fi
+        nr=$(systemctl show -p NRestarts "$u" 2>/dev/null | cut -d= -f2 || true)
+        if [[ "$nr" =~ ^[0-9]+$ ]] && ((nr > 0)); then d_warn "${u}: active, restarted ${nr} time(s)" "Run: journalctl -u ${u} -n 100"
+        else d_ok "${u}: active"; fi
+      done
+    fi
+    doc_host_db
+    return 0
+  fi
+  if ! docker_up; then
+    bad "Docker does not answer" "Start it: systemctl start docker (macOS: open Docker Desktop or OrbStack)"
+    return 0
+  fi
+  d_ok "Docker answers"
+  ids=$(cd "$DIR" && tmo 20 docker compose ps -aq 2>/dev/null || true)
+  while IFS= read -r id; do
+    [[ -n "$id" ]] || continue
+    line=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.RestartCount}}|{{.State.OOMKilled}}|{{.LogPath}}' "$id" 2>/dev/null || true)
+    [[ -n "$line" ]] || continue
+    IFS='|' read -r svc state health restarts oom logpath <<<"$line"
+    found="$found$svc "
+    if [[ "$state" != running ]]; then
+      bad "${svc}: ${state}$([[ "$restarts" =~ ^[1-9] ]] && echo ", restarted ${restarts} time(s)")" "Run: zerodot logs ${NAME} ${svc}, then: zerodot restart ${NAME} ${svc}"
+      continue
+    fi
+    if [[ "$oom" == true ]]; then bad "${svc}: killed for memory (OOM)" "Add RAM or swap, then: zerodot restart ${NAME} ${svc}"; continue; fi
+    case "$health" in
+      unhealthy) bad "${svc}: unhealthy" "Run: zerodot logs ${NAME} ${svc}" ;;
+      starting) d_warn "${svc}: health check is starting" "Wait, then run doctor again" ;;
+      *)
+        if [[ "$restarts" =~ ^[0-9]+$ ]] && ((restarts > 0)); then d_warn "${svc}: running, restarted ${restarts} time(s)" "Run: zerodot logs ${NAME} ${svc}"
+        elif [[ "$health" == healthy ]]; then d_ok "${svc}: running (healthy)"
+        else d_ok "${svc}: running"; fi
+        ;;
+    esac
+    if ((IS_MAC == 0)) && [[ -n "$logpath" && -f "$logpath" ]]; then
+      size=$(stat -c %s "$logpath" 2>/dev/null || echo 0)
+      [[ "$size" =~ ^[0-9]+$ ]] && total=$((total + size))
+    fi
+  done <<<"$ids"
+  for s in "${SERVICES[@]}"; do
+    [[ "$found" == *" $s "* ]] || bad "${s}: no container" "Run: zerodot update ${NAME}"
+  done
+  if ((total > 1073741824)); then
+    d_warn "Container logs: $((total / 1048576)) MB" "Run: zerodot clear-logs ${NAME}"
+  elif ((IS_MAC == 0)) && [[ -n "$ids" ]]; then
+    d_ok "Container logs: $((total / 1048576)) MB"
+  fi
+  doc_host_db
+  return 0
+}
+
+# doc_get LABEL URL: expects HTTP 200.
+doc_get() {
+  local label="$1" url="$2" code
+  if ! command -v curl >/dev/null 2>&1; then d_warn "${label}: not checked (curl is not installed)" "Install curl"; return 0; fi
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$url" 2>/dev/null || true)
+  if [[ "$code" == 200 ]]; then d_ok "${label}: ${url} answers 200"
+  else bad "${label}: ${url} answers ${code:-no reply}" "Run: zerodot logs ${NAME}"; fi
+}
+
+doc_http() {
+  local host port
+  if [[ "$MODE" == native ]]; then
+    port=$(state_get "$DIR" WEB_PORT)
+    if [[ -n "$port" ]]; then doc_get "web" "http://127.0.0.1:${port}/healthz"; else d_warn "web: WEB_PORT is not in $STATE_FILE" "Run: zerodot update ${NAME}"; fi
+    port=$(state_get "$DIR" API_PORT)
+    if [[ -n "$port" ]]; then doc_get "api" "http://127.0.0.1:${port}/healthz"; else d_warn "api: API_PORT is not in $STATE_FILE" "Run: zerodot update ${NAME}"; fi
+  else
+    host=$(state_get "$DIR" BIND)
+    [[ -n "$host" && "$host" != 0.0.0.0 ]] || host=127.0.0.1
+    port=$(state_get "$DIR" PORT)
+    if [[ -n "$port" ]]; then doc_get "app" "http://${host}:${port}/healthz"; else d_warn "app: PORT is not in $STATE_FILE" "Run: zerodot update ${NAME}"; fi
+  fi
+}
+
+doc_proxy() {
+  local proxy st code cert end
+  proxy=$(state_get "$DIR" PROXY)
+  case "$proxy" in
+    caddy | nginx | cloudflared)
+      if ((IS_MAC)); then d_info "Proxy ${proxy}: not checked on macOS"
+      elif command -v systemctl >/dev/null 2>&1; then
+        st=$(systemctl is-active "$proxy" 2>/dev/null || true)
+        if [[ "$st" == active ]]; then d_ok "Proxy ${proxy}: active"
+        else bad "Proxy ${proxy}: ${st:-unknown}" "Run: systemctl status ${proxy}"; fi
+      fi
+      ;;
+    *) d_info "No proxy set up by Zerodot" ;;
+  esac
+  [[ "$(state_get "$DIR" SCHEME)" == https && -n "$DOMAIN" && "$DOMAIN" != localhost* ]] || return 0
+  if command -v curl >/dev/null 2>&1; then
+    code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 8 "https://${DOMAIN}/healthz" 2>/dev/null || true)
+    if [[ "$code" == 200 ]]; then d_ok "Public: https://${DOMAIN}/healthz answers 200"
+    else d_warn "Public: https://${DOMAIN}/healthz answers ${code:-no reply}" "Check the DNS record of ${DOMAIN} and the proxy"; fi
+  fi
+  if command -v openssl >/dev/null 2>&1; then
+    cert=$(tmo 8 openssl s_client -servername "$DOMAIN" -connect "${DOMAIN}:443" </dev/null 2>/dev/null | openssl x509 2>/dev/null || true)
+    if [[ -z "$cert" ]]; then
+      d_warn "TLS: cannot read the certificate of ${DOMAIN}" "Check the DNS record and that port 443 is open"
+    else
+      end=$(printf '%s\n' "$cert" | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2 || true)
+      if ! printf '%s\n' "$cert" | openssl x509 -noout -checkend 0 >/dev/null 2>&1; then
+        bad "TLS: the certificate expired (${end})" "Renew it. Caddy and certbot renew by themselves: check their logs"
+      elif ! printf '%s\n' "$cert" | openssl x509 -noout -checkend 259200 >/dev/null 2>&1; then
+        bad "TLS: the certificate expires in less than 3 days (${end})" "Renew it. Check the logs of the proxy or certbot"
+      elif ! printf '%s\n' "$cert" | openssl x509 -noout -checkend 1209600 >/dev/null 2>&1; then
+        d_warn "TLS: the certificate expires in less than 14 days (${end})" "Check that the renewal works"
+      else
+        d_ok "TLS: the certificate is valid until ${end}"
+      fi
+    fi
+  fi
+  return 0
+}
+
+# doc_timer KIND: is the timer of KIND (backup or update) active?
+doc_timer() {
+  if ((IS_MAC)); then
+    launchctl print "gui/$(id -u)/io.zerodot.${NAME}-$1" >/dev/null 2>&1
+  else
+    [[ "$(systemctl is-active "${NAME}-$1.timer" 2>/dev/null || true)" == active ]]
+  fi
+}
+
+doc_backups() {
+  local mode dir newest age max size when
+  mode=$(state_get "$DIR" BACKUP)
+  if [[ ! "$mode" =~ ^(daily|weekly)$ ]]; then
+    d_warn "No automatic backups" "Run: zerodot update $NAME --backup daily"
+    return 0
+  fi
+  if doc_timer backup; then d_ok "Backup timer (${mode}): active"
+  else bad "Backup timer (${mode}): not active" "Run: zerodot update $NAME --backup $mode"; fi
+  dir=$(state_get "$DIR" BACKUP_DIR)
+  if [[ -z "$dir" ]]; then
+    if ((IS_MAC)); then dir="$HOME/${NAME}-backups"; else dir="/var/backups/${NAME}"; fi
+  fi
+  newest=$(ls -t "$dir/${NAME}"-*.sql.gz 2>/dev/null | head -1 || true)
+  if [[ -z "$newest" ]]; then
+    bad "No backup file in ${dir}" "Run: zerodot backup $NAME"
+    return 0
+  fi
+  if ((IS_MAC)); then when=$(stat -f %m "$newest" 2>/dev/null || true); else when=$(stat -c %Y "$newest" 2>/dev/null || true); fi
+  size=$(du -h "$newest" 2>/dev/null | cut -f1 || true)
+  [[ "$when" =~ ^[0-9]+$ ]] || return 0
+  age=$((($(date +%s) - when) / 86400))
+  if [[ "$mode" == weekly ]]; then max=8; else max=2; fi
+  if ((age > max)); then d_warn "Newest backup is ${age} day(s) old: $(basename "$newest") (${size})" "Run: zerodot backup $NAME, then look at the backup timer"
+  else d_ok "Newest backup: $(basename "$newest") (${size}, ${age} day(s) old)"; fi
+}
+
+doc_autoupdate() {
+  local mode
+  mode=$(state_get "$DIR" AUTO_UPDATE)
+  if [[ ! "$mode" =~ ^(daily|weekly)$ ]]; then d_info "Auto-update is off"; return 0; fi
+  if doc_timer update; then d_ok "Auto-update timer (${mode}): active"
+  else bad "Auto-update timer (${mode}): not active" "Run: zerodot update $NAME --auto-update $mode"; fi
+}
+
+doc_settings() {
+  local env="$DIR/.env" perm k
+  if [[ ! -f "$env" ]]; then bad "$env is missing" "Restore it from a backup (NAME.env), or run: zerodot update $NAME"; return 0; fi
+  d_ok ".env exists"
+  if ((IS_MAC)); then perm=$(stat -f %Lp "$env" 2>/dev/null || true); else perm=$(stat -c %a "$env" 2>/dev/null || true); fi
+  if [[ "$perm" =~ ^[0-7]+$ ]]; then
+    if [[ "$MODE" == native ]] && ((IS_MAC == 0)); then
+      # Native mode: root owns .env, the group of the service user reads it (install.sh: root:NAME 640).
+      local og; og=$(stat -c %U:%G "$env" 2>/dev/null || true)
+      if ((8#$perm & 8#037)) || [[ "$og" != "root:${NAME}" ]]; then
+        d_warn ".env has mode ${perm}, owner ${og}" "Run: chown root:${NAME} $env && chmod 640 $env"
+      else d_ok ".env mode is ${perm} (root:${NAME})"; fi
+    elif ((8#$perm & 8#077)); then d_warn ".env has mode ${perm}" "Run: chmod 600 $env"
+    else d_ok ".env mode is ${perm}"; fi
+  fi
+  for k in ZERODOT_SECRET_KEY BETTER_AUTH_SECRET; do
+    if [[ -n "$(env_get "$DIR" "$k")" ]]; then d_ok "${k} is set"
+    else bad "${k} is empty" "Set it in $env. Do not change it if data exists: it protects stored secrets"; fi
+  done
+}
+
+doc_install() {
+  sec "${NAME} (${DIR})"
+  d_info "Mode: ${MODE}, address: $(state_get "$DIR" SCHEME)://${DOMAIN}"
+  printf '%s\n' "  Version"
+  doc_version
+  printf '%s\n' "  Services"
+  doc_services
+  printf '%s\n' "  App"
+  doc_http
+  printf '%s\n' "  Proxy"
+  doc_proxy
+  printf '%s\n' "  Backups"
+  doc_backups
+  printf '%s\n' "  Updates"
+  doc_autoupdate
+  printf '%s\n' "  Settings"
+  doc_settings
+}
+
+cmd_doctor() {
+  local all=0 target="" a d dirs=()
+  for a in "$@"; do
+    case "$a" in
+      --all) all=1 ;;
+      -*) die "Unknown option '$a'. Use: zerodot doctor [NAME|--all]" ;;
+      *) [[ -z "$target" ]] || die "Give one NAME, or --all."; target="$a" ;;
+    esac
+  done
+  ((all == 0 || ${#target} == 0)) || die "Give NAME or --all, not both."
+  if ((all)); then
+    need_installs
+    dirs=("${INSTALLS[@]}")
+  else
+    pick_install "$target"
+    dirs=("$DIR")
+  fi
+  doc_system "${dirs[@]}"
+  for d in "${dirs[@]}"; do
+    set_ctx "$d"
+    doc_install
+  done
+  printf '\n%s%d ok, %d warnings, %d problems%s\n' "$B" "$D_OK" "$D_WARN" "$D_BAD" "$N"
+  ((D_BAD == 0)) || exit 1
+  exit 0
+}
+
+# ---------------------------------------------------------------------------
+# workers and config: change .env, then apply it.
+# ---------------------------------------------------------------------------
+# pick_named ACTIONS ARGS...: the first argument is NAME unless it is an action word or an option. Sets DIR and REST.
+pick_named() {
+  local actions=" $1 " first
+  shift
+  need_installs
+  first="${1:-}"
+  REST=("$@")
+  if [[ -n "$first" && "$first" != -* && "$actions" != *" $first "* ]]; then
+    match_install "$first" || die "No install matches '$first'. Run: zerodot list"
+    REST=("${@:2}")
+    pick_install "$first"
+  else
+    pick_install ""
+  fi
+}
+
+# env_num DIR KEY DEFAULT: a whole number from .env, else DEFAULT.
+env_num() {
+  local v
+  v=$(env_get "$1" "$2")
+  if [[ "$v" =~ ^[0-9]+$ ]]; then echo "$v"; else echo "$3"; fi
+}
+
+# env_check DIR: stop when .env is a symlink (root would follow it).
+env_check() {
+  [[ ! -L "$1/.env" ]] || die "$1/.env is a symlink. Zerodot does not write through it. Remove the link and put the real file there."
+  [[ -f "$1/.env" ]] || die "$1/.env not found."
+}
+
+# env_backup DIR: copy .env to a root-owned backup folder (Linux /var/backups/NAME/env, else
+# BACKUP_DIR/env). The install folder is not used: the service user may own it. Keeps the newest 20.
+env_backup() {
+  local d b stamp n=1 base old i=0
+  env_check "$1"
+  if ((IS_MAC)); then base="$(backup_dir_of)/env"; else base="/var/backups/${NAME}/env"; fi
+  mkdir -p "$base"
+  chmod 700 "$base" 2>/dev/null || true
+  stamp=$(date +%Y%m%d-%H%M%S)
+  b="$base/env-${stamp}"
+  until (umask 077; set -o noclobber; cat "$1/.env" >"$b") 2>/dev/null; do
+    n=$((n + 1)); b="$base/env-${stamp}-${n}"
+    ((n < 100)) || die "Cannot write a .env backup in $base."
+  done
+  ok "Backup of .env: $b"
+  while IFS= read -r old; do
+    i=$((i + 1))
+    ((i <= 20)) || rm -f "$old"
+  done < <(ls -1t "$base"/env-* 2>/dev/null || true)
+}
+
+# env_value_ok KEY VALUE: Docker Compose and systemd read .env in different ways. Only plain values work in both.
+env_value_ok() {
+  local k="$1" v="$2"
+  case "$v" in
+    *'$'* | *'#'* | *"'"* | *'"'* | *'\'* | *'`'* | *$'\n'* | *$'\r'*) die "The value of $k has one of these: \$ # ' \" \\ \` or a line break. Docker Compose and systemd read them in different ways. Use a value without them." ;;
+  esac
+  [[ "$v" != " "* && "$v" != *" " ]] || die "The value of $k starts or ends with a space. Docker Compose and systemd read it in different ways. Remove the space."
+}
+
+# env_write DIR TMP: replace .env with TMP in one step. Keeps the owner and the mode of .env.
+env_write() {
+  local f="$1/.env" tmp="$2"
+  if ((IS_MAC)); then
+    chmod "$(stat -f %Lp "$f")" "$tmp"
+    chown "$(stat -f %u:%g "$f")" "$tmp" 2>/dev/null || true
+  else
+    chown --reference="$f" "$tmp"
+    chmod --reference="$f" "$tmp"
+  fi
+  mv -f "$tmp" "$f"
+  # SELinux (native mode): systemd reads .env only with its label etc_t. install.sh adds the rule.
+  if command -v restorecon >/dev/null 2>&1; then restorecon "$f" 2>/dev/null || true; fi
+}
+
+# env_set DIR KEY VALUE: replace the KEY= line, or add it.
+env_set() {
+  local f="$1/.env" key="$2" value="$3" tmp line found=0
+  env_check "$1"
+  env_value_ok "$key" "$value"
+  tmp=$(mktemp "$1/.env.XXXXXX")
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" == "$key="* ]]; then
+      if ((found == 0)); then printf '%s=%s\n' "$key" "$value" >>"$tmp"; found=1; fi
+    else
+      printf '%s\n' "$line" >>"$tmp"
+    fi
+  done <"$f"
+  ((found)) || printf '%s=%s\n' "$key" "$value" >>"$tmp"
+  env_write "$1" "$tmp"
+}
+
+# env_unset DIR KEY: remove the KEY= lines.
+env_unset() {
+  local f="$1/.env" key="$2" tmp line
+  env_check "$1"
+  tmp=$(mktemp "$1/.env.XXXXXX")
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" == "$key="* ]] || printf '%s\n' "$line" >>"$tmp"
+  done <"$f"
+  env_write "$1" "$tmp"
+}
+
+# is_int VALUE MIN MAX
+is_int() { [[ "$1" =~ ^[0-9]{1,9}$ ]] && ((10#$1 >= $2 && 10#$1 <= $3)); }
+
+# ask_yes TEXT: ask on a terminal. Without a terminal, stop.
+ask_yes() {
+  local a
+  [[ -t 0 ]] || die "No terminal to ask. Add --yes."
+  printf '%s [y/N] ' "$1"
+  read -r a || a=""
+  [[ "$a" == [yY]* ]] || { echo "Stopped. Nothing was changed."; exit 0; }
+}
+
+# restart_native: restart the four services of a native install.
+restart_native() {
+  local s units=()
+  for s in "${SERVICES[@]}"; do units+=("${NAME}-${s}"); done
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl restart "${units[@]}"
+    ok "Restarted ${units[*]}"
+  else
+    note "systemctl was not found. Restart the services yourself: ${units[*]}"
+  fi
+}
+
+# db_max: the max_connections of the database. Prints nothing when it is not known.
+db_max() {
+  local pg url v
+  if [[ "$MODE" == docker ]]; then
+    pg=$(state_get "$DIR" PG_MODE)
+    if [[ -z "$pg" || "$pg" == docker ]]; then env_num "$DIR" ZERODOT_DB_MAX_CONNECTIONS 200; return 0; fi
+  fi
+  command -v psql >/dev/null 2>&1 || return 0
+  url=$(env_get "$DIR" DATABASE_URL)
+  [[ -n "$url" ]] || return 0
+  url="${url//host.docker.internal/127.0.0.1}"
+  v=$(PGCONNECT_TIMEOUT=5 tmo 10 psql "$url" -Atqc 'show max_connections' 2>/dev/null || true)
+  if [[ "$v" =~ ^[0-9]+$ ]]; then echo "$v"; fi
+  return 0
+}
+
+# est_conns WORKERS CONCURRENCY SYSTEM: each worker opens about concurrency + system + 5. web and api: 10 each.
+est_conns() { echo $(($1 * ($2 + $3 + 5) + 20)); }
+
+workers_usage() { echo "Use: zerodot workers [NAME] [set N | concurrency N | sandboxes N] [--raise-db] [--yes]"; }
+
+workers_show() {
+  local w c s sb sbc max est run="" line
+  if [[ "$MODE" == docker ]]; then w=$(env_num "$DIR" WORKER_REPLICAS 1); else w=1; fi
+  c=$(env_num "$DIR" ZERODOT_WORKER_CONCURRENCY 20)
+  s=$(env_num "$DIR" ZERODOT_SYSTEM_CONCURRENCY 5)
+  sb=$(env_num "$DIR" SANDBOX_REPLICAS 1)
+  sbc=$(env_num "$DIR" SANDBOX_MAX_CONCURRENCY 4)
+  est=$(est_conns "$w" "$c" "$s")
+  max=$(db_max)
+  if [[ "$MODE" == docker ]]; then
+    if command -v docker >/dev/null 2>&1; then
+      run=$(cd "$DIR" && docker compose ps worker --status running -q 2>/dev/null | grep -c . || true)
+      run=" (running: ${run:-0})"
+    else run=" (running: unknown)"; fi
+  fi
+  echo "  Name:              $NAME ($MODE mode)"
+  echo "  Workers:           ${w}${run}"
+  echo "  Runs per worker:   $c"
+  echo "  System runs:       $s per worker"
+  if [[ "$MODE" == docker ]]; then echo "  Sandboxes:         $sb, $sbc code runs at once in each"
+  else echo "  Sandbox:           1, $sbc code runs at once"; fi
+  if [[ -n "$max" ]]; then
+    line="$est of $max ($((est * 100 / max))%)"
+  else
+    line="$est of unknown (max_connections not readable)"
+  fi
+  echo "  DB connections:    $line"
+  if [[ -n "$max" ]] && ((est * 100 > max * 90)); then note "Over 90% of max_connections. Lower the numbers or raise the limit."; fi
+}
+
+cmd_workers() {
+  local yes=0 raise=0 a action val key new old w c s max est cur newmax pos=()
+  pick_named "set concurrency sandboxes" "$@"
+  for a in ${REST[@]+"${REST[@]}"}; do
+    case "$a" in
+      -y | --yes) yes=1 ;;
+      --raise-db) raise=1 ;;
+      -*) die "Unknown option '$a'. $(workers_usage)" ;;
+      *) pos+=("$a") ;;
+    esac
+  done
+  ((${#pos[@]} <= 2)) || die "Too many arguments. $(workers_usage)"
+  action="${pos[0]:-}"
+  val="${pos[1]:-}"
+  if [[ -z "$action" ]]; then workers_show; return 0; fi
+  case "$action" in
+    set | concurrency | sandboxes) ;;
+    *) die "Unknown action '$action'. $(workers_usage)" ;;
+  esac
+  [[ -n "$val" ]] || die "Give a number. $(workers_usage)"
+  case "$action" in
+    set)
+      [[ "$MODE" == docker ]] || die "Native mode has one worker service. Use: zerodot workers $NAME concurrency N"
+      is_int "$val" 1 50 || die "Workers must be a whole number from 1 to 50."
+      key=WORKER_REPLICAS; old=$(env_num "$DIR" WORKER_REPLICAS 1)
+      ;;
+    sandboxes)
+      [[ "$MODE" == docker ]] || die "Native mode has one worker service. Use: zerodot workers $NAME concurrency N"
+      is_int "$val" 1 20 || die "Sandboxes must be a whole number from 1 to 20."
+      key=SANDBOX_REPLICAS; old=$(env_num "$DIR" SANDBOX_REPLICAS 1)
+      ;;
+    concurrency)
+      is_int "$val" 1 200 || die "Concurrency must be a whole number from 1 to 200."
+      key=ZERODOT_WORKER_CONCURRENCY; old=$(env_num "$DIR" ZERODOT_WORKER_CONCURRENCY 20)
+      ;;
+  esac
+  new=$((10#$val))
+  [[ -f "$DIR/.env" ]] || die "$DIR/.env not found."
+
+  if [[ "$MODE" == docker ]]; then w=$(env_num "$DIR" WORKER_REPLICAS 1); else w=1; fi
+  c=$(env_num "$DIR" ZERODOT_WORKER_CONCURRENCY 20)
+  s=$(env_num "$DIR" ZERODOT_SYSTEM_CONCURRENCY 5)
+  cur=$(est_conns "$w" "$c" "$s")
+  [[ "$action" != set ]] || w=$new
+  [[ "$action" != concurrency ]] || c=$new
+  est=$(est_conns "$w" "$c" "$s")
+
+  newmax=""
+  if [[ "$action" != sandboxes ]]; then
+    max=$(db_max)
+    if [[ -z "$max" ]]; then
+      note "max_connections is not known. The estimate is $est connections. Check it yourself."
+    elif ((est * 100 > max * 90 && est > cur)); then
+      if [[ "$MODE" == docker && ( -z "$(state_get "$DIR" PG_MODE)" || "$(state_get "$DIR" PG_MODE)" == docker ) ]]; then
+        if ((raise)); then
+          newmax=$(((est * 125 + 4999) / 5000 * 50))
+        else
+          die "The estimate is $est connections. The database allows $max. Add --raise-db to raise the limit (Postgres restarts), or use lower numbers."
+        fi
+      else
+        die "The estimate is $est connections. The database allows $max. Raise max_connections in Postgres, then run again."
+      fi
+    fi
+  fi
+
+  echo "  $key: $old -> $new"
+  echo "  Estimated DB connections: $est"
+  if [[ -n "$newmax" ]]; then
+    echo "  ZERODOT_DB_MAX_CONNECTIONS: $max -> $newmax"
+    note "Postgres restarts. The install is offline for a few seconds."
+  fi
+  ((yes)) || ask_yes "Apply this change to ${NAME}?"
+  env_backup "$DIR"
+  env_set "$DIR" "$key" "$new"
+  [[ -z "$newmax" ]] || env_set "$DIR" ZERODOT_DB_MAX_CONNECTIONS "$newmax"
+  ok "Wrote .env"
+  if [[ "$MODE" == docker ]]; then
+    cd "$DIR"
+    [[ -z "$newmax" ]] || docker compose up -d --no-deps postgres
+    docker compose up -d --no-deps worker sandbox
+  else
+    command -v systemctl >/dev/null 2>&1 || { note "systemctl was not found. Restart ${NAME}-worker yourself."; return 0; }
+    systemctl restart "${NAME}-worker"
+  fi
+  ok "Applied"
+}
+
+# is_secret_key KEY
+# A name part (between _) such as SECRET or KEY. VALKEY_CLUSTER is not a secret: VALKEY only contains KEY.
+is_secret_key() { [[ "$1" =~ (^|_)(SECRET|PASSWORD|PASS|TOKEN|KEY|PRIVATE|CREDENTIALS?|APIKEY)(_|$) ]]; }
+
+# show_value KEY VALUE: the value for display. Secrets and passwords in URLs are hidden.
+show_value() {
+  if [[ -z "$2" ]]; then echo ""
+  elif is_secret_key "$1"; then echo "(hidden)"
+  else printf '%s\n' "$2" | sed -E 's#^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@#\1***@#'; fi
+}
+
+config_usage() { echo "Use: zerodot config [NAME] [list | get KEY | set KEY=VALUE... | unset KEY...] [--yes] [--no-restart] [--force] [--show]"; }
+
+cmd_config() {
+  local yes=0 norestart=0 force=0 show=0 a action key value line pairs=() keys=() pos=() k v i
+  pick_named "list get set unset" "$@"
+  for a in ${REST[@]+"${REST[@]}"}; do
+    case "$a" in
+      -y | --yes) yes=1 ;;
+      --no-restart) norestart=1 ;;
+      --force) force=1 ;;
+      --show) show=1 ;;
+      -*) die "Unknown option '$a'. $(config_usage)" ;;
+      *) pos+=("$a") ;;
+    esac
+  done
+  action="${pos[0]:-list}"
+  [[ -f "$DIR/.env" ]] || die "$DIR/.env not found."
+  case "$action" in
+    list)
+      ((${#pos[@]} <= 1)) || die "$(config_usage)"
+      while IFS= read -r line; do
+        key="${line%%=*}"; value="${line#*=}"
+        printf '%s=%s\n' "$key" "$(show_value "$key" "$value")"
+      done < <(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' "$DIR/.env" | LC_ALL=C sort || true)
+      return 0
+      ;;
+    get)
+      ((${#pos[@]} == 2)) || die "Give one KEY. $(config_usage)"
+      key="${pos[1]}"
+      [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ ]] || die "'$key' is not a valid KEY."
+      line=$(awk -v k="${key}=" 'index($0, k) == 1 { print; exit }' "$DIR/.env" || true)
+      [[ -n "$line" ]] || die "$key is not in $DIR/.env."
+      value=$(env_get "$DIR" "$key")
+      if is_secret_key "$key" && ((show == 0)); then
+        if [[ -n "$value" ]]; then echo "(hidden)"; else echo ""; fi
+      elif is_secret_key "$key"; then
+        [[ -t 1 ]] || die "--show prints a secret. It works only on a terminal."
+        printf '%s\n' "$value"
+      else
+        show_value "$key" "$value"
+      fi
+      return 0
+      ;;
+    set)
+      ((${#pos[@]} >= 2)) || die "Give KEY=VALUE. $(config_usage)"
+      for a in "${pos[@]:1}"; do
+        [[ "$a" == *=* ]] || die "'$a' is not KEY=VALUE."
+        k="${a%%=*}"; v="${a#*=}"
+        [[ "$k" =~ ^[A-Z][A-Z0-9_]*$ ]] || die "'$k' is not a valid KEY. Use capital letters, digits and _, for example ZERODOT_ADMIN_EMAILS."
+        keys+=("$k"); pairs+=("$v")
+      done
+      ;;
+    unset)
+      ((${#pos[@]} >= 2)) || die "Give a KEY. $(config_usage)"
+      for k in "${pos[@]:1}"; do
+        [[ "$k" =~ ^[A-Z][A-Z0-9_]*$ ]] || die "'$k' is not a valid KEY."
+        keys+=("$k"); pairs+=("")
+      done
+      ;;
+    *) die "Unknown action '$action'. $(config_usage)" ;;
+  esac
+
+  for i in "${!keys[@]}"; do
+    k="${keys[$i]}"; v="${pairs[$i]}"
+    [[ "$action" != set ]] || env_value_ok "$k" "$v"
+    case "$k" in
+      ZERODOT_SECRET_KEY)
+        ((force)) || die "Stop: ZERODOT_SECRET_KEY encrypts the saved credentials. If you change it, Zerodot cannot open them. Only use --force when you know what you do."
+        note "DANGER: with a new ZERODOT_SECRET_KEY, all saved credentials are lost for good." ;;
+      ZERODOT_DB_PASSWORD)
+        ((force)) || die "Stop: Postgres keeps the first password. If .env has another one, the services cannot connect. Change the password in Postgres first. Only use --force when you did."
+        note "DANGER: the services cannot connect if this password is not the one in Postgres." ;;
+      BETTER_AUTH_SECRET)
+        note "BETTER_AUTH_SECRET: all users are signed out." ;;
+      ZERODOT_BASE_URL)
+        note "ZERODOT_BASE_URL: the next 'zerodot update' sets it again from the domain of the install." ;;
+      ZERODOT_TRUST_PROXY)
+        note "ZERODOT_TRUST_PROXY: the next 'zerodot update' sets it again from the proxy and bind choices of install.sh (--proxy, --bind)." ;;
+      ZERODOT_VERSION)
+        note "ZERODOT_VERSION: use 'zerodot update $NAME --version X' to fix a release. The next update may overwrite this value." ;;
+    esac
+  done
+
+  env_check "$DIR"
+  if [[ "$MODE" == docker && -f "$DIR/docker-compose.yml" ]]; then
+    for k in "${keys[@]}"; do
+      grep -qw -- "$k" "$DIR/docker-compose.yml" \
+        || note "Docker mode: docker-compose.yml does not pass $k to the containers. The setting has no effect there."
+    done
+  fi
+  for i in "${!keys[@]}"; do
+    k="${keys[$i]}"
+    if [[ "$action" == set ]]; then echo "  set   $k=$(show_value "$k" "${pairs[$i]}")"; else echo "  unset $k"; fi
+  done
+  if ((norestart)); then
+    echo "  The services are not restarted."
+  elif [[ "$MODE" == docker ]]; then
+    echo "  Docker recreates the services that the change affects."
+  else
+    echo "  The 4 services restart (a few seconds offline)."
+  fi
+  ((yes)) || ask_yes "Change .env of ${NAME}?"
+  env_backup "$DIR"
+  for i in "${!keys[@]}"; do
+    if [[ "$action" == set ]]; then env_set "$DIR" "${keys[$i]}" "${pairs[$i]}"; else env_unset "$DIR" "${keys[$i]}"; fi
+  done
+  ok "Wrote .env"
+  if ((norestart)); then
+    if [[ "$MODE" == docker ]]; then note "Apply it with: cd $DIR && docker compose up -d"
+    else note "Apply it with: zerodot restart $NAME"; fi
+    return 0
+  fi
+  if [[ "$MODE" == docker ]]; then
+    cd "$DIR"
+    docker compose up -d
+    ok "Applied"
+  else
+    restart_native
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# stop, start and restore
+# ---------------------------------------------------------------------------
+# svc_stop [app]: stop the services. "app" keeps Postgres and Valkey running (Docker mode).
+svc_stop() {
+  local s units=()
+  if [[ "$MODE" == native ]]; then
+    command -v systemctl >/dev/null 2>&1 || die "systemctl was not found. Stop the services yourself: ${NAME}-{web,api,worker,sandbox}"
+    for s in "${SERVICES[@]}"; do units+=("${NAME}-${s}"); done
+    systemctl stop "${units[@]}"
+  elif [[ "${1:-}" == app ]]; then
+    (cd "$DIR" && docker compose stop web api worker sandbox proxy)
+  else
+    (cd "$DIR" && docker compose stop)
+  fi
+}
+
+# svc_start [up]: start the services. "up" makes missing containers (Docker mode).
+svc_start() {
+  local s units=() have
+  if [[ "$MODE" == native ]]; then
+    command -v systemctl >/dev/null 2>&1 || die "systemctl was not found. Start the services yourself: ${NAME}-{web,api,worker,sandbox}"
+    for s in "${SERVICES[@]}"; do units+=("${NAME}-${s}"); done
+    systemctl start "${units[@]}"
+  else
+    have=$(cd "$DIR" && docker compose ps -aq 2>/dev/null || true)
+    if [[ "${1:-}" != up && -n "$have" ]]; then (cd "$DIR" && docker compose start)
+    else (cd "$DIR" && docker compose up -d); fi
+  fi
+}
+
+cmd_stop() {
+  local yes=0 a target="" au
+  for a in "$@"; do
+    case "$a" in
+      -y | --yes) yes=1 ;;
+      -*) die "Unknown option '$a'. Use: zerodot stop [NAME] [--yes]" ;;
+      *) [[ -z "$target" ]] || die "Give one NAME."; target="$a" ;;
+    esac
+  done
+  pick_install "$target"
+  if ((yes == 0)); then
+    echo "  Users cannot open ${NAME} until you run: zerodot start ${NAME}"
+    [[ ! "$(state_get "$DIR" AUTO_UPDATE)" =~ ^(daily|weekly)$ ]] || note "The auto-update timer starts the services again at the next update."
+    ask_yes "Stop ${NAME}?"
+  else
+    au=$(state_get "$DIR" AUTO_UPDATE)
+    [[ ! "$au" =~ ^(daily|weekly)$ ]] || note "The auto-update timer starts the services again at the next update."
+  fi
+  svc_stop
+  ok "Stopped ${NAME}. Data and volumes stay. Start it with: zerodot start ${NAME}"
+}
+
+cmd_start() {
+  ((${#} <= 1)) || die "Use: zerodot start [NAME]"
+  pick_install "${1:-}"
+  svc_start
+  ok "Started ${NAME}"
+}
+
+restore_usage() { echo "Use: zerodot restore [NAME] FILE [--yes] [--no-backup] [--force]"; }
+
+# restore_exit: EXIT trap. Tells the state of the install when a restore stops half way.
+RESTORE_STAGE=""
+SAFETY_FILE=""
+TIMER_STOPPED=0
+restore_exit() {
+  local rc=$?
+  rm -f "${BACKUP_PART:-}"
+  ((TIMER_STOPPED == 0)) || systemctl start "${NAME}-update.timer" >/dev/null 2>&1 || true
+  if ((rc != 0)) && [[ -n "$RESTORE_STAGE" ]]; then
+    echo >&2
+    case "$RESTORE_STAGE" in
+      stopped | dropping)
+        printf '%s!%s The services of %s are stopped. The database is not changed. Start them: zerodot start %s\n' "$Y" "$N" "$NAME" "$NAME" >&2 ;;
+      started)
+        printf '%s!%s The database of %s is restored, but the services did not start. Run: zerodot start %s\n' "$Y" "$N" "$NAME" "$NAME" >&2 ;;
+      loading)
+        printf '%s!%s The services of %s are stopped. The database is empty or only partly loaded.\n' "$Y" "$N" "$NAME" >&2
+        if [[ -n "$SAFETY_FILE" ]]; then
+          echo "  Your data from before the restore: $SAFETY_FILE" >&2
+          echo "  Put it back: zerodot restore ${NAME} ${SAFETY_FILE}" >&2
+        else
+          echo "  There is no safety backup. Restore another backup file: zerodot restore ${NAME} FILE" >&2
+        fi
+        ;;
+    esac
+  fi
+}
+
+cmd_restore() {
+  local yes=0 nobackup=0 force=0 a pos=() file target="" name_arg="" url pgm re dbname dbuser typed envfile cur_key old_key mismatch=0 gz=0
+  for a in "$@"; do
+    case "$a" in
+      -y | --yes) yes=1 ;;
+      --no-backup) nobackup=1 ;;
+      --force) force=1 ;;
+      -*) die "Unknown option '$a'. $(restore_usage)" ;;
+      *) pos+=("$a") ;;
+    esac
+  done
+  case "${#pos[@]}" in
+    1) file="${pos[0]}" ;;
+    2) name_arg="${pos[0]}"; file="${pos[1]}" ;;
+    *) die "$(restore_usage)" ;;
+  esac
+  pick_install "$name_arg"
+
+  # Checks. Nothing is stopped before all of them pass.
+  [[ -f "$file" && -r "$file" ]] || die "Cannot read $file."
+  file=$(cd "$(dirname "$file")" && printf '%s/%s' "$(pwd)" "$(basename "$file")")
+  case "$file" in
+    *.sql.gz) gz=1 ;;
+    *.sql) ;;
+    *) die "$file is not a .sql.gz or .sql file." ;;
+  esac
+  if ((gz)); then gzip -t "$file" 2>/dev/null || die "$file is not a valid gzip file."; fi
+  env_check "$DIR"
+  if [[ "$MODE" == docker ]]; then
+    pgm=$(state_get "$DIR" PG_MODE)
+    [[ -z "$pgm" || "$pgm" == docker || "$pgm" == empty ]] \
+      || die "The database of ${NAME} is outside Docker. Restore by hand: stop the services, then gunzip -c FILE | psql \"\$DATABASE_URL\" into an empty database. Then run: zerodot start ${NAME}"
+    command -v docker >/dev/null 2>&1 || die "docker was not found."
+  else
+    url=$(env_get "$DIR" DATABASE_URL)
+    re='^postgres(ql)?://([^:/@]+)(:[^@]*)?@([^:/?]+)(:[0-9]+)?/([^?]+)'
+    [[ -n "$url" && "$url" =~ $re ]] || die "DATABASE_URL in $DIR/.env is not known. Restore by hand with psql."
+    dbuser="${BASH_REMATCH[2]}"; dbname="${BASH_REMATCH[6]}"
+    local_url "$url" || die "The database of ${NAME} is not on this server. Restore by hand: stop the services, then gunzip -c FILE | psql \"\$DATABASE_URL\" into an empty database. Then run: zerodot start ${NAME}"
+    ((IS_MAC == 0)) || die "Native restore runs on Linux only. Restore by hand with psql."
+    command -v runuser >/dev/null 2>&1 && command -v psql >/dev/null 2>&1 || die "runuser and psql are needed. Restore by hand with psql."
+    [[ "$dbname" =~ ^[A-Za-z0-9_]+$ && "$dbuser" =~ ^[A-Za-z0-9_]+$ ]] || die "The database or user name in DATABASE_URL has unusual characters. Restore by hand with psql."
+    [[ "$dbname" == "${NAME//-/_}" && "$dbuser" == "${NAME//-/_}" ]] \
+      || die "DATABASE_URL names database '$dbname' and user '$dbuser'. The install made '${NAME//-/_}' for both. Restore by hand with psql."
+    case "$dbname$dbuser" in postgres* | template* | *postgres | *template*) die "Refused: '$dbname' is a Postgres system name." ;; esac
+    command -v systemctl >/dev/null 2>&1 || die "systemctl was not found."
+  fi
+
+  # The secret key: saved credentials in the backup need the key of the backup.
+  # The .env of this backup: its own copy (a safety backup) or NAME.env next to it.
+  envfile="${file%.gz}"; envfile="${envfile%.sql}.env"
+  [[ -f "$envfile" ]] || envfile="$(dirname "$file")/${NAME}.env"
+  if [[ -f "$envfile" ]]; then
+    old_key=$(env_file_get "$envfile" ZERODOT_SECRET_KEY)
+    cur_key=$(env_get "$DIR" ZERODOT_SECRET_KEY)
+    [[ -z "$old_key" || "$old_key" == "$cur_key" ]] || mismatch=1
+  fi
+
+  echo "  Restore ${NAME} from $file"
+  echo "  The current database is deleted and replaced."
+  if ((nobackup)); then note "No safety backup (--no-backup). The current data is lost for good."
+  else echo "  A safety backup of the current data is made first."; fi
+  echo "  Users cannot open ${NAME} until the restore ends."
+  if ((mismatch)); then
+    note "ZERODOT_SECRET_KEY in ${envfile} is not the key in $DIR/.env."
+    note "Saved credentials in this backup open only with the key in that file. Without it, they stay unreadable."
+    # --yes skips the typed name. A key mismatch then needs --force too.
+    ((yes == 0 || force == 1)) || die "Stop: the keys are not the same. Copy the key from ${envfile} into $DIR/.env first (zerodot config ${NAME} set ZERODOT_SECRET_KEY=... --force), or add --force."
+  fi
+  if ((yes == 0)); then
+    [[ -t 0 ]] || die "No terminal to ask. Add --yes."
+    printf 'Type the name of the install (%s) to continue: ' "$NAME"
+    read -r typed || typed=""
+    [[ "$typed" == "$NAME" ]] || { echo "Stopped. Nothing was changed."; exit 0; }
+  fi
+
+  trap restore_exit EXIT
+  if [[ "$MODE" == docker ]]; then
+    # A stopped install has no database to back up. Start Postgres and wait for it.
+    local w=0
+    (cd "$DIR" && docker compose up -d postgres >/dev/null)
+    until (cd "$DIR" && docker compose exec -T postgres pg_isready -U zerodot >/dev/null 2>&1); do
+      w=$((w + 1))
+      ((w <= 30)) || die "Postgres did not start in 60 seconds. Nothing was changed."
+      sleep 2
+    done
+  fi
+  if ((IS_MAC == 0)) && command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "${NAME}-update.timer" 2>/dev/null; then
+    # No update may run during the restore. The EXIT trap starts the timer again.
+    systemctl stop "${NAME}-update.timer" && TIMER_STOPPED=1
+  fi
+  if ((nobackup == 0)); then
+    do_backup safety
+    SAFETY_FILE="$BACKUP_FILE"
+    echo "  Safety backup: $SAFETY_FILE"
+  fi
+
+  svc_stop app
+  RESTORE_STAGE=stopped
+  ok "Stopped the services (the database runs)"
+
+  cd "$DIR"
+  RESTORE_STAGE=dropping
+  if [[ "$MODE" == docker ]]; then
+    docker compose exec -T postgres psql -U zerodot -d postgres -v ON_ERROR_STOP=1 \
+      -c 'DROP DATABASE IF EXISTS zerodot WITH (FORCE)' -c 'CREATE DATABASE zerodot OWNER zerodot'
+  else
+    (cd / && runuser -u postgres -- psql -v ON_ERROR_STOP=1 \
+      -c "DROP DATABASE IF EXISTS \"${dbname}\" WITH (FORCE)" -c "CREATE DATABASE \"${dbname}\" OWNER \"${dbuser}\"")
+  fi
+  RESTORE_STAGE=loading
+  ok "Made an empty database"
+
+  if ((gz)); then
+    if [[ "$MODE" == docker ]]; then
+      gunzip -c "$file" | docker compose exec -T postgres psql -U zerodot -d zerodot -v ON_ERROR_STOP=1 -q || die "The load of $file failed. The services stay stopped."
+    else
+      gunzip -c "$file" | (cd / && runuser -u postgres -- psql -d "$dbname" -v ON_ERROR_STOP=1 -q) || die "The load of $file failed. The services stay stopped."
+    fi
+  else
+    if [[ "$MODE" == docker ]]; then
+      docker compose exec -T postgres psql -U zerodot -d zerodot -v ON_ERROR_STOP=1 -q <"$file" || die "The load of $file failed. The services stay stopped."
+    else
+      (cd / && runuser -u postgres -- psql -d "$dbname" -v ON_ERROR_STOP=1 -q) <"$file" || die "The load of $file failed. The services stay stopped."
+    fi
+  fi
+  ok "Loaded $file"
+
+  RESTORE_STAGE=started
+  svc_start up
+  RESTORE_STAGE=""
+  ok "Restore of ${NAME} done. The services run."
+}
+
+# ---------------------------------------------------------------------------
+scan_installs "$cmd" "${2:-}"
+case "$cmd" in
+  list)
+    need_installs
+    print_list
+    ;;
+  status) cmd_status "${2:-}" ;;
+  version) cmd_version "${2:-}" ;;
+  update) cmd_update "${@:2}" ;;
+  restart) cmd_restart "${@:2}" ;;
+  logs) cmd_logs "${@:2}" ;;
+  stop) cmd_stop "${@:2}" ;;
+  start) cmd_start "${@:2}" ;;
+  restore) cmd_restore "${@:2}" ;;
+  backup) cmd_backup "${2:-}" ;;
+  clear-logs) cmd_clear_logs "${@:2}" ;;
+  doctor) cmd_doctor "${@:2}" ;;
+  workers) cmd_workers "${@:2}" ;;
+  config) cmd_config "${@:2}" ;;
+  uninstall) cmd_uninstall "${@:2}" ;;
+  *) usage >&2; die "Unknown command '$cmd'." ;;
+esac
