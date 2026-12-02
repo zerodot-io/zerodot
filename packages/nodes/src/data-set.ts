@@ -208,34 +208,34 @@ const jsonConfig = z.object({
   count: countField,
 });
 
-const configSchema = z.discriminatedUnion("mode", [manualConfig, jsonConfig]);
+const configShape = z.discriminatedUnion("mode", [manualConfig, jsonConfig]);
 
 /**
  * Normalize legacy configs (no `mode`, with `keepInput`) to the new schema.
  * `keepInput: true` maps to includeInOutput "allInputFields",
  * `keepInput: false` maps to "noInputFields".
  */
-function normalizeConfig(raw: unknown): z.infer<typeof configSchema> {
-  if (!isRecord(raw)) {
-    // Let the schema validate and report the error
-    return configSchema.parse(raw);
-  }
+function normalizeLegacyConfig(raw: unknown): unknown {
+  if (!isRecord(raw)) return raw;
 
   const mode = raw.mode;
-  // Already has a known mode -> parse directly
-  if (mode === "manual" || mode === "json") {
-    return configSchema.parse(raw);
-  }
+  // Already has a known mode -> validate as-is
+  if (mode === "manual" || mode === "json") return raw;
 
   // Legacy shape: no mode, has fields/keepInput -> treat as manual
   const legacy: Record<string, unknown> = { ...raw, mode: "manual" };
   if (typeof legacy.keepInput === "boolean" && !("includeInOutput" in legacy)) {
     legacy.includeInOutput = legacy.keepInput ? "allInputFields" : "noInputFields";
   }
-  // Drop the legacy key so it doesn't fail strict parsing if it were strict
+  // Drop the legacy key so it doesn't leak into the parsed config
   delete legacy.keepInput;
-  return configSchema.parse(legacy);
+  return legacy;
 }
+
+// Normalize before validating so legacy `keepInput` configs keep working on every path that
+// goes through the schema (the engine parses node configs before running them, which would
+// otherwise apply the `includeInOutput` default and silently drop `keepInput`).
+const configSchema = z.preprocess(normalizeLegacyConfig, configShape);
 
 export default defineNode({
   type: "data.set",
@@ -262,7 +262,7 @@ export default defineNode({
   rawConfigKeys: ["jsonOutput"],
   ports: { in: ["in"], out: ["out"] },
   subtitle: (config) => {
-    const normalized = normalizeConfig(config);
+    const normalized = configSchema.parse(config);
     if (normalized.mode === "json") {
       return "JSON";
     }
@@ -270,7 +270,7 @@ export default defineNode({
     return count === 1 ? "1 field" : `${count} fields`;
   },
   run: ({ config, input }) => {
-    const normalized = normalizeConfig(config);
+    const normalized = configSchema.parse(config);
 
     let newFields: Record<string, unknown>;
     if (normalized.mode === "json") {
