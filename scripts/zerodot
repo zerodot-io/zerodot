@@ -1404,19 +1404,19 @@ cmd_config() {
     k="${keys[$i]}"
     if [[ "$action" == set ]]; then echo "  set   $k=$(show_value "$k" "${pairs[$i]}")"; else echo "  unset $k"; fi
   done
-  if ((norestart)); then
-    echo "  The services are not restarted."
-  elif [[ "$MODE" == docker ]]; then
-    echo "  Docker recreates the services that the change affects."
-  else
-    echo "  The 4 services restart (a few seconds offline)."
-  fi
   ((yes)) || ask_yes "Change .env of ${NAME}?"
   env_backup "$DIR"
   for i in "${!keys[@]}"; do
     if [[ "$action" == set ]]; then env_set "$DIR" "${keys[$i]}" "${pairs[$i]}"; else env_unset "$DIR" "${keys[$i]}"; fi
   done
   ok "Wrote .env"
+  if ((!norestart && !yes)); then
+    if [[ "$MODE" == docker ]]; then echo "  Docker recreates the services that the change affects."
+    else echo "  The 4 services restart (a few seconds offline)."; fi
+    printf 'Restart now to apply it? [y/N] '
+    read -r a || a=""
+    [[ "$a" == [yY]* ]] || norestart=1
+  fi
   if ((norestart)); then
     if [[ "$MODE" == docker ]]; then note "Apply it with: cd $DIR && docker compose up -d"
     else note "Apply it with: zerodot restart $NAME"; fi
