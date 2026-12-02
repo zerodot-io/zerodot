@@ -9,6 +9,20 @@ import {
 } from "./condition-evaluator";
 import { DEFAULT_LIST, listField, toList } from "./list-common";
 
+const conditionItemSchema = z.object({
+  id: z.string().optional().meta({ ui: "hidden" }),
+  ...ConditionOptionsSchema.shape,
+  ...ConditionSchema.shape,
+});
+
+const groupItemSchema: z.ZodType<unknown> = z.lazy(() =>
+  z.object({
+    id: z.string().optional().meta({ ui: "hidden" }),
+    combinator: z.enum(["and", "or"]).default("and"),
+    conditions: z.array(z.union([conditionItemSchema, groupItemSchema])).min(1),
+  }),
+);
+
 const typedConditionConfig = z.object({
   mode: z.literal("typed").meta({ ui: "hidden" }),
   combinator: z
@@ -23,13 +37,7 @@ const typedConditionConfig = z.object({
       },
     }),
   conditions: z
-    .array(
-      z.object({
-        id: z.string().optional().meta({ ui: "hidden" }),
-        ...ConditionOptionsSchema.shape,
-        ...ConditionSchema.shape,
-      }),
-    )
+    .array(z.union([conditionItemSchema, groupItemSchema]))
     .min(1)
     .meta({
       title: "Conditions",

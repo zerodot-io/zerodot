@@ -8,6 +8,29 @@ function rename(value: unknown, keys: Record<string, string>): unknown {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [keys[key] ?? key, item]));
 }
 
+function renameWithRegex(
+  value: unknown,
+  patterns: Record<string, string>,
+  replaceWith: string,
+): unknown {
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, val]) => {
+      for (const pattern of Object.keys(patterns)) {
+        try {
+          const regex = new RegExp(pattern);
+          if (regex.test(key)) {
+            return [key.replace(regex, replaceWith), val];
+          }
+        } catch {
+          /* invalid regex, skip */
+        }
+      }
+      return [key, val];
+    }),
+  );
+}
+
 export default defineNode({
   type: "data.renameKeys",
   label: "Rename Keys",
@@ -17,17 +40,36 @@ export default defineNode({
   config: z.object({
     // Old name to new name. The input can be an object or a list of objects.
     keys: z.record(z.string(), z.string().min(1)),
+    regex: z.boolean().default(false).meta({
+      title: "Regular Expression",
+      description: "Use regex patterns to match and rename keys",
+      option: true,
+    }),
+    regexReplaceWith: z
+      .string()
+      .default("")
+      .meta({
+        title: "Replace With",
+        description: "Replacement pattern. Use $1, $2 for capture groups.",
+        option: true,
+        showWhen: { regex: [true] },
+      }),
   }),
-  defaultConfig: { keys: {} },
+  defaultConfig: { keys: {}, regex: false, regexReplaceWith: "" },
   ports: { in: ["in"], out: ["out"] },
   subtitle: (config) => {
     const count = isRecord(config.keys) ? Object.keys(config.keys).length : 0;
     return count === 1 ? "1 key" : `${count} keys`;
   },
-  run: ({ config, input }) => ({
-    port: "out",
-    data: Array.isArray(input)
-      ? input.map((item) => rename(item, config.keys))
-      : rename(input, config.keys),
-  }),
+  run: ({ config, input }) => {
+    const transform = (value: unknown) =>
+      config.regex
+        ? renameWithRegex(value, config.keys, config.regexReplaceWith)
+        : rename(value, config.keys);
+
+    return {
+      port: "out",
+      data: Array.isArray(input) ? input.map(transform) : transform(input),
+    };
+  },
 });

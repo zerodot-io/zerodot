@@ -46,6 +46,12 @@ function startOf(date: Date, unit: Unit): Date {
   return next;
 }
 
+function roundUp(date: Date, unit: Unit): Date {
+  const start = startOf(date, unit);
+  if (start.getTime() === date.getTime()) return date;
+  return add(start, 1, unit);
+}
+
 function diff(a: Date, b: Date, unit: Unit): number {
   const fixed = FIXED_MS[unit];
   if (fixed) return (b.getTime() - a.getTime()) / fixed;
@@ -71,19 +77,68 @@ const MONTHS = [
 ];
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
+interface DateParts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+  ms: number;
+  weekday: number;
+}
+
+function getDateParts(date: Date, tz: string): DateParts {
+  if (tz === "UTC") {
+    return {
+      year: date.getUTCFullYear(),
+      month: date.getUTCMonth() + 1,
+      day: date.getUTCDate(),
+      hour: date.getUTCHours(),
+      minute: date.getUTCMinutes(),
+      second: date.getUTCSeconds(),
+      ms: date.getUTCMilliseconds(),
+      weekday: date.getUTCDay(),
+    };
+  }
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone: tz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+  const parts = formatter.formatToParts(date);
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? "0");
+  return {
+    year: get("year"),
+    month: get("month"),
+    day: get("day"),
+    hour: get("hour") % 24,
+    minute: get("minute"),
+    second: get("second"),
+    ms: date.getUTCMilliseconds(),
+    weekday: date.getDay(),
+  };
+}
+
 /** Formats in UTC. Tokens: YYYY YY MMMM MM DD dddd HH mm ss SSS. */
-function format(date: Date, pattern: string): string {
+function format(date: Date, pattern: string, tz?: string): string {
+  const parts = tz ? getDateParts(date, tz) : undefined;
   const tokens: Record<string, string> = {
-    YYYY: pad(date.getUTCFullYear(), 4),
-    YY: pad(date.getUTCFullYear() % 100),
-    MMMM: MONTHS[date.getUTCMonth()] ?? "",
-    MM: pad(date.getUTCMonth() + 1),
-    DD: pad(date.getUTCDate()),
-    dddd: DAYS[date.getUTCDay()] ?? "",
-    HH: pad(date.getUTCHours()),
-    mm: pad(date.getUTCMinutes()),
-    ss: pad(date.getUTCSeconds()),
-    SSS: pad(date.getUTCMilliseconds(), 3),
+    YYYY: pad(parts?.year ?? date.getUTCFullYear(), 4),
+    YY: pad((parts?.year ?? date.getUTCFullYear()) % 100),
+    MMMM: MONTHS[(parts?.month ?? date.getUTCMonth() + 1) - 1] ?? "",
+    MM: pad(parts?.month ?? date.getUTCMonth() + 1),
+    DD: pad(parts?.day ?? date.getUTCDate()),
+    dddd: DAYS[parts?.weekday ?? date.getUTCDay()] ?? "",
+    HH: pad(parts?.hour ?? date.getUTCHours()),
+    mm: pad(parts?.minute ?? date.getUTCMinutes()),
+    ss: pad(parts?.second ?? date.getUTCSeconds()),
+    SSS: pad(parts?.ms ?? date.getUTCMilliseconds(), 3),
   };
   return pattern.replace(/YYYY|YY|MMMM|MM|DD|dddd|HH|mm|ss|SSS/g, (t) => tokens[t] ?? t);
 }
@@ -99,14 +154,26 @@ export default defineNode({
     { label: "Add time to a date", config: { action: "add" } },
     { label: "Subtract time from a date", config: { action: "subtract" } },
     { label: "Round a date to the start", config: { action: "startOf" } },
+    { label: "Round a date up or down", config: { action: "round" } },
     { label: "Get the difference between dates", config: { action: "difference" } },
     { label: "Format a date", config: { action: "format" } },
+    { label: "Extract part of a date", config: { action: "extract" } },
     { label: "Convert a date to a timestamp", config: { action: "toTimestamp" } },
   ],
   icon: "Calendar01Icon",
   config: z.object({
     action: z
-      .enum(["now", "add", "subtract", "startOf", "difference", "format", "toTimestamp"])
+      .enum([
+        "now",
+        "add",
+        "subtract",
+        "startOf",
+        "round",
+        "difference",
+        "format",
+        "extract",
+        "toTimestamp",
+      ])
       .default("format")
       .meta({
         title: "Action",
@@ -115,8 +182,10 @@ export default defineNode({
           add: "Add Time",
           subtract: "Subtract Time",
           startOf: "Round to Start",
+          round: "Round Up or Down",
           difference: "Get Difference",
           format: "Format Date",
+          extract: "Extract Part",
           toTimestamp: "To Timestamp",
         },
         hints: {
@@ -124,8 +193,10 @@ export default defineNode({
           add: "Add an amount of time to a date",
           subtract: "Subtract an amount of time from a date",
           startOf: "Go to the start of the day, month, or other unit",
+          round: "Round a date up or down to the nearest unit",
           difference: "Get the time between two dates",
           format: "Write a date in a pattern",
+          extract: "Get a single numeric part of a date",
           toTimestamp: "Get the date as a number of milliseconds",
         },
       }),
@@ -152,6 +223,37 @@ export default defineNode({
     // format: the pattern. Times are UTC.
     pattern: z.string().default("YYYY-MM-DD HH:mm:ss"),
     outputField: z.string().min(1).default("result"),
+    timezone: z.string().default("UTC").meta({
+      title: "Timezone",
+      option: true,
+      description: "Timezone for the operation",
+    }),
+    includeInputFields: z.boolean().default(false).meta({
+      title: "Include Input Fields",
+      option: true,
+      description: "Include the input fields in the output along with the result",
+    }),
+    extract: z
+      .enum(["year", "month", "day", "hour", "minute", "second", "weekday", "timestamp"])
+      .default("year")
+      .meta({
+        title: "Extract",
+        showWhen: { action: ["extract"] },
+      }),
+    roundMode: z
+      .enum(["up", "down"])
+      .default("down")
+      .meta({
+        title: "Round",
+        showWhen: { action: ["round"] },
+      }),
+    formatPreset: z
+      .enum(["iso", "locale", "custom"])
+      .default("custom")
+      .meta({
+        title: "Format",
+        showWhen: { action: ["format"] },
+      }),
   }),
   defaultConfig: {
     action: "format",
@@ -161,11 +263,17 @@ export default defineNode({
     unit: "days",
     pattern: "YYYY-MM-DD HH:mm:ss",
     outputField: "result",
+    timezone: "UTC",
+    includeInputFields: false,
+    extract: "year",
+    roundMode: "down",
+    formatPreset: "custom",
   },
   ports: { in: ["in"], out: ["out"] },
   subtitle: (config) => (typeof config.action === "string" ? config.action : undefined),
   run: ({ config, input }) => {
     const date = parse(config.date);
+    const tz = config.timezone || "UTC";
     let result: string | number;
     switch (config.action) {
       case "now":
@@ -180,17 +288,50 @@ export default defineNode({
       case "startOf":
         result = startOf(date, config.unit).toISOString();
         break;
+      case "round":
+        result = (
+          config.roundMode === "up" ? roundUp(date, config.unit) : startOf(date, config.unit)
+        ).toISOString();
+        break;
       case "difference":
         result = diff(date, parse(config.other), config.unit);
         break;
-      case "format":
-        result = format(date, config.pattern);
+      case "format": {
+        if (config.formatPreset === "locale") {
+          result = new Intl.DateTimeFormat("en-US", {
+            timeZone: tz,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hour12: false,
+          }).format(date);
+        } else if (config.formatPreset === "iso") {
+          result = format(date, "YYYY-MM-DDTHH:mm:ss", tz);
+        } else {
+          result = format(date, config.pattern, tz);
+        }
         break;
+      }
+      case "extract": {
+        if (config.extract === "timestamp") {
+          result = date.getTime();
+        } else {
+          const parts = getDateParts(date, tz);
+          result = parts[config.extract];
+        }
+        break;
+      }
       case "toTimestamp":
         result = date.getTime();
         break;
     }
     const base = isRecord(input) ? input : {};
-    return { port: "out", data: { ...base, [config.outputField]: result } };
+    if (config.includeInputFields) {
+      return { port: "out", data: { ...base, [config.outputField]: result } };
+    }
+    return { port: "out", data: { [config.outputField]: result } };
   },
 });

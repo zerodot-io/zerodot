@@ -36,6 +36,20 @@ const simpleConfig = z.object({
     .refine((cases) => !cases.includes(SWITCH_DEFAULT_PORT), '"default" is reserved'),
 });
 
+const ruleConditionItemSchema = z.object({
+  id: z.string().optional().meta({ ui: "hidden" }),
+  ...ConditionOptionsSchema.shape,
+  ...ConditionSchema.shape,
+});
+
+const ruleGroupItemSchema: z.ZodType<unknown> = z.lazy(() =>
+  z.object({
+    id: z.string().optional().meta({ ui: "hidden" }),
+    combinator: z.enum(["and", "or"]).default("and"),
+    conditions: z.array(z.union([ruleConditionItemSchema, ruleGroupItemSchema])).min(1),
+  }),
+);
+
 const rulesConfig = z.object({
   mode: z.literal("rules"),
   rules: z
@@ -49,15 +63,7 @@ const rulesConfig = z.object({
             title: "Combinator",
             labels: { and: "AND", or: "OR" },
           }),
-        conditions: z
-          .array(
-            z.object({
-              id: z.string().optional().meta({ ui: "hidden" }),
-              ...ConditionOptionsSchema.shape,
-              ...ConditionSchema.shape,
-            }),
-          )
-          .min(1),
+        conditions: z.array(z.union([ruleConditionItemSchema, ruleGroupItemSchema])).min(1),
         ignoreCase: ConditionOptionsSchema.shape.ignoreCase,
         looseTypeValidation: ConditionOptionsSchema.shape.looseTypeValidation,
       }),
@@ -135,6 +141,8 @@ export default defineNode({
     // Simple mode (legacy)
     const text = typeof config.value === "string" ? config.value : JSON.stringify(config.value);
     const match = config.cases.find((c) => c === text);
-    return { port: match ?? SWITCH_DEFAULT_PORT, data: input };
+    if (match) return { port: match, data: input };
+    // No case matched - route to default port
+    return { port: SWITCH_DEFAULT_PORT, data: input };
   },
 });

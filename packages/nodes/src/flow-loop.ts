@@ -22,8 +22,13 @@ export default defineNode({
   config: z.object({
     list: listField,
     batchSize: z.number().int().min(1).max(1000).default(1),
+    reset: z.boolean().default(false).meta({
+      title: "Reset",
+      option: true,
+      description: "Treat incoming data as a new set, restarting the loop from the beginning",
+    }),
   }),
-  defaultConfig: { list: DEFAULT_LIST, batchSize: 1 },
+  defaultConfig: { list: DEFAULT_LIST, batchSize: 1, reset: false },
   // The list is read when the loop starts. When the loop comes back, the input is the result of
   // the last pass, so the node must not read `list` again.
   rawConfigKeys: ["list"],
@@ -36,7 +41,7 @@ export default defineNode({
       : undefined,
   run: ({ config, input, scope, loopBack, state }) => {
     let loop: LoopState;
-    if (loopBack) {
+    if (loopBack && !config.reset) {
       if (!isLoopState(state)) throw new Error("The loop got data back before it started");
       loop = { ...state, results: [...state.results, input] };
     } else {

@@ -101,14 +101,21 @@ export const ConditionSchema = z
 
 export type Condition = z.infer<typeof ConditionSchema>;
 
-export const ConditionGroupSchema = z
-  .object({
-    combinator: z.enum(["and", "or"]).default("and"),
-    conditions: z.array(ConditionSchema).min(1),
-  })
+export type ConditionEntry = Condition | ConditionGroup;
+
+export const ConditionGroupSchema: z.ZodType<{
+  combinator: "and" | "or";
+  conditions: ConditionEntry[];
+}> = z
+  .lazy(() =>
+    z.object({
+      combinator: z.enum(["and", "or"]).default("and"),
+      conditions: z.array(z.union([ConditionSchema, ConditionGroupSchema])).min(1),
+    }),
+  )
   .meta({
     title: "Condition Group",
-    description: "Multiple conditions joined by AND or OR",
+    description: "Multiple conditions joined by AND or OR, supports nesting",
   });
 
 export type ConditionGroup = z.infer<typeof ConditionGroupSchema>;
@@ -335,8 +342,29 @@ function evaluateTypedCondition(
   }
 }
 
+function isConditionGroup(entry: unknown): entry is ConditionGroup {
+  return (
+    entry !== null &&
+    typeof entry === "object" &&
+    !Array.isArray(entry) &&
+    "combinator" in entry &&
+    "conditions" in entry
+  );
+}
+
+function isCondition(entry: unknown): entry is Condition {
+  return (
+    entry !== null &&
+    typeof entry === "object" &&
+    !Array.isArray(entry) &&
+    "type" in entry &&
+    "field" in entry &&
+    "operator" in entry
+  );
+}
+
 /**
- * Evaluates a condition group (typed conditions with combinator).
+ * Evaluates a condition group (typed conditions with combinator, supports nested groups).
  */
 export function evaluateConditionGroup(
   group: ConditionGroup,
@@ -346,7 +374,15 @@ export function evaluateConditionGroup(
   if (group.conditions.length === 0) return false;
 
   const resolved = resolveOptions(options);
-  const results = group.conditions.map((cond) => evaluateTypedCondition(cond, item, resolved));
+  const results = group.conditions.map((entry) => {
+    if (isConditionGroup(entry)) {
+      return evaluateConditionGroup(entry as ConditionGroup, item, options);
+    }
+    if (isCondition(entry)) {
+      return evaluateTypedCondition(entry as Condition, item, resolved);
+    }
+    return false;
+  });
 
   return group.combinator === "or" ? results.some(Boolean) : results.every(Boolean);
 }
@@ -369,10 +405,15 @@ export function evaluateConditions(
     "conditions" in conditions
   ) {
     const group = conditions as ConditionGroup;
-    // Check if conditions array contains typed conditions (have 'type' field)
+    // Check if conditions array contains typed conditions or nested groups
     if (Array.isArray(group.conditions) && group.conditions.length > 0) {
       const first = group.conditions[0];
-      if (first && typeof first === "object" && "type" in first) {
+      if (
+        first &&
+        typeof first === "object" &&
+        (("type" in first && "field" in first && "operator" in first) ||
+          ("combinator" in first && "conditions" in first))
+      ) {
         return evaluateConditionGroup(group, item, options);
       }
     }
