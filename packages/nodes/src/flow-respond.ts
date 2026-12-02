@@ -143,6 +143,10 @@ export default defineNode({
       .record(z.string(), z.string())
       .optional()
       .meta({ title: "Response Headers" }),
+    enableResponseOutput: z.boolean().default(false).meta({
+      title: "Enable Response Output",
+      description: "Also send the response to an output port for downstream processing",
+    }),
     putResponseInField: z.string().optional().meta({
       title: "Put Response in Field",
       description: "Wrap the response in an object with this field name",
@@ -175,8 +179,9 @@ export default defineNode({
         showWhen: { respondWith: ["jwt"] },
       }),
   }),
-  defaultConfig: { respondWith: "json", responseCode: 200 },
+  defaultConfig: { respondWith: "json", responseCode: 200, enableResponseOutput: false },
   ports: { in: ["in"], out: ["out"] },
+  outPorts: (config) => (config.enableResponseOutput ? ["out", "response"] : ["out"]),
   subtitle: (c) => (typeof c.respondWith === "string" ? c.respondWith : undefined),
   // The node passes its input on. The answer goes to the HTTP request of a webhook with the
   // mode "Using Respond to Webhook Node". A run that no request waits for ignores it.
@@ -264,6 +269,9 @@ export default defineNode({
     return {
       port: "out",
       data: input,
+      ...(config.enableResponseOutput
+        ? { additionalOutputs: { response: { status, headers, body } } }
+        : {}),
       respond: { status, headers, body },
     };
   },
