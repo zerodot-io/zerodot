@@ -36,6 +36,22 @@ const simpleConfig = z.object({
     .refine((cases) => !cases.includes(SWITCH_DEFAULT_PORT), '"default" is reserved'),
 });
 
+const ruleConditionItemSchema = z.object({
+  id: z.string().optional().meta({ ui: "hidden" }),
+  ...ConditionOptionsSchema.shape,
+  ...ConditionSchema.shape,
+});
+
+const ruleGroupItemSchema: z.ZodType<any> = z.lazy(() =>
+  z.object({
+    id: z.string().optional().meta({ ui: "hidden" }),
+    combinator: z.enum(["and", "or"]).default("and"),
+    conditions: z
+      .array(z.union([ruleConditionItemSchema, ruleGroupItemSchema]))
+      .min(1),
+  }),
+);
+
 const rulesConfig = z.object({
   mode: z.literal("rules"),
   rules: z
@@ -50,13 +66,7 @@ const rulesConfig = z.object({
             labels: { and: "AND", or: "OR" },
           }),
         conditions: z
-          .array(
-            z.object({
-              id: z.string().optional().meta({ ui: "hidden" }),
-              ...ConditionOptionsSchema.shape,
-              ...ConditionSchema.shape,
-            }),
-          )
+          .array(z.union([ruleConditionItemSchema, ruleGroupItemSchema]))
           .min(1),
         ignoreCase: ConditionOptionsSchema.shape.ignoreCase,
         looseTypeValidation: ConditionOptionsSchema.shape.looseTypeValidation,
