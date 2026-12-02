@@ -2334,6 +2334,19 @@ for kv in "${ENV_SETS[@]}"; do set_env "${kv%%=*}" "${kv#*=}"; done
 # ===========================================================================
 # DOCKER MODE
 # ===========================================================================
+# Remove old Zerodot images. The images that a container uses stay (docker rmi refuses those).
+prune_old_images() {
+  local repo ids
+  repo="${ZERODOT_IMAGE:-$(get_env ZERODOT_IMAGE 2>/dev/null || true)}"
+  repo="${repo:-ghcr.io/zerodot-io/zerodot}"
+  ids=$(docker images "$repo" --format '{{.ID}}' 2>/dev/null | sort -u || true)
+  [[ -n "$ids" ]] || return 0
+  # shellcheck disable=SC2086
+  docker rmi $ids >/dev/null 2>&1 || true
+  # Images without a tag, left by the pull.
+  docker image prune -f >/dev/null 2>&1 || true
+}
+
 docker_mode() {
   set_env_once ZERODOT_BLOB_DIR "/blobs"
   # Passwords for the database and Valkey, so that nothing else in the network can use them.
@@ -2415,6 +2428,8 @@ docker_mode() {
     docker compose logs --tail 20 api || true
     die "The app did not start. See: cd $DIR && docker compose logs"
   }
+  # The new version answers. Only now remove the old images.
+  prune_old_images
   CADDY_KIND="single"
   write_state PORT
 }

@@ -35,10 +35,13 @@ const dialogContentVariants = cva(
 function Dialog({
   open,
   onOpenChange,
+  ignoreOutsidePress,
   children,
 }: {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** True for a click target that must not close the dialog, e.g. a panel from a script outside. */
+  ignoreOutsidePress?: (target: EventTarget | null) => boolean;
   children: React.ReactNode;
 }) {
   // On a phone the dialog is a bottom drawer. One that opens inside another drawer stacks on it.
@@ -53,7 +56,20 @@ function Dialog({
     <DialogPrimitive.Root
       data-slot="dialog"
       open={open}
-      onOpenChange={onOpenChange && ((next) => onOpenChange(next))}
+      onOpenChange={
+        onOpenChange &&
+        ((next, details) => {
+          if (
+            !next &&
+            details.reason === "outside-press" &&
+            ignoreOutsidePress?.(details.event.target)
+          ) {
+            details.cancel();
+            return;
+          }
+          onOpenChange(next);
+        })
+      }
     >
       {children}
     </DialogPrimitive.Root>
