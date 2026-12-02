@@ -114,6 +114,7 @@ API_PORT_ARG=""; WORKER_PORT_ARG=""; SANDBOX_PORT_ARG=""
 BIND_ARG=""        # the address the app port listens on
 VERSION_ARG=""     # latest | X.Y.Z
 DATA_DIR_ARG=""
+FILES_DIR_ARG=""
 BACKUP_ARG=""      # daily | weekly | off
 BACKUP_DIR_ARG=""
 BACKUP_KEEP_ARG=""
@@ -188,6 +189,8 @@ Resources and data:
   --sandboxes N           Docker mode: code sandbox containers (default: 1).
   --run-retention DAYS    Keep run history this many days (default: 30).
   --stats-retention DAYS  Keep statistics this many days (default: 365).
+  --files-dir PATH        Turn on Read/Write Files. Workflows reach only this folder (default: off).
+                          Pick a folder outside the install and outside a web root, for example /var/lib/NAME/files.
   --data-dir PATH         Keep files and installed node packages in PATH (default: Docker volumes;
                           native: /var/lib/NAME). New installs only: the script does not move data.
 
@@ -245,6 +248,7 @@ env_key_ok() {
     DATABASE_URL | VALKEY_URL) opt_fail "Give $1 as an environment variable: $1=... bash install.sh ..." ;;
     ZERODOT_BASE_URL) opt_fail "ZERODOT_BASE_URL comes from the domain. Give the domain instead." ;;
     ZERODOT_BLOB_DIR | ZERODOT_NODES_DIR) opt_fail "$1 comes from --data-dir." ;;
+    ZERODOT_FILES_DIR | ZERODOT_FILES_HOST_DIR) opt_fail "$1 comes from --files-dir." ;;
     ZERODOT_DB_PASSWORD | ZERODOT_VALKEY_PASSWORD | ZERODOT_TUNNEL_TOKEN | SANDBOX_URL) opt_fail "The script sets $1. Change it in .env by hand." ;;
   esac
 }
@@ -311,6 +315,7 @@ while (($#)); do
     --run-retention) opt_number "$1" "${2:-}" 1; env_opt "ZERODOT_RUN_RETENTION_DAYS=$2"; shift ;;
     --stats-retention) opt_number "$1" "${2:-}" 1; env_opt "ZERODOT_STATS_RETENTION_DAYS=$2"; shift ;;
     --data-dir) opt_value "$1" "${2:-}"; DATA_DIR_ARG="${2%/}"; shift ;;
+    --files-dir) opt_value "$1" "${2:-}"; FILES_DIR_ARG="${2%/}"; shift ;;
     --no-update-check) env_opt ZERODOT_UPDATE_CHECK=false ;;
     --no-feedback-widget) env_opt ZERODOT_FEEDBACK_WIDGET=false ;;
     --no-admin-ui) env_opt ZERODOT_ADMIN_UI=false ;;
@@ -346,6 +351,11 @@ if [[ -n "$VERSION_ARG" ]]; then
     || opt_fail "--version must be latest or a release such as 0.2.25."
   [[ -z "$ZERODOT_BRANCH" ]] || opt_fail "Give --version or ZERODOT_BRANCH, not both."
 fi
+[[ -z "$FILES_DIR_ARG" || "$FILES_DIR_ARG" == /* ]] || opt_fail "--files-dir must be a full path (starts with /)."
+case "$FILES_DIR_ARG" in
+  / | /etc* | /usr* | /bin* | /sbin* | /boot* | /proc* | /sys* | /dev* | /root* | /var/www*)
+    opt_fail "--files-dir $FILES_DIR_ARG is not a safe folder for files. Use a folder such as /var/lib/NAME/files." ;;
+esac
 [[ -z "$DATA_DIR_ARG" || "$DATA_DIR_ARG" == /* ]] || opt_fail "--data-dir must be a full path (starts with /)."
 [[ -z "$BACKUP_DIR_ARG" || "$BACKUP_DIR_ARG" == /* ]] || opt_fail "--backup-dir must be a full path (starts with /)."
 ((UNINSTALL == 0 || CHECK == 0)) || opt_fail "Give --uninstall or --check, not both."
@@ -1599,6 +1609,14 @@ more_settings() {
       closed "Only the admin emails and invited people"
     if [[ "$REPLY" == closed ]]; then ENV_SETS+=(ZERODOT_SIGNUP_DISABLED=true); else ENV_SETS+=(ZERODOT_SIGNUP_DISABLED=false); fi
   fi
+  input "Files folder" "Turns on the Read/Write Files node. Workflows reach only this folder.\nUse a folder outside the install and outside a web root, for example /var/lib/${NAME:-zerodot}/files.\nEmpty: the node stays off." "$FILES_DIR_ARG"
+  if [[ -n "$REPLY" ]]; then
+    [[ "$REPLY" == /* ]] || die "'$REPLY' is not a full path (it starts with /)."
+    case "$REPLY" in
+      / | /etc* | /usr* | /bin* | /sbin* | /boot* | /proc* | /sys* | /dev* | /root* | /var/www*) die "$REPLY is not a safe folder for files." ;;
+    esac
+    FILES_DIR_ARG="${REPLY%/}"
+  fi
   input "Version" "Release to install, for example 0.2.25. Updates stay on it.\nlatest: the newest release; updates follow new releases." "${VERSION_ARG:-latest}"
   VERSION_ARG="${REPLY#v}"
   [[ "$VERSION_ARG" == latest || "$VERSION_ARG" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || die "'$REPLY' is not a release such as 0.2.25."
@@ -2353,6 +2371,7 @@ docker_mode() {
 
   [[ -z "$cur" ]] || moved_upstream "${OLD_UP_HOST}:${cur}" "${UP_HOST}:${PORT}"
   docker_data_dir
+  docker_files_dir
 
   docker_database
   docker_queue
@@ -2545,6 +2564,16 @@ docker_data_dir() {
     ((IS_MAC)) || chown 1000:1000 "$d"
     changed "Made $d"
   done
+}
+
+# --files-dir in Docker mode: the worker sees the folder as /files. The app runs as uid 1000.
+docker_files_dir() {
+  [[ -n "$FILES_DIR_ARG" ]] || return 0
+  [[ -d "$FILES_DIR_ARG" ]] || { mkdir -p "$FILES_DIR_ARG"; changed "Made $FILES_DIR_ARG"; }
+  chmod 750 "$FILES_DIR_ARG"
+  ((IS_MAC)) || chown 1000:1000 "$FILES_DIR_ARG"
+  set_env ZERODOT_FILES_DIR /files
+  set_env ZERODOT_FILES_HOST_DIR "$FILES_DIR_ARG"
 }
 
 # The address of the host as the containers see it (host-gateway): the docker0 bridge.
@@ -2968,6 +2997,11 @@ native_mode() {
     set_env ZERODOT_BLOB_DIR "${DATA_DIR}/blobs"
     set_env ZERODOT_NODES_DIR "${DATA_DIR}/nodes"
   fi
+  if [[ -n "$FILES_DIR_ARG" ]]; then
+    mkdir -p "$FILES_DIR_ARG"
+    chmod 750 "$FILES_DIR_ARG"
+    set_env ZERODOT_FILES_DIR "$FILES_DIR_ARG"
+  fi
   set_env_once ZERODOT_BLOB_DIR "/var/lib/${NAME}/blobs"
   # One folder for installed node packages: web runs in apps/web, api and worker in the root.
   set_env_once ZERODOT_NODES_DIR "/var/lib/${NAME}/nodes"
@@ -3001,6 +3035,7 @@ native_mode() {
   local blob nodes
   nodes=$(get_env ZERODOT_NODES_DIR)
   if [[ -n "$nodes" && ! -d "$nodes" ]]; then mkdir -p "$nodes"; chown "$NAME:$NAME" "$nodes"; fi
+  if [[ -n "$FILES_DIR_ARG" ]]; then chown "$NAME:$NAME" "$FILES_DIR_ARG"; fi
   blob=$(get_env ZERODOT_BLOB_DIR)
   chown -R "$NAME:$NAME" "$DIR"
   # A blob folder that you set and that exists can hold other files: only its top gets the owner.
