@@ -2359,10 +2359,6 @@ docker_mode() {
   docker_tunnel_token
   write_override
 
-  # Host folder of /files in the worker (Read/Write Files). The container user is uid 1000.
-  # Without this, Docker makes the folder as root and the worker cannot write there.
-  mkdir -p files && { chown 1000:1000 files 2>/dev/null || true; }
-
   # Use the images from GHCR. Build on the server only if the pull fails.
   if ! docker compose pull --quiet; then
     say "Pull failed. Building on this server (the first build takes about 10 minutes)"
