@@ -105,14 +105,8 @@ const webhookConfig = z.object({
     .record(z.string(), z.string())
     .optional()
     .meta({ ...option("Response Headers") }),
-  webhookSuffix: z
-    .string()
-    .regex(/^[A-Za-z0-9/_-]{0,100}$/)
-    .optional()
-    .meta({
-      ...option("Webhook Suffix"),
-      description: "Extra path after the webhook URL, like /test or /live",
-    }),
+  // "Webhook Suffix" needs the route (`/hooks/:token`) and the shown URL to carry an extra
+  // path segment. Until the server supports it, do not offer an option that does nothing.
 });
 
 /** The header that the caller must send, or null when the credential does not fit the method. */

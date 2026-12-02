@@ -24,13 +24,10 @@ export default defineNode({
       title: "Fail on Non-Zero Exit",
       description: "Whether the node fails when the command exits with a code that is not 0",
     }),
-    executeOnce: z.boolean().default(false).meta({
-      title: "Execute Once",
-      option: true,
-      description: "Run the command only once, even when there are multiple input items",
-    }),
+    // "Execute Once" is a node setting in the editor (node.executeOnce). The engine applies it
+    // before run, so a config field here would do nothing.
   }),
-  defaultConfig: { command: "", timeoutMs: 30_000, failOnError: false, executeOnce: false },
+  defaultConfig: { command: "", timeoutMs: 30_000, failOnError: false },
   ports: { in: ["in"], out: ["out"] },
   subtitle: (cfg) =>
     typeof cfg.command === "string" && cfg.command !== "" ? cfg.command : undefined,

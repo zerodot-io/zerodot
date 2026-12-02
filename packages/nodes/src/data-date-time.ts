@@ -113,15 +113,19 @@ function getDateParts(date: Date, tz: string): DateParts {
   });
   const parts = formatter.formatToParts(date);
   const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? "0");
+  const year = get("year");
+  const month = get("month");
+  const day = get("day");
   return {
-    year: get("year"),
-    month: get("month"),
-    day: get("day"),
+    year,
+    month,
+    day,
     hour: get("hour") % 24,
     minute: get("minute"),
     second: get("second"),
     ms: date.getUTCMilliseconds(),
-    weekday: date.getDay(),
+    // The weekday of the date in `tz`, not of the machine's local date.
+    weekday: new Date(Date.UTC(year, month - 1, day)).getUTCDay(),
   };
 }
 
@@ -228,7 +232,7 @@ export default defineNode({
       option: true,
       description: "Timezone for the operation",
     }),
-    includeInputFields: z.boolean().default(false).meta({
+    includeInputFields: z.boolean().optional().meta({
       title: "Include Input Fields",
       option: true,
       description: "Include the input fields in the output along with the result",
@@ -329,7 +333,9 @@ export default defineNode({
         break;
     }
     const base = isRecord(input) ? input : {};
-    if (config.includeInputFields) {
+    // Configs saved before this option existed always merged the input fields, so a missing
+    // value keeps that behavior. New nodes get includeInputFields: false from defaultConfig.
+    if (config.includeInputFields ?? true) {
       return { port: "out", data: { ...base, [config.outputField]: result } };
     }
     return { port: "out", data: { [config.outputField]: result } };
