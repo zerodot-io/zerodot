@@ -9,6 +9,15 @@ import { copyBlobsToRun, deleteBlobsForRuns } from "./run-blobs";
 import { run, runNodeResult, workflow } from "./schema";
 
 export type RunRow = typeof run.$inferSelect;
+
+/**
+ * JSON text for a jsonb column. Postgres jsonb rejects the NUL escape, so it is removed.
+ * The pattern keeps an escaped backslash that comes before "u0000" in the text.
+ */
+export function jsonbText(value: unknown): string {
+  return JSON.stringify(value).replace(/(?<!\\)((?:\\\\)*)\\u0000/g, "$1");
+}
+
 export type RunNodeResultRow = typeof runNodeResult.$inferSelect;
 export type RunListItem = RunRow & { workflowName: string };
 
@@ -318,11 +327,11 @@ export function runs(
         insert into run_node_result
           (run_id, node_id, attempt, status, port, input, output, input_ref, output_ref, error, logs, started_at, finished_at)
         select ${run.id}, ${r.nodeId}::text, ${r.attempt}::int, ${r.status}::text, ${r.port ?? null}::text,
-          ${JSON.stringify(input.inline)}::jsonb, ${JSON.stringify(output.inline)}::jsonb,
-          ${input.ref ? JSON.stringify(input.ref) : null}::jsonb,
-          ${output.ref ? JSON.stringify(output.ref) : null}::jsonb,
-          ${JSON.stringify(r.error ?? null)}::jsonb,
-          ${r.logs && r.logs.length > 0 ? JSON.stringify(r.logs) : null}::jsonb,
+          ${jsonbText(input.inline)}::jsonb, ${jsonbText(output.inline)}::jsonb,
+          ${input.ref ? jsonbText(input.ref) : null}::jsonb,
+          ${output.ref ? jsonbText(output.ref) : null}::jsonb,
+          ${jsonbText(r.error ?? null)}::jsonb,
+          ${r.logs && r.logs.length > 0 ? jsonbText(r.logs) : null}::jsonb,
           ${r.startedAt?.toISOString() ?? null}::timestamptz,
           ${r.finishedAt?.toISOString() ?? null}::timestamptz
         from ${run}

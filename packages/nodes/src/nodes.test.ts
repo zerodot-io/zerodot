@@ -291,6 +291,56 @@ describe("http.request", () => {
       body: "hello",
     });
   });
+
+  it("fails when the response is larger than the limit", async () => {
+    mock.method(globalThis, "fetch", async () => new Response(new Uint8Array(2 * 1024 * 1024)));
+    await assert.rejects(
+      async () =>
+        node("http.request").run({
+          config: {
+            method: "GET",
+            url: "https://api.example.com/big",
+            timeoutMs: 1000,
+            maxResponseMb: 1,
+          },
+          input: null,
+          credential: null,
+          signal,
+          scope: {},
+          sandbox: null,
+          tables: null,
+        }),
+      /larger than 1 MB/,
+    );
+  });
+
+  it("returns binary responses as base64 binary data", async () => {
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0x00, 0x10, 0x4a]);
+    mock.method(
+      globalThis,
+      "fetch",
+      async () => new Response(bytes, { headers: { "content-type": "image/jpeg" } }),
+    );
+    const result = await node("http.request").run({
+      config: { method: "GET", url: "https://api.example.com/a/pic.jpg", timeoutMs: 1000 },
+      input: null,
+      credential: null,
+      signal,
+      scope: {},
+      sandbox: null,
+      tables: null,
+    });
+    assert.deepEqual(result.data, {
+      binary: {
+        data: {
+          data: Buffer.from(bytes).toString("base64"),
+          mimeType: "image/jpeg",
+          fileName: "pic.jpg",
+        },
+      },
+    });
+    assert.ok(!JSON.stringify(result.data).includes("\\u0000"));
+  });
 });
 
 describe("data.set", () => {
