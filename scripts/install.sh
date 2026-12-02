@@ -3543,13 +3543,21 @@ else
   manage_line="  Manage:        ${manage}"
   uninstall_line="$( ((IS_MAC)) || echo "sudo ")bash ${DIR}/scripts/install.sh ${DOMAIN} --uninstall"
 fi
+# A new install: how to sign in, and the key to keep. An update: only the version change.
+if [[ "$ACTION" == update && "$FRESH_ENV" != true ]]; then
+  now_version=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$DIR/package.json" | head -1)
+  if [[ -n "$CUR_VERSION" && "$CUR_VERSION" != "$now_version" ]]; then first_lines="  Updated: ${CUR_VERSION} to ${now_version}"
+  else first_lines="  Version: ${now_version:-unknown} (no new release)"; fi
+else
+  first_lines="$(signup_text)
+
+  Save this key somewhere safe. If you lose it, saved credentials cannot be opened:
+    ZERODOT_SECRET_KEY in ${DIR}/.env"
+fi
 cat <<EOM
 
   Open:    ${SCHEME}://${DOMAIN}
-$(signup_text)
-
-  Save this key somewhere safe. If you lose it, saved credentials cannot be opened:
-    ZERODOT_SECRET_KEY in ${DIR}/.env
+${first_lines}
 
 ${update_line}
 ${manage_line}
