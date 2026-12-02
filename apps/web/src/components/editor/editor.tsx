@@ -624,6 +624,8 @@ export function Editor({
   const [addAt, setAddAt] = useState<{ x: number; y: number } | null>(null);
   const [statuses, setStatuses] = useState<Record<string, NodeRunStatus>>({});
   const [ios, setIos] = useState<Record<string, NodeIO>>({});
+  /** When each node started running, for computing execution time. */
+  const nodeStartTimes = useRef<Record<string, number>>({});
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
   const [name, setName] = useState(workflow.name);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -1466,6 +1468,7 @@ export function Editor({
         break;
       case "node.started":
         setStatuses((s) => ({ ...s, [event.nodeId]: "running" }));
+        nodeStartTimes.current[event.nodeId] = Date.now();
         break;
       case "run.waiting":
         setRunStatus("waiting");
@@ -1475,6 +1478,7 @@ export function Editor({
         break;
       case "node.succeeded":
         setStatuses((s) => ({ ...s, [event.nodeId]: "succeeded" }));
+        const startedAt = nodeStartTimes.current[event.nodeId];
         setIos((s) => ({
           ...s,
           [event.nodeId]: {
@@ -1482,12 +1486,25 @@ export function Editor({
             output: event.output,
             port: event.port,
             error: undefined,
+            startedAt,
+            executionTimeMs: startedAt ? Date.now() - startedAt : undefined,
           },
         }));
+        delete nodeStartTimes.current[event.nodeId];
         break;
       case "node.failed":
         setStatuses((s) => ({ ...s, [event.nodeId]: "failed" }));
-        setIos((s) => ({ ...s, [event.nodeId]: { ...s[event.nodeId], error: event.error } }));
+        const failStartedAt = nodeStartTimes.current[event.nodeId];
+        setIos((s) => ({
+          ...s,
+          [event.nodeId]: {
+            ...s[event.nodeId],
+            error: event.error,
+            startedAt: failStartedAt,
+            executionTimeMs: failStartedAt ? Date.now() - failStartedAt : undefined,
+          },
+        }));
+        delete nodeStartTimes.current[event.nodeId];
         break;
       case "node.skipped":
         setStatuses((s) => ({ ...s, [event.nodeId]: "skipped" }));
@@ -1564,6 +1581,7 @@ export function Editor({
     setMessage(null);
     setStatuses({});
     setIos({});
+    nodeStartTimes.current = {};
     setOpenId(null);
     setRunId(event.runId);
     setRunStatus("queued");
@@ -1588,6 +1606,7 @@ export function Editor({
     setApiNote((note) => (note === "run" ? null : note));
     setStatuses({});
     setIos({});
+    nodeStartTimes.current = {};
     setRunId(null);
     setRunStatus(null);
     setMessage(null);
@@ -1611,6 +1630,7 @@ export function Editor({
       } else {
         setStatuses({});
         setIos({});
+        nodeStartTimes.current = {};
         setOpenId(null);
       }
       const result = await startTestRunFn({

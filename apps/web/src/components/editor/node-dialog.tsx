@@ -3,8 +3,11 @@
 import {
   Alert02Icon,
   ArrowDown01Icon,
+  Cancel01Icon,
+  CircleCheckIcon,
   Copy01Icon,
   FlashIcon,
+  InfoIcon,
   Loading03Icon,
   Login03Icon,
   Logout03Icon,
@@ -77,6 +80,10 @@ export type NodeIO = {
   error?: { message: string; path?: string };
   /** What a Code node logged. A run page has it. */
   logs?: { level: string; message: string }[];
+  /** When the node started running (ms since epoch). */
+  startedAt?: number;
+  /** How long the node took to run (ms). */
+  executionTimeMs?: number;
 };
 
 type GraphNode = ZerodotFlowNode["data"]["graphNode"];
@@ -130,7 +137,7 @@ function Pane({
   children,
   footer,
 }: {
-  title: string;
+  title: ReactNode;
   className?: string;
   style?: CSSProperties;
   children: ReactNode;
@@ -138,7 +145,7 @@ function Pane({
 }) {
   return (
     <section className={cn("flex min-h-0 flex-col gap-3 p-4", className)} style={style}>
-      <h3 className="font-medium text-muted-foreground uppercase tracking-wide">{title}</h3>
+      <h3 className="flex items-center gap-2 font-medium text-muted-foreground uppercase tracking-wide">{title}</h3>
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
       {footer && <div className="mt-auto shrink-0 pt-2">{footer}</div>}
     </section>
@@ -166,6 +173,71 @@ function ReportIssue({
     >
       Something broken?
     </button>
+  );
+}
+
+/** Formats a timestamp as "2 Dec at 16:45:02". */
+function formatStartTime(ms: number): string {
+  const date = new Date(ms);
+  const day = date.getDate();
+  const month = date.toLocaleString("en", { month: "short" });
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  const seconds = String(date.getSeconds()).padStart(2, "0");
+  return `${day} ${month} at ${hours}:${minutes}:${seconds}`;
+}
+
+/** A status indicator next to the Output title: check/cross icon and info tooltip. */
+function OutputStatus({
+  hasError,
+  startedAt,
+  executionTimeMs,
+}: {
+  hasError: boolean;
+  startedAt?: number;
+  executionTimeMs?: number;
+}) {
+  const label = hasError ? "Execution failed" : "Executed successfully";
+  const tooltipLines = [label];
+  if (startedAt !== undefined) {
+    tooltipLines.push(`Start Time: ${formatStartTime(startedAt)}`);
+  }
+  if (executionTimeMs !== undefined) {
+    tooltipLines.push(`Execution Time: ${executionTimeMs} ms`);
+  }
+  const tooltipText = tooltipLines.join("\n");
+
+  return (
+    <span className="flex items-center gap-1 normal-case">
+      {hasError ? (
+        <HugeiconsIcon
+          icon={Cancel01Icon}
+          className="size-4 text-destructive"
+          aria-label="Failed"
+        />
+      ) : (
+        <HugeiconsIcon
+          icon={CircleCheckIcon}
+          className="size-4 text-green-600 dark:text-green-500"
+          aria-label="Success"
+        />
+      )}
+      <Tooltip
+        label={
+          <span className="flex flex-col items-start gap-0.5 whitespace-pre text-left">
+            {tooltipLines.map((line, i) => (
+              <span key={i}>{line}</span>
+            ))}
+          </span>
+        }
+      >
+        <HugeiconsIcon
+          icon={InfoIcon}
+          className="size-3.5 text-muted-foreground/70 hover:text-muted-foreground cursor-help"
+          aria-label={tooltipText}
+        />
+      </Tooltip>
+    </span>
   );
 }
 
@@ -1152,7 +1224,18 @@ export const NodeDialog = memo(function NodeDialog({
               />
 
               <Pane
-                title={m.editor_output()}
+                title={
+                  <span className="flex items-center gap-2">
+                    {m.editor_output()}
+                    {output !== undefined && (
+                      <OutputStatus
+                        hasError={Boolean(io?.error)}
+                        startedAt={io?.startedAt}
+                        executionTimeMs={io?.executionTimeMs}
+                      />
+                    )}
+                  </span>
+                }
                 className={cn(
                   "min-w-0 flex-1 bg-muted/40",
                   mobile && pane !== "output" && "hidden",
