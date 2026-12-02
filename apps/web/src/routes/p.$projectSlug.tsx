@@ -131,7 +131,6 @@ function ProjectLayout() {
     user,
     project,
     projects,
-    aiOpen: savedAiOpen,
     aiWidth: savedAiWidth,
     sidebarHidden: savedHidden,
   } = Route.useRouteContext();
@@ -147,7 +146,7 @@ function ProjectLayout() {
   const [animate, setAnimate] = useState(false);
   const [instanceAdmin, setInstanceAdmin] = useState(false);
   const [releases, setReleases] = useState<Release[]>([]);
-  const [aiOpen, setAiOpen] = useState(savedAiOpen ?? true);
+  const [aiOpen, setAiOpen] = useState(false);
   const [aiAnimate, setAiAnimate] = useState(false);
   const [mobileAiOpen, setMobileAiOpen] = useState(false);
   const [aiTab, setAiTab] = useState<BuildWithAiTab>("chat");
@@ -216,13 +215,9 @@ function ProjectLayout() {
   }, [user.id, user.name, user.email, instanceAdmin]);
 
   // Migration: no cookie yet. Use the old saved state once, then write the cookie.
+  // The AI panel never opens by itself: it starts closed on every load.
   useEffect(() => {
     try {
-      if (savedAiOpen === null) {
-        const open = localStorage.getItem(AI_SIDEBAR_OPEN_KEY) !== "0";
-        setAiOpen(open);
-        saveAiOpen(open);
-      }
       if (savedHidden === null) {
         const value = localStorage.getItem(HIDDEN_KEY) === "1";
         setHiddenState(value);
@@ -231,7 +226,7 @@ function ProjectLayout() {
     } catch {
       // storage blocked: keep default
     }
-  }, [savedAiOpen, savedHidden]);
+  }, [savedHidden]);
 
   useEffect(() => {
     // Turn animation on after the first paint of the saved state.

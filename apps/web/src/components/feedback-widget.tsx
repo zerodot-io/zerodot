@@ -32,20 +32,6 @@ export function setFeedbackUser(next: FeedbackUser | null, nextRole: string | nu
   apply();
 }
 
-/**
- * True when a click lands in the widget. A modal dialog sees that click as "outside" and closes,
- * so the dialog must ignore it. The widget is a script from outside: match by name, and by frame.
- */
-export function isFeedbackTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  for (let el: Element | null = target; el; el = el.parentElement) {
-    const mark = `${el.id} ${el.getAttribute("class") ?? ""}`;
-    if (/feedbackjar|\bfj[-_]/i.test(mark)) return true;
-    if (el instanceof HTMLIFrameElement && /feedbackjar/i.test(el.src)) return true;
-  }
-  return false;
-}
-
 /** Opens the feedback panel. `details` go with this feedback only, e.g. which node had a problem. */
 export function openFeedback(details?: Record<string, Property>) {
   extra = details ?? {};

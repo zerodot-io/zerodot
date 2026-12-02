@@ -1,9 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { useSyncExternalStore } from "react";
 import { Toaster as Sonner, toast } from "sonner";
 
+/** The app sets a `dark` class on the html element. Sonner must follow it, not the OS. */
+function subscribe(onChange: () => void) {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  return () => observer.disconnect();
+}
+const isDark = () => document.documentElement.classList.contains("dark");
+
 function Toaster() {
+  const dark = useSyncExternalStore(subscribe, isDark, () => false);
   return (
     <Sonner
+      theme={dark ? "dark" : "light"}
+      toastOptions={{
+        classNames: { warning: "!text-foreground", description: "!text-muted-foreground" },
+      }}
       position="top-center"
       richColors
       style={
