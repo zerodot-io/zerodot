@@ -341,6 +341,66 @@ describe("http.request", () => {
     });
     assert.ok(!JSON.stringify(result.data).includes("\\u0000"));
   });
+
+  it("promotes binary to top level in full response mode", async () => {
+    const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0x00, 0x10, 0x4a]);
+    mock.method(
+      globalThis,
+      "fetch",
+      async () => new Response(bytes, { headers: { "content-type": "image/jpeg" } }),
+    );
+    const result = await node("http.request").run({
+      config: {
+        method: "GET",
+        url: "https://api.example.com/a/pic.jpg",
+        timeoutMs: 1000,
+        responseFormat: "file",
+        outputPropertyName: "photo",
+        fullResponse: true,
+      },
+      input: null,
+      credential: null,
+      signal,
+      scope: {},
+      sandbox: null,
+      tables: null,
+    });
+    const data = result.data as Record<string, unknown>;
+    // binary must be at the top level so wrapItem promotes it to the item's binary property
+    assert.ok(data.binary, "binary should be at the top level");
+    assert.ok((data.binary as Record<string, unknown>).photo, "binary should have the outputPropertyName key");
+    assert.equal(data.status, 200);
+    assert.ok(data.headers, "headers should be present");
+  });
+
+  it("promotes binary to top level when neverError is on", async () => {
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    mock.method(
+      globalThis,
+      "fetch",
+      async () => new Response(bytes, { headers: { "content-type": "image/png" } }),
+    );
+    const result = await node("http.request").run({
+      config: {
+        method: "GET",
+        url: "https://api.example.com/a/img.png",
+        timeoutMs: 1000,
+        responseFormat: "file",
+        outputPropertyName: "image",
+        neverError: true,
+      },
+      input: null,
+      credential: null,
+      signal,
+      scope: {},
+      sandbox: null,
+      tables: null,
+    });
+    const data = result.data as Record<string, unknown>;
+    assert.ok(data.binary, "binary should be at the top level with neverError");
+    assert.ok((data.binary as Record<string, unknown>).image, "binary should have the outputPropertyName key");
+    assert.equal(data.ok, true);
+  });
 });
 
 describe("data.set", () => {

@@ -785,15 +785,19 @@ async function executeOnce(
   for (const [k, v] of response.headers) responseHeaders[k] = v;
 
   const fullResp = config.fullResponse === true || config.neverError === true;
-  const fullResult = {
-    status: response.status,
-    ok: response.ok,
-    headers: responseHeaders,
-    body: parsedBody,
-  };
-
   if (fullResp) {
-    return fullResult;
+    // When the response is binary, put `binary` at the top level so the engine's wrapItem
+    // promotes it to the item's binary property. Otherwise it stays nested inside `body`
+    // and looks like plain JSON.
+    return {
+      status: response.status,
+      ok: response.ok,
+      headers: responseHeaders,
+      body: parsedBody,
+      ...(asBinary && typeof parsedBody === "object" && parsedBody !== null
+        ? (parsedBody as { binary: unknown })
+        : {}),
+    };
   }
   if (!response.ok) {
     throw new Error(`Request failed with status ${response.status}: ${responseText.slice(0, 200)}`);
