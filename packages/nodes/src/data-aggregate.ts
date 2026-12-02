@@ -14,19 +14,56 @@ const individualFieldsConfig = z.object({
       }),
     )
     .default([]),
+  // Name of the field that holds the items when no fields are listed. Keeps the shape of the
+  // old node, which always wrapped the list under `outputField`.
+  outputField: z.string().min(1).default("data").meta({
+    title: "Output Field",
+    description: "Field that holds all items when no fields are listed",
+    option: true,
+  }),
   skipMissing: z.boolean().default(false),
 });
 
 const allItemDataConfig = z.object({
   mode: z.literal("allItemData"),
   list: listField,
-  outputField: z.string().min(1).default("data"),
-  include: z.enum(["all", "specified", "except"]).default("all"),
-  fieldsToInclude: z.array(z.string()).default([]),
-  fieldsToExclude: z.array(z.string()).default([]),
-  disableDotNotation: z.boolean().default(false),
-  mergeLists: z.boolean().default(false),
-  keepMissingAndNull: z.boolean().default(false),
+  outputField: z.string().min(1).default("data").meta({
+    title: "Output Field",
+    description: "Field that holds the collected values",
+  }),
+  include: z
+    .enum(["all", "specified", "except"])
+    .default("all")
+    .meta({
+      title: "Include Fields",
+      labels: { all: "All Fields", specified: "Specified Fields", except: "All Fields Except" },
+    }),
+  fieldsToInclude: z
+    .array(z.string())
+    .default([])
+    .meta({
+      title: "Fields to Include",
+      description: "Top-level field names to collect",
+      showWhen: { include: ["specified"] },
+    }),
+  fieldsToExclude: z
+    .array(z.string())
+    .default([])
+    .meta({
+      title: "Fields to Exclude",
+      description: "Top-level field names to skip",
+      showWhen: { include: ["except"] },
+    }),
+  mergeLists: z.boolean().default(false).meta({
+    title: "Merge Lists",
+    description: "Spread array values into the collected list instead of nesting them",
+    option: true,
+  }),
+  keepMissingAndNull: z.boolean().default(false).meta({
+    title: "Keep Missing and Null",
+    description: "Keep items that miss the field or hold null instead of skipping them",
+    option: true,
+  }),
 });
 
 /** Normalize legacy configs (no `mode`, `fields` as string[]) into the discriminated union shape. */
@@ -60,14 +97,20 @@ export default defineNode({
     mode: "individualFields",
     list: DEFAULT_LIST,
     fields: [],
+    outputField: "data",
     skipMissing: false,
   },
   ports: { in: ["in"], out: ["out"] },
   subtitle: (config) => {
     if (config.mode === "allItemData") return "all item data";
-    const fields = config.fields as { field: string; renameField?: string }[] | undefined;
-    if (!Array.isArray(fields) || fields.length === 0) return "all items";
-    return fields.map((f) => f.renameField || f.field).join(", ");
+    // The canvas passes the raw config: legacy nodes hold `fields` as a string array.
+    const fields = Array.isArray(config.fields) ? config.fields : [];
+    if (fields.length === 0) return "all items";
+    return fields
+      .map((f) =>
+        typeof f === "string" ? f : isRecord(f) ? String(f.renameField ?? f.field ?? "") : "",
+      )
+      .join(", ");
   },
   run: ({ config }) => {
     if (config.mode === "allItemData") return runAllItemData(config);
@@ -78,10 +121,11 @@ export default defineNode({
 function runIndividualFields(config: {
   list: unknown;
   fields: { field: string; renameField?: string }[];
+  outputField: string;
   skipMissing: boolean;
 }) {
   const list = toList(config.list);
-  if (config.fields.length === 0) return { port: "out", data: list };
+  if (config.fields.length === 0) return { port: "out", data: { [config.outputField]: list } };
   const data: Record<string, unknown[]> = {};
   for (const { field, renameField } of config.fields) {
     const outKey = renameField || field;
@@ -99,7 +143,6 @@ function runAllItemData(config: {
   include: "all" | "specified" | "except";
   fieldsToInclude: string[];
   fieldsToExclude: string[];
-  disableDotNotation: boolean;
   mergeLists: boolean;
   keepMissingAndNull: boolean;
 }) {

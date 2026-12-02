@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { defineNode } from "@zerodot/engine";
+import { defineNode, resolveTemplate } from "@zerodot/engine";
 import { z } from "zod";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -262,19 +262,25 @@ export default defineNode({
   rawConfigKeys: ["jsonOutput"],
   ports: { in: ["in"], out: ["out"] },
   subtitle: (config) => {
-    const normalized = configSchema.parse(config);
+    const parsed = configSchema.safeParse(config);
+    if (!parsed.success) return undefined;
+    const normalized = parsed.data;
     if (normalized.mode === "json") {
       return "JSON";
     }
     const count = isRecord(normalized.fields) ? Object.keys(normalized.fields).length : 0;
     return count === 1 ? "1 field" : `${count} fields`;
   },
-  run: ({ config, input }) => {
+  run: ({ config, input, scope }) => {
     const normalized = configSchema.parse(config);
 
     let newFields: Record<string, unknown>;
     if (normalized.mode === "json") {
-      const parsed = safeJsonParse(normalized.jsonOutput ?? "");
+      // `jsonOutput` is a raw config key, so the engine does not resolve its expressions.
+      // Resolve here, the way the legacy IF condition does.
+      const raw = normalized.jsonOutput ?? "";
+      const text = raw.includes("{{") ? resolveTemplate(raw, { ...scope, $input: input }) : raw;
+      const parsed = typeof text === "string" ? safeJsonParse(text) : text;
       if (!isRecord(parsed)) {
         // If the JSON doesn't parse to an object, wrap it under a `value` key
         // so the output remains a record. This matches n8n's behavior of

@@ -107,6 +107,42 @@ describe("logic.if", () => {
     );
     assert.equal(subtitle?.({ condition: { combinator: "or", conditions: [] } }), undefined);
   });
+
+  it("evaluates and labels nested condition groups", () => {
+    const typed = {
+      mode: "typed",
+      combinator: "and",
+      conditions: [
+        {
+          combinator: "or",
+          conditions: [
+            { type: "string", field: "s", operator: "equals", value: "a" },
+            { type: "string", field: "s", operator: "equals", value: "b" },
+          ],
+        },
+        { type: "number", field: "n", operator: "gte", value: 3 },
+      ],
+    };
+    const port = (input: unknown) => {
+      const definition = node("logic.if");
+      const result = definition.run({
+        config: definition.config.parse(typed),
+        input,
+        credential: null,
+        signal,
+        scope: {},
+        sandbox: null,
+        tables: null,
+      });
+      return (result as { port: string }).port;
+    };
+    assert.equal(port({ s: "b", n: 4 }), "true");
+    assert.equal(port({ s: "c", n: 4 }), "false");
+    assert.equal(port({ s: "b", n: 1 }), "false");
+    // The subtitle describes the group instead of printing "undefined".
+    const subtitle = node("logic.if").subtitle;
+    assert.equal(subtitle?.(typed), "(s equals a +1) (+1)");
+  });
 });
 
 describe("http.request", () => {
@@ -278,6 +314,96 @@ describe("data.set", () => {
   it("can drop the input, and ignores a non-object input", async () => {
     assert.deepEqual((await run({ fields: { b: 2 }, keepInput: false }, { a: 1 })).data, { b: 2 });
     assert.deepEqual((await run({ fields: { b: 2 }, keepInput: true }, "text")).data, { b: 2 });
+  });
+
+  it("emits parsed JSON in json mode, expressions included", async () => {
+    assert.deepEqual((await run({ mode: "json", jsonOutput: '{"x": 5}' }, { a: 1 })).data, {
+      a: 1,
+      x: 5,
+    });
+    const expr = (
+      await run(
+        {
+          mode: "json",
+          includeInOutput: "noInputFields",
+          jsonOutput: '{"name": "{{ $input.name }}"}',
+        },
+        { name: "Ada" },
+      )
+    ).data;
+    assert.deepEqual(expr, { name: "Ada" });
+    // Broken JSON does not throw: it degrades to a wrapped or empty value.
+    assert.deepEqual((await run({ mode: "json", jsonOutput: "{oops" }, { a: 1 })).data, { a: 1 });
+  });
+
+  it("nests paths with dot notation and keeps literal keys without it", async () => {
+    assert.deepEqual(
+      (
+        await run(
+          { mode: "manual", fields: { "a.b.c": 1 }, supportDotNotation: true },
+          { a: { keep: 2 } },
+        )
+      ).data,
+      { a: { keep: 2, b: { c: 1 } } },
+    );
+    assert.deepEqual(
+      (await run({ mode: "manual", fields: { "a.b": 1 }, supportDotNotation: false }, { a: {} }))
+        .data,
+      { a: {}, "a.b": 1 },
+    );
+  });
+
+  it("filters input fields and duplicates the item", async () => {
+    assert.deepEqual(
+      (
+        await run(
+          {
+            mode: "manual",
+            fields: { n: 1 },
+            includeInOutput: "specifiedFields",
+            fieldsToInclude: ["keep"],
+          },
+          { keep: "y", drop: "n" },
+        )
+      ).data,
+      { keep: "y", n: 1 },
+    );
+    assert.deepEqual(
+      (
+        await run(
+          {
+            mode: "manual",
+            fields: { n: 1 },
+            includeInOutput: "allFieldsExcept",
+            fieldsToExclude: ["drop"],
+          },
+          { keep: "y", drop: "n" },
+        )
+      ).data,
+      { keep: "y", n: 1 },
+    );
+    const dup = (
+      await run(
+        {
+          mode: "manual",
+          fields: {},
+          includeInOutput: "noInputFields",
+          duplicateItem: true,
+          count: 2,
+        },
+        { a: 1 },
+      )
+    ).data;
+    assert.equal((dup as unknown[]).length, 3);
+  });
+
+  it("shows a subtitle for a half-written config without throwing", () => {
+    // The canvas calls subtitle with raw configs, even while a field is being typed.
+    assert.doesNotThrow(() => node("data.set").subtitle?.({ mode: "json" }));
+    assert.equal(node("data.set").subtitle?.({ mode: "json" }), undefined);
+    assert.equal(node("data.set").subtitle?.({ mode: "json", jsonOutput: "" }), "JSON");
+    assert.equal(node("data.set").subtitle?.({ fields: { a: 1 } }), "1 field");
+    assert.equal(node("data.set").subtitle?.({}), undefined);
   });
 });
 
@@ -563,6 +689,41 @@ describe("code.js", () => {
         undefined,
       true,
     );
+  });
+
+  it("in per-item mode runs once for each item, with $json set", async () => {
+    const seen: unknown[] = [];
+    const result = await def.run({
+      config: def.config.parse({ code: "return $json;", timeoutMs: 500, mode: "runOnceForEach" }),
+      input: [{ i: 1 }, { i: 2 }, { i: 3 }],
+      credential: null,
+      signal,
+      scope: { $input: [{ i: 1 }, { i: 2 }, { i: 3 }] },
+      tables: null,
+      log: () => {},
+      sandbox: {
+        run: async (request) => {
+          seen.push((request.scope as { $json?: unknown }).$json);
+          return (request.scope as { $json: unknown }).$json;
+        },
+      },
+    });
+    assert.deepEqual(seen, [{ i: 1 }, { i: 2 }, { i: 3 }]);
+    assert.deepEqual(result, { port: "out", data: [{ i: 1 }, { i: 2 }, { i: 3 }] });
+  });
+
+  it("in per-item mode treats a single object as one item", async () => {
+    const result = await def.run({
+      config: def.config.parse({ code: "return $json;", timeoutMs: 500, mode: "runOnceForEach" }),
+      input: { a: 1 },
+      credential: null,
+      signal,
+      scope: {},
+      tables: null,
+      log: () => {},
+      sandbox: { run: async (request) => (request.scope as { $json: unknown }).$json },
+    });
+    assert.deepEqual(result, { port: "out", data: [{ a: 1 }] });
   });
 });
 

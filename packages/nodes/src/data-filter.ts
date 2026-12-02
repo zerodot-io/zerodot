@@ -5,6 +5,7 @@ import {
   type ConditionOptions,
   ConditionOptionsSchema,
   ConditionSchema,
+  describeConditionEntry,
   evaluateConditions,
 } from "./condition-evaluator";
 import { DEFAULT_LIST, listField, toList } from "./list-common";
@@ -75,17 +76,9 @@ export default defineNode({
   ports: { in: ["in"], out: ["out", "discarded"] },
   subtitle: (config) => {
     if (config.mode === "typed") {
-      const conditions = config.conditions as {
-        field: string;
-        operator: string;
-        value?: unknown;
-      }[];
-      if (!conditions || conditions.length === 0) return undefined;
-      const first = conditions[0];
-      if (!first) return undefined;
-      const label = first.field
-        ? `${first.field} ${first.operator}${first.value !== undefined ? ` ${first.value}` : ""}`
-        : `${first.operator}${first.value !== undefined ? ` ${first.value}` : ""}`;
+      const conditions = Array.isArray(config.conditions) ? config.conditions : [];
+      if (conditions.length === 0) return undefined;
+      const label = describeConditionEntry(conditions[0]);
       return conditions.length > 1 ? `${label} (+${conditions.length - 1})` : label;
     }
     return typeof config.condition === "string" ? config.condition : undefined;
@@ -97,21 +90,33 @@ export default defineNode({
         ignoreCase: config.ignoreCase,
         looseTypeValidation: config.looseTypeValidation,
       };
-      const kept = list.filter((item) =>
-        evaluateConditions(
-          { combinator: config.combinator, conditions: config.conditions },
-          item,
-          opts,
-        ),
-      );
-      // Engine sends to "out" port. "discarded" port is defined for future engine support.
-      return { port: "out", data: kept };
+      const kept: unknown[] = [];
+      const discarded: unknown[] = [];
+      for (const item of list) {
+        if (
+          evaluateConditions(
+            { combinator: config.combinator, conditions: config.conditions },
+            item,
+            opts,
+          )
+        ) {
+          kept.push(item);
+        } else {
+          discarded.push(item);
+        }
+      }
+      return { port: "out", data: kept, additionalOutputs: { discarded } };
     }
     // Legacy expression mode
-    const kept = list.filter(
-      (item, index) =>
-        !!resolveTemplate(config.condition, { ...scope, $item: item, $index: index }),
-    );
-    return { port: "out", data: kept };
+    const kept: unknown[] = [];
+    const discarded: unknown[] = [];
+    for (const [index, item] of list.entries()) {
+      if (resolveTemplate(config.condition, { ...scope, $item: item, $index: index })) {
+        kept.push(item);
+      } else {
+        discarded.push(item);
+      }
+    }
+    return { port: "out", data: kept, additionalOutputs: { discarded } };
   },
 });

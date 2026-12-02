@@ -365,6 +365,9 @@ function isCondition(entry: unknown): entry is Condition {
 
 /**
  * Evaluates a condition group (typed conditions with combinator, supports nested groups).
+ * Note: `ignoreCase` and `looseTypeValidation` come from the node-level options. The same keys
+ * on a condition item are parsed with a `false` default, so an item value cannot tell "set by
+ * the user" from "absent". Treat the node-level options as the source of truth.
  */
 export function evaluateConditionGroup(
   group: ConditionGroup,
@@ -385,6 +388,24 @@ export function evaluateConditionGroup(
   });
 
   return group.combinator === "or" ? results.some(Boolean) : results.every(Boolean);
+}
+
+/**
+ * A short one-line label for a condition or group, for node subtitles. Handles nested groups,
+ * which have no field or operator of their own.
+ */
+export function describeConditionEntry(entry: unknown): string {
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return "";
+  const e = entry as Record<string, unknown>;
+  if (typeof e.combinator === "string" && Array.isArray(e.conditions)) {
+    const inner = e.conditions.length > 0 ? describeConditionEntry(e.conditions[0]) : "";
+    const rest = e.conditions.length > 1 ? ` +${e.conditions.length - 1}` : "";
+    return `(${inner}${rest})`;
+  }
+  const field = typeof e.field === "string" ? e.field : "";
+  const operator = typeof e.operator === "string" ? e.operator : "";
+  const value = e.value !== undefined ? ` ${String(e.value)}` : "";
+  return field ? `${field} ${operator}${value}` : `${operator}${value}`;
 }
 
 /**

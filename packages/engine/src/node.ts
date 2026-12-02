@@ -151,6 +151,12 @@ export type NodeResult = {
   port: string;
   data: unknown;
   /**
+   * Data for additional output ports. The engine routes this data to children connected to
+   * those ports, the same way it routes `data` to children of `port`. Useful for nodes like
+   * Filter that send data to two branches at once.
+   */
+  additionalOutputs?: Record<string, unknown>;
+  /**
    * Epoch ms. The node is done, but the run must not go on before this time.
    * The engine stops the run and the worker resumes it later. Nothing waits in memory.
    */

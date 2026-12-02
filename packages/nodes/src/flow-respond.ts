@@ -1,6 +1,45 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
+import { createHmac, createPrivateKey, sign as cryptoSign } from "node:crypto";
 import { defineNode } from "@zerodot/engine";
 import { z } from "zod";
+
+/**
+ * Signs a JWT token with the given algorithm, key, and payload.
+ * Supports HS256/384/512 (HMAC), RS256/384/512 (RSA), ES256/384/512 (ECDSA).
+ */
+function signJwt(algorithm: string, key: string, payload: Record<string, unknown>): string {
+  const header = { alg: algorithm, typ: "JWT" };
+  const headerB64 = Buffer.from(JSON.stringify(header)).toString("base64url");
+  const payloadB64 = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const signed = Buffer.from(`${headerB64}.${payloadB64}`);
+
+  let signature: Buffer;
+  const family = algorithm.slice(0, 2);
+  const hash = algorithm.slice(2);
+
+  if (family === "HS") {
+    // HMAC
+    const hashAlg = `sha${hash}`;
+    signature = createHmac(hashAlg, key).update(signed).digest();
+  } else {
+    // RSA or ECDSA
+    const privateKey = createPrivateKey(key);
+    const hashAlg = `sha${hash}`;
+    if (family === "ES") {
+      // ECDSA with ieee-p1363 encoding
+      signature = cryptoSign(hashAlg, signed, { key: privateKey, dsaEncoding: "ieee-p1363" });
+    } else if (family === "RS") {
+      // RSA
+      signature = cryptoSign(hashAlg, signed, privateKey);
+    } else {
+      throw new Error(`Unsupported JWT algorithm: ${algorithm}`);
+    }
+  }
+
+  const signatureB64 = signature.toString("base64url");
+  return `${headerB64}.${payloadB64}.${signatureB64}`;
+}
 
 export default defineNode({
   type: "flow.respond",
@@ -17,6 +56,7 @@ export default defineNode({
         "firstIncomingItem",
         "binary",
         "redirect",
+        "jwt",
         "noData",
       ])
       .default("json")
@@ -29,6 +69,7 @@ export default defineNode({
           firstIncomingItem: "First Incoming Item",
           binary: "Binary File",
           redirect: "Redirect",
+          jwt: "JWT Token",
           noData: "No Data",
         },
         hints: {
@@ -38,6 +79,7 @@ export default defineNode({
           firstIncomingItem: "Send only the first input item",
           binary: "Send binary file data",
           redirect: "Redirect to a URL",
+          jwt: "Sign and send a JWT token",
           noData: "Send an empty body",
         },
       }),
@@ -49,7 +91,14 @@ export default defineNode({
         title: "Response Body",
         ui: "fields",
         hideWhen: {
-          respondWith: ["noData", "allIncomingItems", "firstIncomingItem", "binary", "redirect"],
+          respondWith: [
+            "noData",
+            "allIncomingItems",
+            "firstIncomingItem",
+            "binary",
+            "redirect",
+            "jwt",
+          ],
         },
       }),
     inputDataFieldName: z
@@ -66,6 +115,7 @@ export default defineNode({
             "noData",
             "allIncomingItems",
             "firstIncomingItem",
+            "jwt",
           ],
         },
       }),
@@ -84,6 +134,7 @@ export default defineNode({
             "noData",
             "allIncomingItems",
             "firstIncomingItem",
+            "jwt",
           ],
         },
       }),
@@ -92,13 +143,45 @@ export default defineNode({
       .record(z.string(), z.string())
       .optional()
       .meta({ title: "Response Headers" }),
+    enableResponseOutput: z.boolean().default(false).meta({
+      title: "Enable Response Output",
+      description: "Also send the response to an output port for downstream processing",
+    }),
     putResponseInField: z.string().optional().meta({
       title: "Put Response in Field",
       description: "Wrap the response in an object with this field name",
     }),
+    // JWT-specific fields
+    jwtAlgorithm: z
+      .enum(["HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "ES256", "ES384", "ES512"])
+      .default("HS256")
+      .meta({
+        title: "Algorithm",
+        description: "The algorithm to use for signing the JWT",
+        showWhen: { respondWith: ["jwt"] },
+      }),
+    jwtSecret: z
+      .string()
+      .optional()
+      .meta({
+        title: "Secret / Private Key",
+        description: "The secret (for HMAC) or private key (for RSA/ECDSA) to sign the JWT",
+        ui: "code",
+        showWhen: { respondWith: ["jwt"] },
+      }),
+    jwtPayload: z
+      .unknown()
+      .optional()
+      .meta({
+        title: "Payload",
+        description: "The JWT payload as JSON (empty: uses the input data)",
+        ui: "fields",
+        showWhen: { respondWith: ["jwt"] },
+      }),
   }),
-  defaultConfig: { respondWith: "json", responseCode: 200 },
+  defaultConfig: { respondWith: "json", responseCode: 200, enableResponseOutput: false },
   ports: { in: ["in"], out: ["out"] },
+  outPorts: (config) => (config.enableResponseOutput ? ["out", "response"] : ["out"]),
   subtitle: (c) => (typeof c.respondWith === "string" ? c.respondWith : undefined),
   // The node passes its input on. The answer goes to the HTTP request of a webhook with the
   // mode "Using Respond to Webhook Node". A run that no request waits for ignores it.
@@ -161,6 +244,20 @@ export default defineNode({
         body = null;
       }
     }
+    if (config.respondWith === "jwt") {
+      // Sign a JWT token and send it as plain text.
+      const algorithm = config.jwtAlgorithm ?? "HS256";
+      const key = config.jwtSecret;
+      if (!key) {
+        throw new Error("JWT signing requires a secret or private key");
+      }
+      const payload = (config.jwtPayload ?? input) as Record<string, unknown>;
+      if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+        throw new Error("JWT payload must be a JSON object");
+      }
+      body = signJwt(algorithm, key, payload);
+      if (!hasType) headers["content-type"] = "text/plain; charset=utf-8";
+    }
 
     // Optionally wrap the response in a named field.
     if (config.putResponseInField && body !== null) {
@@ -172,6 +269,9 @@ export default defineNode({
     return {
       port: "out",
       data: input,
+      ...(config.enableResponseOutput
+        ? { additionalOutputs: { response: { status, headers, body } } }
+        : {}),
       respond: { status, headers, body },
     };
   },

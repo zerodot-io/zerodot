@@ -142,10 +142,28 @@ const keep = defineNode({
   run: ({ config, input }) => ({ port: config.condition ? "true" : "false", data: input }),
 });
 
+// Like the branch node, but data goes to both ports: matched items on "true", rest on "false".
+const split = defineNode({
+  type: "test.split",
+  label: "Split",
+  category: "logic",
+  icon: "CircleIcon",
+  config: z.object({ threshold: z.number() }),
+  defaultConfig: { threshold: 3 },
+  ports: { in: ["in"], out: ["kept", "discarded"] },
+  run: ({ config, input }) => {
+    const items = Array.isArray(input) ? input : [input];
+    const kept = items.filter((i) => (i as { n: number }).n >= config.threshold);
+    const discarded = items.filter((i) => (i as { n: number }).n < config.threshold);
+    return { port: "kept", data: kept, additionalOutputs: { discarded } };
+  },
+});
+
 const registry = createRegistry([
   trigger,
   branch,
   keep,
+  split,
   flaky,
   logger,
   echo,
@@ -217,6 +235,28 @@ describe("executeGraph", () => {
     assert.equal(byId.yes?.status, "succeeded");
     assert.equal(byId.yes?.output, 5);
     assert.equal(byId.no?.status, "skipped");
+  });
+
+  it("routes data to both the primary port and additional output ports", async () => {
+    const graph: Graph = {
+      schema: 1,
+      nodes: [
+        node("t", "trigger.test"),
+        node("s", "test.split", { threshold: 4 }),
+        node("kept", "test.echo", { value: "{{ $input }}" }),
+        node("discarded", "test.echo", { value: "{{ $input }}" }),
+      ],
+      edges: [edge("t", "s"), edge("s", "kept", "kept"), edge("s", "discarded", "discarded")],
+    };
+    const { result, events } = run(graph, {
+      triggerInput: [{ n: 1 }, { n: 5 }, { n: 2 }, { n: 6 }],
+    });
+    assert.equal((await result).status, "succeeded");
+    const byId = Object.fromEntries(events.map((e) => [e.node.id, e]));
+    assert.equal(byId.kept?.status, "succeeded");
+    assert.deepEqual(byId.kept?.output, [{ n: 5 }, { n: 6 }]);
+    assert.equal(byId.discarded?.status, "succeeded");
+    assert.deepEqual(byId.discarded?.output, [{ n: 1 }, { n: 2 }]);
   });
 
   it("retries a node", async () => {

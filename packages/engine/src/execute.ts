@@ -173,7 +173,7 @@ export type ExecuteResult =
   | { status: RunStatus; error: { message: string; nodeId?: string } | null }
   | { status: "waiting"; resumeAt: number; error: null };
 
-type Output = { port: string; data: unknown };
+type Output = { port: string; data: unknown; additionalOutputs?: Record<string, unknown> };
 
 function toError(error: unknown): { message: string; path?: string } {
   if (error instanceof ExpressionError) {
@@ -1160,11 +1160,22 @@ export async function executeGraph(options: ExecuteOptions): Promise<ExecuteResu
           raw.data === undefined ||
           (Array.isArray(raw.data) && raw.data.length === 0);
         const result = node.alwaysOutputData && empty ? { ...raw, data: {} } : raw;
-        if (!outputPortsOf(definition, node.config).includes(result.port)) {
+        const outPorts = outputPortsOf(definition, node.config);
+        if (!outPorts.includes(result.port)) {
           throw new Error(`Node returned unknown port "${result.port}"`);
         }
+        if (result.additionalOutputs) {
+          for (const port of Object.keys(result.additionalOutputs)) {
+            if (!outPorts.includes(port)) {
+              throw new Error(`Node returned unknown port "${port}"`);
+            }
+          }
+        }
         if (options.maxOutputBytes !== undefined) {
-          const size = Buffer.byteLength(JSON.stringify(result.data) ?? "");
+          const sizeable = result.additionalOutputs
+            ? { ...result.additionalOutputs, [result.port]: result.data }
+            : result.data;
+          const size = Buffer.byteLength(JSON.stringify(sizeable) ?? "");
           if (size > options.maxOutputBytes) {
             throw new Error(
               `Node output is ${size} bytes. The limit is ${options.maxOutputBytes} bytes`,
@@ -1249,14 +1260,17 @@ export async function executeGraph(options: ExecuteOptions): Promise<ExecuteResu
     if (target?.kind === "only" || (target?.kind === "to" && node.id === target.nodeId)) return;
     const definition = registry.get(node.type);
     const ports = definition ? outputPortsOf(definition, node.config) : [output.port];
-    const cameFrom = (childId: string) =>
+    const cameFrom = (childId: string, port: string) =>
       previousOf.set(childId, {
         name: node.name,
-        outputIndex: Math.max(ports.indexOf(output.port), 0),
+        outputIndex: Math.max(ports.indexOf(port), 0),
         runIndex: Math.max((attempts.get(node.id) ?? 1) - 1, 0),
       });
+    // Additional output ports that carry data alongside the primary port.
+    const additionalPorts = new Set(Object.keys(output.additionalOutputs ?? {}));
     for (const port of ports) {
-      if (port === output.port) continue;
+      // Primary port handled below. Additional ports with data handled here too.
+      if (port === output.port || additionalPorts.has(port)) continue;
       for (const child of children(node.id, port)) {
         if (target !== undefined && !pathIds.has(child)) continue;
         const edge = graph.edges.find(
@@ -1265,11 +1279,28 @@ export async function executeGraph(options: ExecuteOptions): Promise<ExecuteResu
         if (edge && isJoin(child)) {
           const joined = arrive(edge, null);
           const join = nodesById.get(child);
-          cameFrom(child);
+          cameFrom(child, port);
           if (joined?.ready && join) await walk(join, joined.input);
           else if (joined) await markSkipped(child);
         } else {
           await markSkipped(child);
+        }
+        if (failure || waiting) return;
+      }
+    }
+    // Route additional port data to their children.
+    for (const port of additionalPorts) {
+      const data = (output.additionalOutputs as Record<string, unknown>)[port];
+      for (const edge of graph.edges.filter((e) => e.from === node.id && e.fromPort === port)) {
+        if (target?.kind === "to" && !pathIds.has(edge.to)) continue;
+        const child = nodesById.get(edge.to);
+        if (!child) continue;
+        cameFrom(edge.to, port);
+        if (isJoin(edge.to)) {
+          const joined = arrive(edge, { value: data });
+          if (joined) await walk(child, joined.input);
+        } else {
+          await walk(child, data, comesBack(edge));
         }
         if (failure || waiting) return;
       }
@@ -1280,7 +1311,7 @@ export async function executeGraph(options: ExecuteOptions): Promise<ExecuteResu
       if (target?.kind === "to" && !pathIds.has(edge.to)) continue;
       const child = nodesById.get(edge.to);
       if (!child) continue;
-      cameFrom(edge.to);
+      cameFrom(edge.to, output.port);
       if (isJoin(edge.to)) {
         const joined = arrive(edge, { value: output.data });
         if (joined) await walk(child, joined.input);

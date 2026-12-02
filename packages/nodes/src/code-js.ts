@@ -48,14 +48,24 @@ export default defineNode({
         ? { ...scope, $execution: { ...execution, customData: undefined } }
         : scope;
     if (config.mode === "runOnceForEach") {
-      // The input is a single item (engine splits). $json is the current item.
-      const perItemScope = { ...plainScope, $json: input };
-      const result = await sandbox.run(
-        { code: config.code, scope: perItemScope, timeoutMs: config.timeoutMs },
-        signal,
-        log,
-      );
-      return { port: "out", data: result ?? null };
+      // The engine gives the node the whole input, so the split happens here:
+      // the code runs once per item with $json as the current item.
+      const items = Array.isArray(input)
+        ? input
+        : input === null || input === undefined
+          ? []
+          : [input];
+      const results: unknown[] = [];
+      for (const [index, item] of items.entries()) {
+        const perItemScope = { ...plainScope, $json: item, $itemIndex: index };
+        const result = await sandbox.run(
+          { code: config.code, scope: perItemScope, timeoutMs: config.timeoutMs },
+          signal,
+          log,
+        );
+        results.push(result ?? null);
+      }
+      return { port: "out", data: results };
     }
     const result = await sandbox.run(
       { code: config.code, scope: plainScope, timeoutMs: config.timeoutMs },
