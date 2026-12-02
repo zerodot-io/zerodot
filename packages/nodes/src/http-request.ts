@@ -386,6 +386,17 @@ export default defineNode({
         description: "HTTP proxy to use.",
       }),
 
+    // Largest response body the node reads
+    maxResponseMb: z
+      .number()
+      .min(0.001)
+      .max(1024)
+      .optional()
+      .meta({
+        ...option("Max Response Size (MB)"),
+        description: "The node fails when the response body is larger. The default is 50 MB.",
+      }),
+
     // Timeout
     timeoutMs: z.number().int().min(1).max(300_000).default(30_000),
 
@@ -726,7 +737,10 @@ async function executeOnce(
     });
   }
 
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  const maxBytes = Math.floor(
+    (Number(config.maxResponseMb) || DEFAULT_MAX_RESPONSE_MB) * 1024 * 1024,
+  );
+  const bytes = await readLimited(response, maxBytes);
   const responseContentType = response.headers.get("content-type") ?? "";
   const isJson = responseContentType.includes("json");
   const format = String(config.responseFormat ?? "autodetect");
@@ -771,6 +785,40 @@ async function executeOnce(
     throw new Error(`Request failed with status ${response.status}: ${responseText.slice(0, 200)}`);
   }
   return parsedBody;
+}
+
+const DEFAULT_MAX_RESPONSE_MB = 50;
+
+/** Read a body and stop with an error when it is larger than the limit. */
+async function readLimited(response: Response, maxBytes: number): Promise<Uint8Array> {
+  const tooLarge = () =>
+    new Error(`The response is larger than ${+(maxBytes / 1024 / 1024).toFixed(2)} MB`);
+  const declared = Number(response.headers.get("content-length"));
+  if (declared > maxBytes) {
+    await response.body?.cancel();
+    throw tooLarge();
+  }
+  if (!response.body) return new Uint8Array();
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxBytes) {
+      await reader.cancel();
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return out;
 }
 
 /** True when a content type holds text. An empty type counts as text. */
