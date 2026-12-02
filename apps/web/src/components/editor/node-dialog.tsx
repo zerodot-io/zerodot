@@ -61,7 +61,7 @@ import { m } from "../../lib/i18n";
 import { loadNodeOptionsFn } from "../../server/settings-fns";
 import { CredentialDialog, type SavedCredential } from "../credential-dialog";
 import { ExpressionInput, FromAIContext, ReadOnlyContext } from "../expression-input";
-import { isFeedbackTarget, openFeedback } from "../feedback-widget";
+import { openFeedback } from "../feedback-widget";
 import { McpToolFields } from "../mcp-tool-fields";
 import { NodeIcon } from "../node-icon";
 import { OptionsLoadContext } from "../options-field";
@@ -127,27 +127,41 @@ function Pane({
   className,
   style,
   children,
+  footer,
 }: {
   title: string;
   className?: string;
   style?: CSSProperties;
   children: ReactNode;
+  footer?: ReactNode;
 }) {
   return (
     <section className={cn("flex min-h-0 flex-col gap-3 p-4", className)} style={style}>
       <h3 className="font-medium text-muted-foreground uppercase tracking-wide">{title}</h3>
-      {children}
+      <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+      {footer && <div className="mt-auto shrink-0 pt-2">{footer}</div>}
     </section>
   );
 }
 
 /** A quiet link that opens the feedback panel with details of this pane. */
-function ReportIssue({ details }: { details: Record<string, string | number | boolean> }) {
+function ReportIssue({
+  details,
+  onOpen,
+}: {
+  details: Record<string, string | number | boolean>;
+  onOpen: () => void;
+}) {
   return (
     <button
       type="button"
-      className="text-[11px] text-muted-foreground/70 hover:text-muted-foreground hover:underline"
-      onClick={() => openFeedback(details)}
+      className="rounded-sm text-[11px] text-muted-foreground/70 underline-offset-4 hover:text-muted-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      onClick={() => {
+        // The modal dialog blocks the widget. Close it first, let it finish, then open the panel.
+        // An open panel closes on a click or focus change outside it, so it must not open early.
+        onOpen();
+        window.setTimeout(() => openFeedback(details), 300);
+      }}
     >
       Something broken?
     </button>
@@ -737,15 +751,38 @@ export const NodeDialog = memo(function NodeDialog({
 
   const isTrigger = entry?.category === "trigger";
   const reportDetails = (
-    side: "io" | "trigger",
-    extra: Record<string, string | number | boolean>,
-  ): Record<string, string | number | boolean> => ({
-    pane: side,
-    nodeId: node?.id ?? "",
-    nodeName: graphNode?.name ?? "",
-    nodeType: graphNode?.type ?? "",
-    ...extra,
-  });
+    side: "input" | "output",
+    extra: Record<string, string | number | boolean> = {},
+  ): Record<string, string | number | boolean> => {
+    const nodeId = graphNode?.id ?? node?.id ?? "";
+    const nodeName = graphNode?.name ?? "";
+    const nodeType = graphNode?.type ?? "";
+    const nodeCategory = entry?.category ?? "";
+    // FeedbackJar accepts flat scalars. Never send credentials, pinned data, or node source.
+    const nodeDetails = JSON.stringify({
+      id: nodeId,
+      name: nodeName,
+      type: nodeType,
+      category: nodeCategory,
+      disabled: graphNode?.disabled ?? false,
+      onError: graphNode?.onError ?? "fail",
+      alwaysOutputData: graphNode?.alwaysOutputData ?? false,
+      executeOnce: graphNode?.executeOnce ?? false,
+      retry: graphNode?.retry ?? null,
+      hasCredential: Boolean(graphNode?.credentialId || graphNode?.credentialExpression),
+      hasPinnedData: graphNode?.pinned != null,
+    });
+    return {
+      pane: side,
+      nodeId,
+      nodeName,
+      nodeType,
+      nodeCategory,
+      nodeDetails,
+      isTrigger,
+      ...extra,
+    };
+  };
   // A supply node is no step: it has no input, no output, and does not run alone.
   const isSupply =
     (entry !== undefined &&
@@ -792,11 +829,7 @@ export const NodeDialog = memo(function NodeDialog({
   );
 
   return (
-    <Dialog
-      open={node !== null}
-      onOpenChange={(open) => !open && close()}
-      ignoreOutsidePress={isFeedbackTarget}
-    >
+    <Dialog open={node !== null} onOpenChange={(open) => !open && close()}>
       <DialogContent className="top-[calc(50%+1.5rem)] flex h-[min(60rem,calc(100svh-6rem))] w-[min(112rem,92vw)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none">
         {graphNode && (
           <>
@@ -879,6 +912,7 @@ export const NodeDialog = memo(function NodeDialog({
                   mobile && (pane === "input" ? "w-full overflow-y-auto" : "hidden"),
                 )}
                 style={mobile ? undefined : { width: inputWidth }}
+                footer={<ReportIssue details={reportDetails("input")} onOpen={close} />}
               >
                 {mobile && pane !== "input" ? null : isTrigger && !readOnly ? (
                   listening ? (
@@ -1099,14 +1133,6 @@ export const NodeDialog = memo(function NodeDialog({
                     )}
                   </fieldset>
                 </ReadOnlyContext.Provider>
-                <div className="flex shrink-0 justify-center py-3">
-                  <ReportIssue
-                    details={reportDetails(isTrigger ? "trigger" : "io", {
-                      hasError: Boolean(io?.error),
-                      ...(Array.isArray(output) ? { itemCount: output.length } : {}),
-                    })}
-                  />
-                </div>
               </section>
 
               <ResizeHandle
@@ -1121,6 +1147,17 @@ export const NodeDialog = memo(function NodeDialog({
                   mobile && pane !== "output" && "hidden",
                   mobile && "overflow-y-auto",
                 )}
+                footer={
+                  <ReportIssue
+                    onOpen={close}
+                    details={reportDetails("output", {
+                      hasError: Boolean(io?.error),
+                      hasOutput: output !== undefined,
+                      mocking,
+                      ...(Array.isArray(output) ? { itemCount: output.length } : {}),
+                    })}
+                  />
+                }
               >
                 {mobile && pane !== "output" ? null : mocking ? (
                   <MockEditor

@@ -105,11 +105,25 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** Accepts standard and URL-safe base64, with or without padding. */
+function normalizeBase64(data: string): string {
+  const compact = data.replace(/\s/g, "").replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+  return compact + "=".repeat((4 - (compact.length % 4)) % 4);
+}
+
 function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
-  const text = atob(data.replace(/-/g, "+").replace(/_/g, "/"));
+  const text = atob(normalizeBase64(data));
   const bytes = new Uint8Array(text.length);
   for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
   return bytes;
+}
+
+function base64Size(data: string): number {
+  try {
+    return decodeBase64(data).length;
+  } catch {
+    return 0;
+  }
 }
 
 /** Types that are safe to open in a tab. Others (html, svg, xml, js) could run in the app origin. */
@@ -150,15 +164,21 @@ function extensionOf(file: BinaryFile): string {
 
 /** One binary file: details, a preview for image, video and audio, and View and Download buttons. */
 function BinaryCard({ file }: { file: BinaryFile }) {
-  const bytes = Math.floor((file.data.length * 3) / 4);
-  const src = `data:${file.mimeType};base64,${file.data}`;
-  const kind = file.mimeType.split("/")[0];
+  const bytes = base64Size(file.data);
+  const src = `data:${file.mimeType};base64,${normalizeBase64(file.data)}`;
+  const kind = file.mimeType.split("/")[0]?.trim().toLowerCase();
   const canPreview = bytes <= PREVIEW_MAX_BYTES;
-  const name = file.fileName ?? file.key;
+  const name = file.fileName || file.key;
   const view = () => {
     const url = fileUrl(file, file.mimeType);
     if (!url) return;
-    if (!window.open(url, "_blank")) toast.error("Popup blocked");
+    const opened = window.open(url, "_blank");
+    if (!opened) {
+      URL.revokeObjectURL(url);
+      toast.error("Popup blocked");
+      return;
+    }
+    opened.opener = null;
     setTimeout(() => URL.revokeObjectURL(url), 5 * 60_000);
   };
   const download = () => {
@@ -167,11 +187,13 @@ function BinaryCard({ file }: { file: BinaryFile }) {
     const link = document.createElement("a");
     link.href = url;
     link.download = name;
+    document.body.appendChild(link);
     link.click();
+    link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   const rows: [string, string][] = [
-    ["File Name", file.fileName ?? ""],
+    ["File Name", name],
     ["File Extension", extensionOf(file)],
     ["Mime Type", file.mimeType],
     ["File Size", formatBytes(bytes)],
@@ -224,7 +246,7 @@ function BinaryView({ groups }: { groups: { index: number; files: BinaryFile[] }
           {groups.length > 1 && <span className="text-muted-foreground">Item {group.index}</span>}
           <div className="flex flex-wrap items-start gap-2">
             {group.files.map((file) => (
-              <BinaryCard key={`${file.key}-${file.data.length}`} file={file} />
+              <BinaryCard key={file.key} file={file} />
             ))}
           </div>
         </div>

@@ -965,6 +965,7 @@ function AiChatPane({
             <TextLoader
               text="Thinking..."
               variant="focus"
+              color="var(--muted-foreground)"
               className="text-xs text-muted-foreground"
             />
           </div>
