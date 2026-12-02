@@ -14,7 +14,9 @@
       "!**/.zerodot",
       "!.claude/worktrees",
       "!pnpm-lock.yaml",
-      "!packages/db/drizzle/meta"
+      "!packages/db/drizzle/meta",
+      "!apps/api/drizzle",
+      "!apps/worker/drizzle"
     ]
   },
   "formatter": {

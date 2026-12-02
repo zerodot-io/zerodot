@@ -1476,7 +1476,7 @@ export function Editor({
       case "node.waiting":
         setStatuses((s) => ({ ...s, [event.nodeId]: "waiting" }));
         break;
-      case "node.succeeded":
+      case "node.succeeded": {
         setStatuses((s) => ({ ...s, [event.nodeId]: "succeeded" }));
         const startedAt = nodeStartTimes.current[event.nodeId];
         setIos((s) => ({
@@ -1492,7 +1492,8 @@ export function Editor({
         }));
         delete nodeStartTimes.current[event.nodeId];
         break;
-      case "node.failed":
+      }
+      case "node.failed": {
         setStatuses((s) => ({ ...s, [event.nodeId]: "failed" }));
         const failStartedAt = nodeStartTimes.current[event.nodeId];
         setIos((s) => ({
@@ -1506,6 +1507,7 @@ export function Editor({
         }));
         delete nodeStartTimes.current[event.nodeId];
         break;
+      }
       case "node.skipped":
         setStatuses((s) => ({ ...s, [event.nodeId]: "skipped" }));
         break;

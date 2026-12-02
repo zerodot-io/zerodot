@@ -145,7 +145,9 @@ function Pane({
 }) {
   return (
     <section className={cn("flex min-h-0 flex-col gap-3 p-4", className)} style={style}>
-      <h3 className="flex items-center gap-2 font-medium text-muted-foreground uppercase tracking-wide">{title}</h3>
+      <h3 className="flex items-center gap-2 font-medium text-muted-foreground uppercase tracking-wide">
+        {title}
+      </h3>
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
       {footer && <div className="mt-auto shrink-0 pt-2">{footer}</div>}
     </section>
@@ -225,8 +227,8 @@ function OutputStatus({
       <Tooltip
         label={
           <span className="flex flex-col items-start gap-0.5 whitespace-pre text-left">
-            {tooltipLines.map((line, i) => (
-              <span key={i}>{line}</span>
+            {tooltipLines.map((line) => (
+              <span key={line}>{line}</span>
             ))}
           </span>
         }
@@ -1310,10 +1312,7 @@ export const NodeDialog = memo(function NodeDialog({
                             >
                               <HugeiconsIcon
                                 icon={PinIcon}
-                                className={cn(
-                                  "size-3.5",
-                                  pinned && "fill-current",
-                                )}
+                                className={cn("size-3.5", pinned && "fill-current")}
                               />
                             </Button>
                           )

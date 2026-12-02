@@ -368,7 +368,10 @@ describe("http.request", () => {
     const data = result.data as Record<string, unknown>;
     // binary must be at the top level so wrapItem promotes it to the item's binary property
     assert.ok(data.binary, "binary should be at the top level");
-    assert.ok((data.binary as Record<string, unknown>).photo, "binary should have the outputPropertyName key");
+    assert.ok(
+      (data.binary as Record<string, unknown>).photo,
+      "binary should have the outputPropertyName key",
+    );
     assert.equal(data.status, 200);
     assert.ok(data.headers, "headers should be present");
   });
@@ -398,7 +401,10 @@ describe("http.request", () => {
     });
     const data = result.data as Record<string, unknown>;
     assert.ok(data.binary, "binary should be at the top level with neverError");
-    assert.ok((data.binary as Record<string, unknown>).image, "binary should have the outputPropertyName key");
+    assert.ok(
+      (data.binary as Record<string, unknown>).image,
+      "binary should have the outputPropertyName key",
+    );
     assert.equal(data.ok, true);
   });
 });
