@@ -213,7 +213,7 @@ function ZerodotNodeView({ id, data, selected }: NodeProps<ZerodotFlowNode>) {
 
   return (
     <div className="group relative">
-      {!readOnly && !isTrigger && (
+      {!readOnly && (
         // The padding keeps the hover while the pointer moves from the node to the buttons.
         <div className="nodrag nopan absolute bottom-full left-1/2 flex -translate-x-1/2 gap-1 pb-2 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
           <ToolbarButton label={m.editor_execute_step()} onClick={() => executeNode?.(id)}>

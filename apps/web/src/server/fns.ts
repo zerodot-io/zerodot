@@ -570,6 +570,42 @@ export const moveWorkflowsFn = createServerFn({ method: "POST" })
     };
   });
 
+/** What the target project lacks for the workflows that copy. Changes nothing. */
+export const previewCopyFn = createServerFn({ method: "POST" })
+  .validator(moveInput)
+  .handler(async ({ data }) => {
+    const { ctx, input } = await moveContext(data);
+    const { previewWorkflowCopy } = await import("@zerodot/db");
+    return copyErrors(previewWorkflowCopy(ctx.db, input));
+  });
+
+/**
+ * Copies workflows to another project. One transaction copies the rows. The copied workflows are off.
+ */
+export const copyWorkflowsFn = createServerFn({ method: "POST" })
+  .validator(moveInput)
+  .handler(async ({ data }) => {
+    const { ctx, target, input } = await moveContext(data);
+    const { previewWorkflowCopy, copyWorkflows } = await import("@zerodot/db");
+    await copyErrors(previewWorkflowCopy(ctx.db, input));
+    const { copied } = await copyErrors(copyWorkflows(ctx.db, input));
+    return {
+      copied,
+      target: { slug: target.slug, name: target.name },
+    };
+  });
+
+/** A copy error that the user can fix gets its message in the browser. */
+async function copyErrors<T>(work: Promise<T>): Promise<T> {
+  const { CopyError } = await import("@zerodot/db");
+  try {
+    return await work;
+  } catch (error) {
+    if (error instanceof CopyError) throw new Error(error.message);
+    throw error;
+  }
+}
+
 const testTargetInput = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("to"), nodeId: z.string().min(1) }),
   z.object({

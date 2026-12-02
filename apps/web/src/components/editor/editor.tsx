@@ -64,6 +64,7 @@ import {
   ArrowRight01Icon,
   CheckListIcon,
   Clock01Icon,
+  Copy01Icon,
   Delete02Icon,
   Download01Icon,
   FlashIcon,
@@ -139,6 +140,7 @@ import {
   testWebhookUrlFn,
   updateWorkflowSettingsFn,
 } from "../../server/fns";
+import { CopyDialog } from "../copy-dialog";
 import type { SavedCredential } from "../credential-dialog";
 import {
   CredentialsContext,
@@ -600,6 +602,7 @@ export function Editor({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
+  const [copyOpen, setCopyOpen] = useState(false);
   const [runsOpen, setRunsOpen] = useState(false);
   const [canvasEl, setCanvasEl] = useState<HTMLElement | null>(null);
   const [addQuery, setAddQuery] = useState("");
@@ -2330,6 +2333,21 @@ export function Editor({
               }
             />
           )}
+          {copyOpen && (
+            <CopyDialog
+              projectSlug={projectSlug}
+              targets={moveTargets}
+              workflows={[{ id: workflow.id, name: workflow.name }]}
+              onClose={() => setCopyOpen(false)}
+              onCopied={() =>
+                router.navigate({
+                  to: "/p/$projectSlug/workflows",
+                  params: { projectSlug },
+                  search: { all: true },
+                })
+              }
+            />
+          )}
           {shareOpen && (
             <ShareDialog
               projectSlug={projectSlug}
@@ -2665,6 +2683,16 @@ export function Editor({
                     Move to project
                   </DropdownMenuItem>
                 )}
+                {moveTargets.length > 0 && (
+                  <DropdownMenuItem
+                    onClick={() => {
+                      void stableSaveNow().then(() => setCopyOpen(true));
+                    }}
+                  >
+                    <HugeiconsIcon icon={Copy01Icon} />
+                    Copy to project
+                  </DropdownMenuItem>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -2709,6 +2737,7 @@ export function Editor({
       hasChanges,
       historyOpen,
       moveOpen,
+      copyOpen,
       moveTargets,
       canvasEl,
       name,

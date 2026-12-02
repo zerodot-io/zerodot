@@ -751,7 +751,7 @@ export const NodeDialog = memo(function NodeDialog({
 
   const isTrigger = entry?.category === "trigger";
   const reportDetails = (
-    side: "input" | "output",
+    side: "input" | "output" | "center",
     extra: Record<string, string | number | boolean> = {},
   ): Record<string, string | number | boolean> => {
     const nodeId = graphNode?.id ?? node?.id ?? "";
@@ -912,7 +912,6 @@ export const NodeDialog = memo(function NodeDialog({
                   mobile && (pane === "input" ? "w-full overflow-y-auto" : "hidden"),
                 )}
                 style={mobile ? undefined : { width: inputWidth }}
-                footer={<ReportIssue details={reportDetails("input")} onOpen={close} />}
               >
                 {mobile && pane !== "input" ? null : isTrigger && !readOnly ? (
                   listening ? (
@@ -1133,6 +1132,17 @@ export const NodeDialog = memo(function NodeDialog({
                     )}
                   </fieldset>
                 </ReadOnlyContext.Provider>
+                <div className="border-t px-4 py-2 text-center">
+                  <ReportIssue
+                    onOpen={close}
+                    details={reportDetails("center", {
+                      hasError: Boolean(io?.error),
+                      hasOutput: output !== undefined,
+                      mocking,
+                      ...(Array.isArray(output) ? { itemCount: output.length } : {}),
+                    })}
+                  />
+                </div>
               </section>
 
               <ResizeHandle
@@ -1147,17 +1157,6 @@ export const NodeDialog = memo(function NodeDialog({
                   mobile && pane !== "output" && "hidden",
                   mobile && "overflow-y-auto",
                 )}
-                footer={
-                  <ReportIssue
-                    onOpen={close}
-                    details={reportDetails("output", {
-                      hasError: Boolean(io?.error),
-                      hasOutput: output !== undefined,
-                      mocking,
-                      ...(Array.isArray(output) ? { itemCount: output.length } : {}),
-                    })}
-                  />
-                }
               >
                 {mobile && pane !== "output" ? null : mocking ? (
                   <MockEditor
