@@ -4,6 +4,7 @@
 
 - Branch: feat/core-nodes-phase-1 (created)
 - **Phase 1 COMPLETE** ✅
+- **PR Created**: #115 - https://github.com/zerodot-io/zerodot/pull/115
 - All critical features implemented and tested
 - **Model policy**: OK to use all models including training-enabled ones
 
@@ -56,6 +57,33 @@
 ## Next Steps
 
 Phase 1 is complete. Ready for:
-- Phase 2 implementation (if needed)
-- PR creation and review
-- Integration testing
+- Phase 2 implementation
+- PR review and merge
+
+## Phase 2 Plan
+
+### Remaining Gaps (from gap-analysis.md)
+
+**HIGH Priority:**
+- [ ] IF/Switch/Filter: Nested condition groups (group within group)
+
+**MEDIUM Priority:**
+- [ ] Edit Fields: JSON mode, field types, Include in Output, Dot Notation
+- [ ] Aggregate: All Item Data mode, field renaming, Merge Lists, Disable Dot Notation
+- [ ] Date & Time: Extract Part, Round, timezone, Include Input Fields
+- [ ] Remove Duplicates: All Fields Except, cross-execution dedup, Remove Other Fields
+- [ ] Rename Keys: Regex option
+
+**LOW Priority:**
+- [ ] Merge: SQL Query mode
+- [ ] Code: Python support, Run Once for Each Item
+- [ ] Execute Command: Execute Once toggle
+- [ ] Loop Over Items: Reset option
+- [ ] Webhook trigger: Streaming mode, Webhook Suffix
+
+### Infrastructure Work
+
+- [ ] Filter node: Engine support for multi-port output (discarded items)
+- [ ] Respond to Webhook: JWT Token response (needs JWT infrastructure)
+- [ ] Respond to Webhook: Streaming response (needs streaming infrastructure)
+- [ ] Respond to Webhook: Response Output Branch (needs engine enhancement)
