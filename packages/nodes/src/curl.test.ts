@@ -164,9 +164,9 @@ describe("parseCurl method and body", () => {
     assert.deepEqual(r.warnings, ["form_as_json"]);
   });
 
-  it("returns an error for other methods", () => {
-    assert.equal(errorCode("curl -X OPTIONS https://a.test/x"), "bad_method");
-    assert.equal(errorCode("curl -X HEAD https://a.test/x"), "bad_method");
+  it("returns an error for unsupported methods", () => {
+    assert.equal(errorCode("curl -X CONNECT https://a.test/x"), "bad_method");
+    assert.equal(errorCode("curl -X TRACE https://a.test/x"), "bad_method");
   });
 });
 

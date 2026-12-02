@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 /** The methods of the HTTP Request node. */
-export const CURL_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
+export const CURL_METHODS = ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"] as const;
 export type CurlMethod = (typeof CURL_METHODS)[number];
 
 /** A secret that the parser took out of the headers. The caller makes a credential from it. */

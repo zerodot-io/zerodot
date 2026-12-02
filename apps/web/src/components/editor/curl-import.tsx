@@ -68,7 +68,8 @@ export function applyCurl(config: Config, request: CurlRequest): Config {
     sendHeaders: hasHeaders,
     headers: hasHeaders ? request.headers : undefined,
     sendBody: hasBody,
-    body: hasBody ? request.body : undefined,
+    contentType: "json",
+    ...(hasBody ? { body: request.body } : {}),
   };
 }
 
