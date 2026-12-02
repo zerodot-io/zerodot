@@ -517,6 +517,17 @@ export function OutputView({
   const indexes = useMemo(() => shown.map((entry) => entry.index), [shown]);
   const listed = Array.isArray(value);
   const hasBinary = useMemo(() => all.some((item) => binaryFilesOf(item).length > 0), [all]);
+  // True when every item is only a binary wrapper with no other meaningful data.
+  const binaryOnly = useMemo(
+    () =>
+      hasBinary &&
+      all.every((item) => {
+        if (!isObject(item)) return false;
+        const keys = Object.keys(item);
+        return keys.length === 1 && keys[0] === "binary";
+      }),
+    [all, hasBinary],
+  );
   const binaryGroups = useMemo(
     () =>
       items
@@ -528,10 +539,13 @@ export function OutputView({
     [items, indexes],
   );
   // The Binary tab goes away when the data has no files.
-  const view: Mode = mode === "binary" && !hasBinary ? "json" : mode;
+  const view: Mode = binaryOnly ? "binary" : mode === "binary" && !hasBinary ? "json" : mode;
   useEffect(() => {
     if (mode === "binary" && !hasBinary) setMode("json");
   }, [mode, hasBinary]);
+  useEffect(() => {
+    if (binaryOnly) setMode("binary");
+  }, [binaryOnly]);
 
   // A new value, page or view clears the selected line.
   // biome-ignore lint/correctness/useExhaustiveDependencies: these values are the reset triggers
@@ -584,12 +598,12 @@ export function OutputView({
   return (
     <SearchContext.Provider value={needle}>
       <div className="flex min-h-0 flex-1 flex-col gap-2">
-        <div className="flex items-center gap-2">
-          <span className="text-muted-foreground">
+        <div className="flex min-w-0 items-center gap-2 overflow-x-auto">
+          <span className="shrink-0 text-muted-foreground">
             {needle ? `${matched.length} of ${all.length}` : all.length}{" "}
             {all.length === 1 ? "item" : "items"}
           </span>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             <Button
               variant="outline"
               size="xs"
@@ -603,17 +617,21 @@ export function OutputView({
             >
               <HugeiconsIcon icon={Search01Icon} className="size-3.5" />
             </Button>
-            <Tabs value={view} onValueChange={(next) => setMode(next as Mode)}>
-              <TabsList>
-                <TabsIndicator />
-                {MODES.map((name) => (
-                  <TabsTrigger key={name} value={name} className="capitalize">
-                    {name === "json" ? "JSON" : name}
-                  </TabsTrigger>
-                ))}
-                {hasBinary && <TabsTrigger value="binary">Binary</TabsTrigger>}
-              </TabsList>
-            </Tabs>
+            {!binaryOnly && (
+              <div className="shrink-0">
+                <Tabs value={view} onValueChange={(next) => setMode(next as Mode)}>
+                  <TabsList>
+                    <TabsIndicator />
+                    {MODES.map((name) => (
+                      <TabsTrigger key={name} value={name} className="capitalize">
+                        {name === "json" ? "JSON" : name}
+                      </TabsTrigger>
+                    ))}
+                    {hasBinary && <TabsTrigger value="binary">Binary</TabsTrigger>}
+                  </TabsList>
+                </Tabs>
+              </div>
+            )}
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={<Button variant="outline" size="xs" aria-label={m.output_copy()} />}

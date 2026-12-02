@@ -3,7 +3,7 @@ import type { Edge } from "@xyflow/react";
 import { type SupplyPort, supplyPortsOf } from "@zerodot/engine";
 import { catalogByType, isSupplyFlowEdge, supplyPortX, type ZerodotFlowNode } from "./flow";
 
-const COLUMN_GAP = 80;
+const COLUMN_GAP = 120;
 const ROW_GAP = 48;
 const COMPONENT_GAP = 72;
 /** Extra room right of a node with named ports: the port names and the plus stubs. */

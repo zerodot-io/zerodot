@@ -9,6 +9,7 @@ import {
   Login03Icon,
   Logout03Icon,
   PencilEdit02Icon,
+  PinIcon,
   PlayIcon,
   PlusSignIcon,
   TextIcon,
@@ -1224,7 +1225,13 @@ export const NodeDialog = memo(function NodeDialog({
                                 }))
                               }
                             >
-                              {pinned ? "Unpin" : "Pin"}
+                              <HugeiconsIcon
+                                icon={PinIcon}
+                                className={cn(
+                                  "size-3.5",
+                                  pinned && "fill-current",
+                                )}
+                              />
                             </Button>
                           )
                         }

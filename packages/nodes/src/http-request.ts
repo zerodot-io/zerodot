@@ -587,6 +587,11 @@ async function executeOnce(
     }
   }
 
+  // Default User-Agent when the user did not set one
+  if (!headers.has("user-agent")) {
+    headers.set("user-agent", "zerodot");
+  }
+
   // Credential header (config headers win)
   if (credential) {
     const [name, value] = credentialHeader(credential as never);
@@ -673,12 +678,21 @@ async function executeOnce(
           const fileData = (binaryData as Record<string, unknown>)[fieldName];
           if (fileData && typeof fileData === "object") {
             const data = (fileData as Record<string, unknown>).data;
+            const mimeType = (fileData as Record<string, unknown>).mimeType;
             if (typeof data === "string") {
               // Decode base64 to buffer
               body = Buffer.from(data, "base64");
+              // Set Content-Type from mimeType if not already set
+              if (!headers.has("content-type") && typeof mimeType === "string") {
+                headers.set("content-type", mimeType);
+              }
             }
           }
         }
+      }
+      // Default Content-Type for binary if not set
+      if (!headers.has("content-type")) {
+        headers.set("content-type", "application/octet-stream");
       }
     } else if (ct === "raw") {
       body = typeof config.rawBody === "string" ? config.rawBody : "";
@@ -715,9 +729,9 @@ async function executeOnce(
   );
 
   // Use undici's fetch when dispatcher is set, otherwise use global fetch
+  // Buffer is passed directly to fetch - do NOT call .toString() on it (that corrupts binary to UTF-8 text)
+  const bodyForFetch = body as string | Buffer | FormData | undefined;
   let response: Response;
-  const bodyForFetch =
-    body instanceof Buffer ? body.toString() : (body as string | FormData | undefined);
   if (dispatcher && undici) {
     response = (await undici.fetch(url, {
       method,
