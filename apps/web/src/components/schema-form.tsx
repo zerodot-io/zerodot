@@ -59,6 +59,10 @@ import {
 type JsonSchema = {
   type?: string | string[];
   properties?: Record<string, JsonSchema>;
+  /** A fixed value. A tagged union (`z.discriminatedUnion`) tags each branch with it. */
+  const?: unknown;
+  /** The branches of a tagged union. */
+  oneOf?: JsonSchema[];
   enum?: unknown[];
   items?: JsonSchema;
   additionalProperties?: JsonSchema | boolean;
@@ -270,6 +274,35 @@ function typeOf(schema: JsonSchema): string | undefined {
   return Array.isArray(schema.type) ? schema.type[0] : schema.type;
 }
 
+/**
+ * The branch of a tagged union that matches the value, with the tag field hidden.
+ * With no match, the branch that has a default tag, or the first one.
+ * A schema that is not a union stays as it is.
+ */
+export function resolveUnion(schema: JsonSchema, value: Record<string, unknown>): JsonSchema {
+  const branches = schema.oneOf;
+  if (!branches || schema.properties) return schema;
+  const tags = (branch: JsonSchema) =>
+    Object.entries(branch.properties ?? {}).filter(([, prop]) => prop.const !== undefined);
+  const matches = branches.find(
+    (branch) =>
+      tags(branch).every(([key, prop]) => value[key] === prop.const) && tags(branch).length > 0,
+  );
+  const defaulted = branches.find((branch) =>
+    Object.values(branch.properties ?? {}).some(
+      (prop) => prop.const !== undefined && prop.default !== undefined,
+    ),
+  );
+  const branch = matches ?? defaulted ?? branches[0];
+  if (!branch) return schema;
+  const properties = Object.fromEntries(
+    Object.entries(branch.properties ?? {}).map(([key, prop]) =>
+      prop.const !== undefined ? [key, { ...prop, ui: "hidden" }] : [key, prop],
+    ),
+  );
+  return { ...branch, properties };
+}
+
 /** Builds a form from the JSON Schema of a node config. The Zod schema is the only source. */
 export function SchemaForm({
   schema,
@@ -283,7 +316,7 @@ export function SchemaForm({
   root,
   allOptions = false,
 }: Props) {
-  const properties = (schema as JsonSchema).properties ?? {};
+  const properties = resolveUnion(schema as JsonSchema, value).properties ?? {};
   const isOption = (prop: JsonSchema) => allOptions || prop.option === true;
   // An option that the user added and left empty is not in the value yet.
   const [added, setAdded] = useState<string[]>([]);
