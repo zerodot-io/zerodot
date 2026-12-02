@@ -29,8 +29,10 @@ const browserCrypto: Plugin = {
       "export const timingSafeEqual = unavailable;",
       "export const createPublicKey = unavailable;",
       "export const verify = unavailable;",
+      "export const createPrivateKey = unavailable;",
+      "export const sign = unavailable;",
       "export const randomUUID = unavailable;",
-      "export default { createHash, createHmac, timingSafeEqual, createPublicKey, verify, randomUUID };",
+      "export default { createHash, createHmac, timingSafeEqual, createPublicKey, verify, randomUUID, createPrivateKey, sign };",
     ].join("\n");
   },
 };
