@@ -11,11 +11,15 @@ type FeedbackUser = { id: string; name: string; email: string };
 let base: Record<string, Property> = {};
 let user: FeedbackUser | null = null;
 let role: string | null = null;
+let extra: Record<string, Property> = {};
 
 function apply() {
   if (!window.fj) return;
   window.fj.identify(user);
-  window.fj.setProperties(user ? { ...base, ...(role ? { role } : {}) } : null);
+  const hasExtra = Object.keys(extra).length > 0;
+  window.fj.setProperties(
+    user || hasExtra ? { ...base, ...(user && role ? { role } : {}), ...extra } : null,
+  );
 }
 
 /**
@@ -28,8 +32,10 @@ export function setFeedbackUser(next: FeedbackUser | null, nextRole: string | nu
   apply();
 }
 
-/** Opens the feedback panel. */
-export function openFeedback() {
+/** Opens the feedback panel. `details` go with this feedback only, e.g. which node had a problem. */
+export function openFeedback(details?: Record<string, Property>) {
+  extra = details ?? {};
+  apply();
   window.fj?.showWidget();
 }
 

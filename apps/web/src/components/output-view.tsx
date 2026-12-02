@@ -42,7 +42,7 @@ import { extend, startDrag } from "./drag-path";
 import { type JsonSelection, JsonView, SELECT_ROOT } from "./json-view";
 import { Marked, SearchContext } from "./search-highlight";
 
-type Mode = "schema" | "table" | "json";
+type Mode = "schema" | "table" | "json" | "binary";
 const MODES: Mode[] = ["schema", "table", "json"];
 
 type Obj = Record<string, unknown>;
@@ -105,16 +105,82 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** An image, video or audio player for a binary file. Other types show name, type and size. */
-function BinaryPreview({ file }: { file: BinaryFile }) {
+function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
+  const text = atob(data.replace(/-/g, "+").replace(/_/g, "/"));
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+  return bytes;
+}
+
+/** Types that are safe to open in a tab. Others (html, svg, xml, js) could run in the app origin. */
+function canView(mimeType: string): boolean {
+  const type = mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
+  return (
+    [
+      "image/png",
+      "image/jpeg",
+      "image/gif",
+      "image/webp",
+      "image/avif",
+      "application/pdf",
+      "text/plain",
+    ].includes(type) ||
+    type.startsWith("video/") ||
+    type.startsWith("audio/")
+  );
+}
+
+/** Makes a Blob URL from the file, or null if the data is bad. The caller must revoke it. */
+function fileUrl(file: BinaryFile, type: string): string | null {
+  try {
+    return URL.createObjectURL(new Blob([decodeBase64(file.data)], { type }));
+  } catch {
+    toast.error("File data is not valid");
+    return null;
+  }
+}
+
+function extensionOf(file: BinaryFile): string {
+  const dot = file.fileName?.lastIndexOf(".") ?? -1;
+  if (file.fileName && dot > 0 && dot < file.fileName.length - 1) {
+    return file.fileName.slice(dot + 1).toLowerCase();
+  }
+  return file.mimeType.split("/")[1]?.split(/[+;]/)[0] ?? "";
+}
+
+/** One binary file: details, a preview for image, video and audio, and View and Download buttons. */
+function BinaryCard({ file }: { file: BinaryFile }) {
   const bytes = Math.floor((file.data.length * 3) / 4);
   const src = `data:${file.mimeType};base64,${file.data}`;
   const kind = file.mimeType.split("/")[0];
   const canPreview = bytes <= PREVIEW_MAX_BYTES;
+  const name = file.fileName ?? file.key;
+  const view = () => {
+    const url = fileUrl(file, file.mimeType);
+    if (!url) return;
+    if (!window.open(url, "_blank")) toast.error("Popup blocked");
+    setTimeout(() => URL.revokeObjectURL(url), 5 * 60_000);
+  };
+  const download = () => {
+    const url = fileUrl(file, "application/octet-stream");
+    if (!url) return;
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const rows: [string, string][] = [
+    ["File Name", file.fileName ?? ""],
+    ["File Extension", extensionOf(file)],
+    ["Mime Type", file.mimeType],
+    ["File Size", formatBytes(bytes)],
+  ];
   return (
-    <div className="flex flex-col gap-1 rounded-md border bg-card p-2">
+    <div className="flex w-80 max-w-full flex-col gap-2 rounded-md border bg-card p-2">
+      <span className="font-medium">{file.key}</span>
       {canPreview && kind === "image" && (
-        <img src={src} alt={file.fileName ?? file.key} className="max-h-48 self-start rounded" />
+        <img src={src} alt={name} className="max-h-48 self-start rounded" />
       )}
       {canPreview && kind === "video" && (
         // biome-ignore lint/a11y/useMediaCaption: user files have no captions
@@ -124,9 +190,45 @@ function BinaryPreview({ file }: { file: BinaryFile }) {
         // biome-ignore lint/a11y/useMediaCaption: user files have no captions
         <audio src={src} controls />
       )}
-      <span className="text-muted-foreground">
-        {file.fileName ?? file.key} · {file.mimeType} · {formatBytes(bytes)}
-      </span>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+        {rows
+          .filter(([, text]) => text !== "")
+          .map(([label, text]) => (
+            <div key={label} className="contents">
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className="break-all">{text}</dd>
+            </div>
+          ))}
+      </dl>
+      <div className="flex gap-2">
+        {canView(file.mimeType) && (
+          <Button variant="outline" size="xs" aria-label={`View ${name}`} onClick={view}>
+            View
+          </Button>
+        )}
+        <Button variant="outline" size="xs" aria-label={`Download ${name}`} onClick={download}>
+          Download
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** The Binary tab: one card for each file, grouped by item. */
+function BinaryView({ groups }: { groups: { index: number; files: BinaryFile[] }[] }) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto">
+      {groups.length === 0 && <span className="text-muted-foreground">No files on this page</span>}
+      {groups.map((group) => (
+        <div key={group.index} className="flex flex-col gap-2">
+          {groups.length > 1 && <span className="text-muted-foreground">Item {group.index}</span>}
+          <div className="flex flex-wrap items-start gap-2">
+            {group.files.map((file) => (
+              <BinaryCard key={`${file.key}-${file.data.length}`} file={file} />
+            ))}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -392,7 +494,22 @@ export function OutputView({
   const items = useMemo(() => shown.map((entry) => entry.item), [shown]);
   const indexes = useMemo(() => shown.map((entry) => entry.index), [shown]);
   const listed = Array.isArray(value);
-  const files = useMemo(() => items.flatMap(binaryFilesOf).slice(0, 5), [items]);
+  const hasBinary = useMemo(() => all.some((item) => binaryFilesOf(item).length > 0), [all]);
+  const binaryGroups = useMemo(
+    () =>
+      items
+        .map((item, position) => ({
+          index: indexes[position] ?? position,
+          files: binaryFilesOf(item),
+        }))
+        .filter((group) => group.files.length > 0),
+    [items, indexes],
+  );
+  // The Binary tab goes away when the data has no files.
+  const view: Mode = mode === "binary" && !hasBinary ? "json" : mode;
+  useEffect(() => {
+    if (mode === "binary" && !hasBinary) setMode("json");
+  }, [mode, hasBinary]);
 
   // A new value, page or view clears the selected line.
   // biome-ignore lint/correctness/useExhaustiveDependencies: these values are the reset triggers
@@ -464,7 +581,7 @@ export function OutputView({
             >
               <HugeiconsIcon icon={Search01Icon} className="size-3.5" />
             </Button>
-            <Tabs value={mode} onValueChange={(next) => setMode(next as Mode)}>
+            <Tabs value={view} onValueChange={(next) => setMode(next as Mode)}>
               <TabsList>
                 <TabsIndicator />
                 {MODES.map((name) => (
@@ -472,6 +589,7 @@ export function OutputView({
                     {name === "json" ? "JSON" : name}
                   </TabsTrigger>
                 ))}
+                {hasBinary && <TabsTrigger value="binary">Binary</TabsTrigger>}
               </TabsList>
             </Tabs>
             <DropdownMenu>
@@ -517,14 +635,7 @@ export function OutputView({
             />
           </InputGroup>
         )}
-        {files.length > 0 && (
-          <div className="flex flex-wrap gap-2">
-            {files.map((file) => (
-              <BinaryPreview key={`${file.key}-${file.data.length}`} file={file} />
-            ))}
-          </div>
-        )}
-        {mode === "json" && (
+        {view === "json" && (
           <JsonView
             value={listed ? items : value}
             indexes={listed ? indexes : undefined}
@@ -534,10 +645,11 @@ export function OutputView({
             className="min-h-0 flex-1 bg-transparent p-0"
           />
         )}
-        {mode === "table" && (
+        {view === "binary" && <BinaryView groups={binaryGroups} />}
+        {view === "table" && (
           <TableView items={items} indexes={indexes} root={dragRoot} listed={listed} />
         )}
-        {mode === "schema" && (
+        {view === "schema" && (
           <SchemaView
             items={items.slice(0, 1)}
             indexes={indexes.slice(0, 1)}
@@ -545,7 +657,7 @@ export function OutputView({
             listed={listed}
           />
         )}
-        {mode !== "schema" && all.length > 10 && (
+        {view !== "schema" && all.length > 10 && (
           <div className="flex items-center gap-1">
             <Button
               variant="outline"

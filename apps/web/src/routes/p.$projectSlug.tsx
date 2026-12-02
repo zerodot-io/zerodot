@@ -640,7 +640,7 @@ function ProjectLayout() {
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               {widgetId && (
-                <DropdownMenuItem onClick={openFeedback}>
+                <DropdownMenuItem onClick={() => openFeedback()}>
                   <HugeiconsIcon icon={BubbleChatIcon} className="size-4" />
                   {m.nav_send_feedback()}
                 </DropdownMenuItem>

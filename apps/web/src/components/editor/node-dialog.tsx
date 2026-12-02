@@ -61,6 +61,7 @@ import { m } from "../../lib/i18n";
 import { loadNodeOptionsFn } from "../../server/settings-fns";
 import { CredentialDialog, type SavedCredential } from "../credential-dialog";
 import { ExpressionInput, FromAIContext, ReadOnlyContext } from "../expression-input";
+import { openFeedback } from "../feedback-widget";
 import { McpToolFields } from "../mcp-tool-fields";
 import { NodeIcon } from "../node-icon";
 import { OptionsLoadContext } from "../options-field";
@@ -137,6 +138,19 @@ function Pane({
       <h3 className="font-medium text-muted-foreground uppercase tracking-wide">{title}</h3>
       {children}
     </section>
+  );
+}
+
+/** A quiet link that opens the feedback panel with details of this pane. */
+function ReportIssue({ details }: { details: Record<string, string | number | boolean> }) {
+  return (
+    <button
+      type="button"
+      className="text-[11px] text-muted-foreground/70 hover:text-muted-foreground hover:underline"
+      onClick={() => openFeedback(details)}
+    >
+      Something broken?
+    </button>
   );
 }
 
@@ -722,6 +736,16 @@ export const NodeDialog = memo(function NodeDialog({
   };
 
   const isTrigger = entry?.category === "trigger";
+  const reportDetails = (
+    side: "io" | "trigger",
+    extra: Record<string, string | number | boolean>,
+  ): Record<string, string | number | boolean> => ({
+    pane: side,
+    nodeId: node?.id ?? "",
+    nodeName: graphNode?.name ?? "",
+    nodeType: graphNode?.type ?? "",
+    ...extra,
+  });
   // A supply node is no step: it has no input, no output, and does not run alone.
   const isSupply =
     (entry !== undefined &&
@@ -1071,6 +1095,14 @@ export const NodeDialog = memo(function NodeDialog({
                     )}
                   </fieldset>
                 </ReadOnlyContext.Provider>
+                <div className="flex shrink-0 justify-center py-3">
+                  <ReportIssue
+                    details={reportDetails(isTrigger ? "trigger" : "io", {
+                      hasError: Boolean(io?.error),
+                      ...(Array.isArray(output) ? { itemCount: output.length } : {}),
+                    })}
+                  />
+                </div>
               </section>
 
               <ResizeHandle
