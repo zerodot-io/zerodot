@@ -2,6 +2,7 @@
 import { defineNode, resolveTemplate } from "@zerodot/engine";
 import type { Agent, ProxyAgent } from "undici";
 import { z } from "zod";
+import { toBinary } from "./binary";
 import { credentialHeader } from "./credential-header";
 
 /** A field with `option: true` shows under "Options" in the editor, after the user adds it. */
@@ -725,13 +726,24 @@ async function executeOnce(
     });
   }
 
-  const responseText = await response.text();
+  const bytes = new Uint8Array(await response.arrayBuffer());
   const responseContentType = response.headers.get("content-type") ?? "";
   const isJson = responseContentType.includes("json");
   const format = String(config.responseFormat ?? "autodetect");
+  // Binary bytes decoded as text hold NUL characters. Postgres jsonb rejects those, so binary
+  // responses go out as base64 `binary` data, like the file nodes.
+  const asBinary =
+    format === "file" || (format === "autodetect" && !isTextType(responseContentType));
+  const responseText = asBinary && bytes.length > 0 ? "" : new TextDecoder().decode(bytes);
 
   let parsedBody: unknown = responseText;
-  if (format === "json" || (format === "autodetect" && isJson)) {
+  if (asBinary) {
+    const fieldName = String(config.outputPropertyName ?? "data");
+    const mimeType = responseContentType.split(";")[0]?.trim() || undefined;
+    parsedBody = {
+      binary: { [fieldName]: toBinary(bytes, fileNameOf(response, rawUrl), mimeType) },
+    };
+  } else if (format === "json" || (format === "autodetect" && isJson)) {
     if (responseText.length > 0) {
       try {
         parsedBody = JSON.parse(responseText);
@@ -739,11 +751,6 @@ async function executeOnce(
         parsedBody = responseText;
       }
     }
-  } else if (format === "text") {
-    parsedBody = responseText;
-  } else if (format === "file") {
-    const fieldName = String(config.outputPropertyName ?? "data");
-    parsedBody = { [fieldName]: responseText };
   }
 
   const responseHeaders: Record<string, string> = {};
@@ -764,6 +771,40 @@ async function executeOnce(
     throw new Error(`Request failed with status ${response.status}: ${responseText.slice(0, 200)}`);
   }
   return parsedBody;
+}
+
+/** True when a content type holds text. An empty type counts as text. */
+function isTextType(contentType: string): boolean {
+  const type = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
+  return (
+    type === "" ||
+    type.startsWith("text/") ||
+    type.includes("json") ||
+    type.includes("xml") ||
+    type.includes("javascript") ||
+    type.includes("yaml") ||
+    type === "application/x-www-form-urlencoded"
+  );
+}
+
+/** File name from Content-Disposition, or the last part of the URL path. */
+function fileNameOf(response: Response, rawUrl: string): string {
+  const disposition = response.headers.get("content-disposition") ?? "";
+  const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
+  if (match?.[1]) {
+    try {
+      return decodeURIComponent(match[1]);
+    } catch {
+      return match[1];
+    }
+  }
+  try {
+    const last = new URL(rawUrl).pathname.split("/").filter(Boolean).pop();
+    if (last) return decodeURIComponent(last);
+  } catch {
+    // Not a valid URL. Use the default name.
+  }
+  return "file";
 }
 
 /** Append query params with array format support. */

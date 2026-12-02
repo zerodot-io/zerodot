@@ -77,6 +77,60 @@ function ShowMore({ hidden, onClick }: { hidden: number; onClick: () => void }) 
   );
 }
 
+type BinaryFile = { key: string; data: string; mimeType: string; fileName?: string };
+
+/** The files under `binary` in one item. */
+function binaryFilesOf(item: unknown): BinaryFile[] {
+  if (!isObject(item) || !isObject(item.binary)) return [];
+  const files: BinaryFile[] = [];
+  for (const [key, entry] of Object.entries(item.binary)) {
+    if (isObject(entry) && typeof entry.data === "string") {
+      files.push({
+        key,
+        data: entry.data,
+        mimeType: typeof entry.mimeType === "string" ? entry.mimeType : "application/octet-stream",
+        fileName: typeof entry.fileName === "string" ? entry.fileName : undefined,
+      });
+    }
+  }
+  return files;
+}
+
+/** Bigger files show a size note and no preview. */
+const PREVIEW_MAX_BYTES = 25 * 1024 * 1024;
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** An image, video or audio player for a binary file. Other types show name, type and size. */
+function BinaryPreview({ file }: { file: BinaryFile }) {
+  const bytes = Math.floor((file.data.length * 3) / 4);
+  const src = `data:${file.mimeType};base64,${file.data}`;
+  const kind = file.mimeType.split("/")[0];
+  const canPreview = bytes <= PREVIEW_MAX_BYTES;
+  return (
+    <div className="flex flex-col gap-1 rounded-md border bg-card p-2">
+      {canPreview && kind === "image" && (
+        <img src={src} alt={file.fileName ?? file.key} className="max-h-48 self-start rounded" />
+      )}
+      {canPreview && kind === "video" && (
+        // biome-ignore lint/a11y/useMediaCaption: user files have no captions
+        <video src={src} controls className="max-h-48 self-start rounded" />
+      )}
+      {canPreview && kind === "audio" && (
+        // biome-ignore lint/a11y/useMediaCaption: user files have no captions
+        <audio src={src} controls />
+      )}
+      <span className="text-muted-foreground">
+        {file.fileName ?? file.key} · {file.mimeType} · {formatBytes(bytes)}
+      </span>
+    </div>
+  );
+}
+
 /** A leaf value as text. Null and empty text show in red italics. */
 function Leaf({ value }: { value: unknown }) {
   if (value === null || value === undefined || value === "") {
@@ -338,6 +392,7 @@ export function OutputView({
   const items = useMemo(() => shown.map((entry) => entry.item), [shown]);
   const indexes = useMemo(() => shown.map((entry) => entry.index), [shown]);
   const listed = Array.isArray(value);
+  const files = useMemo(() => items.flatMap(binaryFilesOf).slice(0, 5), [items]);
 
   // A new value, page or view clears the selected line.
   // biome-ignore lint/correctness/useExhaustiveDependencies: these values are the reset triggers
@@ -461,6 +516,13 @@ export function OutputView({
               }}
             />
           </InputGroup>
+        )}
+        {files.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {files.map((file) => (
+              <BinaryPreview key={`${file.key}-${file.data.length}`} file={file} />
+            ))}
+          </div>
         )}
         {mode === "json" && (
           <JsonView
