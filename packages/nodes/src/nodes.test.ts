@@ -690,6 +690,41 @@ describe("code.js", () => {
       true,
     );
   });
+
+  it("in per-item mode runs once for each item, with $json set", async () => {
+    const seen: unknown[] = [];
+    const result = await def.run({
+      config: def.config.parse({ code: "return $json;", timeoutMs: 500, mode: "runOnceForEach" }),
+      input: [{ i: 1 }, { i: 2 }, { i: 3 }],
+      credential: null,
+      signal,
+      scope: { $input: [{ i: 1 }, { i: 2 }, { i: 3 }] },
+      tables: null,
+      log: () => {},
+      sandbox: {
+        run: async (request) => {
+          seen.push((request.scope as { $json?: unknown }).$json);
+          return (request.scope as { $json: unknown }).$json;
+        },
+      },
+    });
+    assert.deepEqual(seen, [{ i: 1 }, { i: 2 }, { i: 3 }]);
+    assert.deepEqual(result, { port: "out", data: [{ i: 1 }, { i: 2 }, { i: 3 }] });
+  });
+
+  it("in per-item mode treats a single object as one item", async () => {
+    const result = await def.run({
+      config: def.config.parse({ code: "return $json;", timeoutMs: 500, mode: "runOnceForEach" }),
+      input: { a: 1 },
+      credential: null,
+      signal,
+      scope: {},
+      tables: null,
+      log: () => {},
+      sandbox: { run: async (request) => (request.scope as { $json: unknown }).$json },
+    });
+    assert.deepEqual(result, { port: "out", data: [{ a: 1 }] });
+  });
 });
 
 describe("validateGraphNodes", () => {

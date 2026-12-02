@@ -51,16 +51,22 @@ export default defineNode({
   config: z
     .object({
       mode: z
-        .enum(["time", "webhook", "atTime"])
+        .enum(["time", "webhook", "atTime", "form"])
         .default("time")
         .meta({
           title: "Resume",
-          labels: { time: "After a time", webhook: "On webhook call", atTime: "At specified time" },
+          labels: {
+            time: "After a time",
+            webhook: "On webhook call",
+            atTime: "At specified time",
+            form: "On form submitted",
+          },
           hints: {
             time: "Wait for a set time",
             webhook:
               "Wait until a call reaches the resume URL. The method, headers, query, and body of the call are the output",
             atTime: "Wait until a specific date and time",
+            form: "Wait until a form is submitted. The form answers are the output",
           },
         }),
       amount: z
@@ -148,12 +154,75 @@ export default defineNode({
         .meta({
           title: "Timeout",
           description: "Optional. When no call comes in this time, the run goes on with timedOut",
-          showWhen: { mode: ["webhook"] },
+          showWhen: { mode: ["webhook", "form"] },
         }),
       timeoutUnit: z
         .enum(UNITS)
         .default("hours")
-        .meta({ ...unitMeta("Timeout unit"), showWhen: { mode: ["webhook"] } }),
+        .meta({ ...unitMeta("Timeout unit"), showWhen: { mode: ["webhook", "form"] } }),
+      // Form fields for "form" mode
+      formTitle: z
+        .string()
+        .optional()
+        .meta({
+          title: "Form Title",
+          description: "Title shown on the form page",
+          showWhen: { mode: ["form"] },
+        }),
+      formDescription: z
+        .string()
+        .optional()
+        .meta({
+          title: "Form Description",
+          description: "Description shown below the title",
+          showWhen: { mode: ["form"] },
+        }),
+      formButtonLabel: z
+        .string()
+        .optional()
+        .meta({
+          title: "Button Label",
+          description: "Label for the submit button",
+          showWhen: { mode: ["form"] },
+        }),
+      formFields: z
+        .array(
+          z.object({
+            fieldLabel: z.string().min(1),
+            key: z.string().optional(),
+            fieldType: z
+              .enum([
+                "text",
+                "number",
+                "email",
+                "textarea",
+                "dropdown",
+                "checkbox",
+                "radio",
+                "password",
+                "date",
+              ])
+              .default("text"),
+            placeholder: z.string().optional(),
+            requiredField: z.boolean().default(false),
+            fieldOptions: z
+              .object({
+                values: z.array(z.object({ option: z.string() })),
+              })
+              .optional()
+              .meta({
+                showWhen: {
+                  fieldType: ["dropdown", "checkbox", "radio"],
+                },
+              }),
+          }),
+        )
+        .default([])
+        .meta({
+          title: "Form Fields",
+          description: "Fields to show on the form",
+          showWhen: { mode: ["form"] },
+        }),
     })
     .refine((c) => {
       if (c.mode === "webhook") {
@@ -166,6 +235,9 @@ export default defineNode({
         const waitMs = target - Date.now();
         return waitMs <= MAX_DELAY_MS;
       }
+      if (c.mode === "form") {
+        return callbackTimeoutMs(c) <= MAX_DELAY_MS;
+      }
       return c.amount * UNIT_MS[c.unit] <= MAX_DELAY_MS;
     }, "The longest wait is 30 days"),
   defaultConfig: {
@@ -175,6 +247,7 @@ export default defineNode({
     auth: "none",
     method: "POST",
     responseCode: 200,
+    formFields: [],
   },
   ports: { in: ["in"], out: ["out"] },
   credentialTypes: ["http.basic", "http.header", "jwt.auth"],
@@ -185,6 +258,7 @@ export default defineNode({
   },
   subtitle: (config) => {
     if (config.mode === "webhook") return "On webhook call";
+    if (config.mode === "form") return "On form submitted";
     if (config.mode === "atTime")
       return typeof config.at === "string" ? `At ${config.at}` : "At specified time";
     return typeof config.amount === "number" || typeof config.amount === "string"
@@ -192,8 +266,37 @@ export default defineNode({
       : undefined;
   },
   waitsForCallback: (config) => config.mode === "webhook",
+  waitForm: (config) => {
+    if (config.mode !== "form") return null;
+    const fields = (config.formFields as Array<Record<string, unknown>>) ?? [];
+    if (fields.length === 0) return null;
+    return {
+      title: config.formTitle as string | undefined,
+      description: config.formDescription as string | undefined,
+      buttonLabel: config.formButtonLabel as string | undefined,
+      fields: fields.map((f) => ({
+        fieldLabel: String(f.fieldLabel ?? ""),
+        key: f.key as string | undefined,
+        fieldType: f.fieldType as
+          | "text"
+          | "number"
+          | "email"
+          | "textarea"
+          | "dropdown"
+          | "checkbox"
+          | "radio"
+          | "password"
+          | "date"
+          | undefined,
+        placeholder: f.placeholder as string | undefined,
+        requiredField: Boolean(f.requiredField),
+        fieldOptions: f.fieldOptions as { values: { option: string }[] } | undefined,
+      })),
+    };
+  },
   // The node does not wait. The engine stops the run, and the worker resumes it at this time.
   // In webhook mode the time is the timeout. A call to the resume URL ends the wait sooner.
+  // In form mode the time is the timeout. A form submission ends the wait sooner.
   run: ({ config, input, resumeUrl }) => {
     if (config.mode === "webhook") {
       if (!resumeUrl) {
@@ -202,6 +305,20 @@ export default defineNode({
       return {
         port: "out",
         data: { timedOut: true },
+        waitUntil: Date.now() + callbackTimeoutMs(config),
+      };
+    }
+    if (config.mode === "form") {
+      if (!resumeUrl) {
+        throw new Error("This worker cannot show a form. Set ZERODOT_BASE_URL on the worker");
+      }
+      const fields = (config.formFields as unknown[]) ?? [];
+      if (fields.length === 0) {
+        throw new Error("Add at least one field to the form");
+      }
+      return {
+        port: "out",
+        data: input,
         waitUntil: Date.now() + callbackTimeoutMs(config),
       };
     }

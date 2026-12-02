@@ -250,3 +250,42 @@ describe("flow.loop", () => {
     assert.equal(resumed.result.status, "waiting");
   });
 });
+
+describe("flow.loop reset option", () => {
+  const loopRun = async (config: Record<string, unknown>, state: unknown, input: unknown) => {
+    const definition = registry.get("flow.loop");
+    if (!definition) throw new Error("missing flow.loop");
+    return await definition.run({
+      config: definition.config.parse(config),
+      input,
+      credential: null,
+      signal: new AbortController().signal,
+      scope: { $input: input },
+      sandbox: null,
+      tables: null,
+      loopBack: true,
+      state,
+    });
+  };
+
+  it("keeps going through the saved state without reset", async () => {
+    const result = await loopRun(
+      { list: "{{ $input.items }}", batchSize: 1 },
+      { items: [1, 2], results: ["r"], next: 2 },
+      { items: ["a"] },
+    );
+    assert.equal(result.port, "done");
+    assert.deepEqual(result.data, ["r", { items: ["a"] }]);
+  });
+
+  it("restarts from the incoming data when reset is on", async () => {
+    const result = await loopRun(
+      { list: "{{ $input.items }}", batchSize: 1, reset: true },
+      { items: [1, 2], results: ["r"], next: 1 },
+      { items: ["a", "b"] },
+    );
+    assert.equal(result.port, "loop");
+    assert.deepEqual(result.state, { items: ["a", "b"], results: [], next: 1 });
+    assert.deepEqual(result.data, { items: ["a"], item: "a", index: 0, total: 2 });
+  });
+});
