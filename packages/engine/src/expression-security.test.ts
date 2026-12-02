@@ -246,6 +246,8 @@ describe("credential values", () => {
 describe("results", () => {
   it("turns values into data", () => {
     Settings.defaultZone = "UTC";
+    const realNow = Settings.now;
+    Settings.now = () => 1_700_000_000_000;
     try {
       assert.equal(ev("$now"), ev("$now.toISO()"));
       assert.equal(ev("new Date(0)"), "1970-01-01T00:00:00.000Z");
@@ -259,6 +261,7 @@ describe("results", () => {
       });
     } finally {
       Settings.defaultZone = "system";
+      Settings.now = realNow;
     }
   });
 
