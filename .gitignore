@@ -20,3 +20,7 @@ SPEC.md
 
 # Local load test tool
 apps/worker/loadtest/
+
+# Progress tracking
+memory.md
+gap-analysis.md
