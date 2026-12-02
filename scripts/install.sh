@@ -1425,7 +1425,10 @@ cli_path() {
 }
 install_cli() {
   local src="$DIR/scripts/zerodot" dest
-  [[ -f "$src" ]] || return 0
+  if [[ ! -f "$src" ]]; then
+    note "This release has no zerodot command. It comes with release 0.2.31 and newer."
+    return 0
+  fi
   dest=$(cli_path)
   # Root runs the copy. Native mode: the service user owns the folder and could change the file.
   # Copy only the file as the release has it.
