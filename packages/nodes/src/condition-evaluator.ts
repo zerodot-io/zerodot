@@ -106,15 +106,17 @@ export type ConditionEntry = Condition | ConditionGroup;
 export const ConditionGroupSchema: z.ZodType<{
   combinator: "and" | "or";
   conditions: ConditionEntry[];
-}> = z.lazy(() =>
-  z.object({
-    combinator: z.enum(["and", "or"]).default("and"),
-    conditions: z.array(z.union([ConditionSchema, ConditionGroupSchema])).min(1),
-  }),
-).meta({
-  title: "Condition Group",
-  description: "Multiple conditions joined by AND or OR, supports nesting",
-});
+}> = z
+  .lazy(() =>
+    z.object({
+      combinator: z.enum(["and", "or"]).default("and"),
+      conditions: z.array(z.union([ConditionSchema, ConditionGroupSchema])).min(1),
+    }),
+  )
+  .meta({
+    title: "Condition Group",
+    description: "Multiple conditions joined by AND or OR, supports nesting",
+  });
 
 export type ConditionGroup = z.infer<typeof ConditionGroupSchema>;
 

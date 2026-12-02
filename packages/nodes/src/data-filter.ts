@@ -15,13 +15,11 @@ const conditionItemSchema = z.object({
   ...ConditionSchema.shape,
 });
 
-const groupItemSchema: z.ZodType<any> = z.lazy(() =>
+const groupItemSchema: z.ZodType<unknown> = z.lazy(() =>
   z.object({
     id: z.string().optional().meta({ ui: "hidden" }),
     combinator: z.enum(["and", "or"]).default("and"),
-    conditions: z
-      .array(z.union([conditionItemSchema, groupItemSchema]))
-      .min(1),
+    conditions: z.array(z.union([conditionItemSchema, groupItemSchema])).min(1),
   }),
 );
 
