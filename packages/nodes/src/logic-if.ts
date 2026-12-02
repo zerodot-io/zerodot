@@ -5,6 +5,7 @@ import {
   type ConditionOptions,
   ConditionOptionsSchema,
   ConditionSchema,
+  describeConditionEntry,
   evaluateConditions,
 } from "./condition-evaluator";
 
@@ -105,16 +106,9 @@ export default defineNode({
   ports: { in: ["in"], out: ["true", "false"] },
   subtitle: (config) => {
     if (config.mode === "typed") {
-      const conditions = config.conditions as {
-        field: string;
-        operator: string;
-        value?: unknown;
-      }[];
-      if (!conditions || conditions.length === 0) return undefined;
-      const first = conditions[0] as { field: string; operator: string; value?: unknown };
-      const label = first.field
-        ? `${first.field} ${first.operator}${first.value !== undefined ? ` ${first.value}` : ""}`
-        : `${first.operator}${first.value !== undefined ? ` ${first.value}` : ""}`;
+      const conditions = Array.isArray(config.conditions) ? config.conditions : [];
+      if (conditions.length === 0) return undefined;
+      const label = describeConditionEntry(conditions[0]);
       return conditions.length > 1 ? `${label} (+${conditions.length - 1})` : label;
     }
     const { condition } = config as { condition: unknown };

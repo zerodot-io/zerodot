@@ -50,7 +50,11 @@ export default defineNode({
     if (config.mode === "runOnceForEach") {
       // The engine gives the node the whole input, so the split happens here:
       // the code runs once per item with $json as the current item.
-      const items = Array.isArray(input) ? input : input === null || input === undefined ? [] : [input];
+      const items = Array.isArray(input)
+        ? input
+        : input === null || input === undefined
+          ? []
+          : [input];
       const results: unknown[] = [];
       for (const [index, item] of items.entries()) {
         const perItemScope = { ...plainScope, $json: item, $itemIndex: index };

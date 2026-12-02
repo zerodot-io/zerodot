@@ -16,11 +16,14 @@ function renameWithRegex(
   if (!isRecord(value)) return value;
   return Object.fromEntries(
     Object.entries(value).map(([key, val]) => {
-      for (const pattern of Object.keys(patterns)) {
+      for (const [pattern, replacement] of Object.entries(patterns)) {
         try {
           const regex = new RegExp(pattern);
           if (regex.test(key)) {
-            return [key.replace(regex, replaceWith), val];
+            // "Replace With" overrides everything. When it is empty, each pattern's own
+            // new-name value is the replacement, so the rows mean the same in both modes.
+            const to = replaceWith !== "" ? replaceWith : replacement;
+            return [key.replace(regex, to), val];
           }
         } catch {
           /* invalid regex, skip */

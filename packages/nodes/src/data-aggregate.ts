@@ -97,14 +97,20 @@ export default defineNode({
     mode: "individualFields",
     list: DEFAULT_LIST,
     fields: [],
+    outputField: "data",
     skipMissing: false,
   },
   ports: { in: ["in"], out: ["out"] },
   subtitle: (config) => {
     if (config.mode === "allItemData") return "all item data";
-    const fields = config.fields as { field: string; renameField?: string }[] | undefined;
-    if (!Array.isArray(fields) || fields.length === 0) return "all items";
-    return fields.map((f) => f.renameField || f.field).join(", ");
+    // The canvas passes the raw config: legacy nodes hold `fields` as a string array.
+    const fields = Array.isArray(config.fields) ? config.fields : [];
+    if (fields.length === 0) return "all items";
+    return fields
+      .map((f) =>
+        typeof f === "string" ? f : isRecord(f) ? String(f.renameField ?? f.field ?? "") : "",
+      )
+      .join(", ");
   },
   run: ({ config }) => {
     if (config.mode === "allItemData") return runAllItemData(config);
@@ -115,10 +121,11 @@ export default defineNode({
 function runIndividualFields(config: {
   list: unknown;
   fields: { field: string; renameField?: string }[];
+  outputField: string;
   skipMissing: boolean;
 }) {
   const list = toList(config.list);
-  if (config.fields.length === 0) return { port: "out", data: list };
+  if (config.fields.length === 0) return { port: "out", data: { [config.outputField]: list } };
   const data: Record<string, unknown[]> = {};
   for (const { field, renameField } of config.fields) {
     const outKey = renameField || field;
@@ -136,7 +143,6 @@ function runAllItemData(config: {
   include: "all" | "specified" | "except";
   fieldsToInclude: string[];
   fieldsToExclude: string[];
-  disableDotNotation: boolean;
   mergeLists: boolean;
   keepMissingAndNull: boolean;
 }) {

@@ -279,3 +279,137 @@ describe("data.dateTime", () => {
     );
   });
 });
+
+describe("phase 2 regression fixes", () => {
+  const nested = [
+    { id: 1, user: { team: "x" } },
+    { id: 2, user: { team: "x" } },
+    { id: 3, user: { team: "y" } },
+  ];
+
+  it("removeDuplicates reads nested fields with dot notation", async () => {
+    assert.equal(
+      ((await run("data.removeDuplicates", { list: nested, fields: ["user.team"] })) as unknown[])
+        .length,
+      2,
+    );
+  });
+
+  it("removeDuplicates can match a literal key with a dot when dot notation is off", async () => {
+    const items = [
+      { "a.b": 1, k: 1 },
+      { "a.b": 1, k: 2 },
+      { "a.b": 2, k: 3 },
+    ];
+    assert.equal(
+      (
+        (await run("data.removeDuplicates", {
+          list: items,
+          fields: ["a.b"],
+          disableDotNotation: true,
+        })) as unknown[]
+      ).length,
+      2,
+    );
+  });
+
+  it("removeDuplicates with removeOtherFields keeps only the compared fields", async () => {
+    const items = [
+      { a: 1, b: 9 },
+      { a: 1, b: 8 },
+      { a: 2, b: 7 },
+    ];
+    assert.deepEqual(
+      await run("data.removeDuplicates", {
+        list: items,
+        fields: ["a"],
+        compare: "selectedFields",
+        removeOtherFields: true,
+      }),
+      [{ a: 1 }, { a: 2 }],
+    );
+  });
+
+  it("aggregate with no fields wraps the items under outputField (old node shape)", async () => {
+    assert.deepEqual(await run("data.aggregate", { list: people, fields: [] }), {
+      data: people,
+    });
+  });
+
+  it("aggregate renames collected fields", async () => {
+    assert.deepEqual(
+      await run("data.aggregate", {
+        mode: "individualFields",
+        list: people,
+        fields: [{ field: "name", renameField: "names" }],
+      }),
+      { names: ["a", "b", "c", "c"] },
+    );
+  });
+
+  it("aggregate all item data collects keys into arrays", async () => {
+    assert.deepEqual(
+      await run("data.aggregate", {
+        mode: "allItemData",
+        list: [
+          { name: "a", age: 1 },
+          { name: "b", age: 2 },
+        ],
+        include: "specified",
+        fieldsToInclude: ["name"],
+      }),
+      { data: { name: ["a", "b"] } },
+    );
+  });
+
+  it("dateTime keeps input fields when the config predates the option", async () => {
+    assert.deepEqual(
+      await run(
+        "data.dateTime",
+        { action: "toTimestamp", date: "2024-01-01T00:00:00Z" },
+        { keep: "me" },
+      ),
+      {
+        keep: "me",
+        result: 1704067200000,
+      },
+    );
+    assert.deepEqual(
+      await run(
+        "data.dateTime",
+        { action: "toTimestamp", date: "2024-01-01T00:00:00Z", includeInputFields: false },
+        { keep: "me" },
+      ),
+      { result: 1704067200000 },
+    );
+  });
+
+  it("dateTime extract and format follow the chosen timezone, not the machine", async () => {
+    // 23:00 UTC is 04:30 next day in Asia/Kolkata, so the local date rolls over.
+    const day = await run("data.dateTime", {
+      action: "extract",
+      extract: "day",
+      date: "2024-01-01T23:00:00Z",
+      timezone: "Asia/Kolkata",
+    });
+    assert.deepEqual(day, { result: 2 });
+    const weekday = await run("data.dateTime", {
+      action: "extract",
+      extract: "weekday",
+      date: "2024-01-01T23:00:00Z",
+      timezone: "Asia/Kolkata",
+    });
+    assert.deepEqual(weekday, { result: 2 }); // Tuesday in Kolkata
+  });
+
+  it("rename keys keeps literal matching by default and regex when asked", async () => {
+    assert.deepEqual(await run("data.renameKeys", { keys: { old: "new" } }, { old: 1, keep: 2 }), {
+      new: 1,
+      keep: 2,
+    });
+    assert.deepEqual(
+      await run("data.renameKeys", { keys: { "^usr": "user" }, regex: true }, [{ usrName: "x" }]),
+      [{ userName: "x" }],
+    );
+  });
+});
