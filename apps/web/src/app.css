@@ -14,9 +14,14 @@ body {
   @apply bg-background text-foreground text-sm antialiased;
 }
 
-/* System pages differ in height. A fixed gutter stops the content from moving when a scrollbar shows. */
-html:has(.system-page) {
-  scrollbar-gutter: stable;
+/* System pages differ in height. They center on the full window, with or without a scrollbar,
+   so the content does not move between tabs. A reserved gutter would stay clear above a dialog. */
+@media (min-width: 1100px) {
+  .system-page {
+    position: relative;
+    /* 100% is the width without the scrollbar, so this is half of the scrollbar. */
+    left: calc((100vw - 100%) / 2);
+  }
 }
 
 /* The Nodes page: a card grows into its dialog, and goes back. See nodes-page/morph.ts. */

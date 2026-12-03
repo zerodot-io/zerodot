@@ -68,7 +68,9 @@ export function PackageDialog({ model }: { model: NodesPageModel }) {
     <Dialog open={panel !== null} onOpenChange={(open) => !open && !busy && model.close()}>
       <DialogContent
         className={cn(
-          "flex max-h-[85svh] flex-col gap-0 overflow-hidden p-0 text-foreground shadow-2xl! ring-1 ring-foreground/10 sm:max-w-lg",
+          "flex flex-col gap-0 overflow-hidden p-0 text-foreground",
+          // The desktop dialog only. On a phone these classes go to a box inside the bottom sheet.
+          "md:max-h-[85svh] md:max-w-lg md:shadow-2xl! md:ring-1 md:ring-foreground/10",
           // The view transition moves the dialog, so its own animation must not run.
           morphed && "duration-0 data-open:animate-none data-closed:animate-none",
         )}
@@ -91,7 +93,7 @@ function Header({ children }: { children: ReactNode }) {
 }
 
 function Title({ children }: { children: ReactNode }) {
-  return <DialogTitle className="font-semibold text-lg">{children}</DialogTitle>;
+  return <DialogTitle className="pr-0 font-semibold text-lg">{children}</DialogTitle>;
 }
 
 /** The body of one step. A new step comes in with a short move, so the change is clear. */
