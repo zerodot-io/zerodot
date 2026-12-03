@@ -30,7 +30,7 @@ import { releaseUrl } from "../components/about-dialog";
 import { AiProvidersSection } from "../components/ai-providers-section";
 import { AccountForm, PasskeyList, PasswordForm } from "../components/auth-settings";
 import { ConfirmDialog } from "../components/confirm-dialog";
-import { SYSTEM_TABS, SystemHeader, type SystemTab } from "../components/system-header";
+import { SYSTEM_TABS, SystemPage, type SystemTab } from "../components/system-header";
 import { TwoFactorSettings } from "../components/two-factor";
 import { formatAge, isStaleWorker } from "../lib/admin-format";
 import { m, msg } from "../lib/i18n";
@@ -562,8 +562,9 @@ function System() {
       ? { level: "down", issues: [m.sys_no_workers_online(), ...issues] }
       : { level: issues.length > 0 ? "warn" : "ok", issues };
   return (
-    <main className="reveal mx-auto flex w-full max-w-5xl flex-col gap-10 p-6">
-      <SystemHeader homeSlug={homeSlug}>
+    <SystemPage
+      homeSlug={homeSlug}
+      status={
         <span className="flex items-center gap-1.5 text-muted-foreground">
           <span
             aria-hidden="true"
@@ -571,8 +572,8 @@ function System() {
           />
           Live, every {REFRESH_MS / 1000}s
         </span>
-      </SystemHeader>
-
+      }
+    >
       {tab === "overview" && (
         <>
           <HealthBanner health={health} />
@@ -1141,6 +1142,6 @@ function System() {
           onConfirm={() => void runConfirmed()}
         />
       )}
-    </main>
+    </SystemPage>
   );
 }

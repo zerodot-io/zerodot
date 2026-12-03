@@ -10,30 +10,14 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   Spinner,
   Tooltip,
   toast,
 } from "@zerodot/ui";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { addServerCatalog } from "../lib/flow";
 import { m } from "../lib/i18n";
-import {
-  addNodeRegistryFn,
-  getAvailableNodePackagesFn,
-  getExtraCatalogFn,
-  getNodePackagesFn,
-  getNodePackageVersionsFn,
-  installNodePackageFn,
-  refreshNodePackagesFn,
-  removeNodeRegistryFn,
-  uninstallNodePackageFn,
-  updateNodePackageFn,
-} from "../server/fns";
+import { getAvailableNodePackagesFn, getExtraCatalogFn, installNodePackageFn } from "../server/fns";
 import { ConfirmDialog } from "./confirm-dialog";
 import { NodeIcon } from "./node-icon";
 
@@ -58,7 +42,7 @@ export function Warning({
   );
 }
 
-function errorText(error: unknown): string {
+export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : m.common_error_generic();
 }
 
@@ -84,8 +68,10 @@ function InstallConfirm({
 }) {
   return (
     <ConfirmDialog
-      title={`Install ${item.label}?`}
-      description={`This adds the nodes of ${item.name}${item.version ? ` ${item.version}` : ""} to every project. The package code runs on the server with the same rights as zerodot. Install only packages that you trust.`}
+      title={m.nodes_install_title({ name: item.label })}
+      description={m.nodes_install_text({
+        name: item.version ? `${item.name} ${item.version}` : item.name,
+      })}
       action={busy ? m.nodes_installing() : m.nodes_install()}
       busy={busy}
       onCancel={onCancel}
@@ -95,7 +81,7 @@ function InstallConfirm({
 }
 
 /** What a community package can do on this server. Shown before each step that adds such code. */
-function RiskWarning({
+export function RiskWarning({
   title,
   lead,
   verified = false,
@@ -133,7 +119,7 @@ function RiskWarning({
 }
 
 /** A box that the admin must tick to accept the risk. */
-function AcceptRisk({
+export function AcceptRisk({
   checked,
   disabled,
   onChange,
@@ -158,169 +144,94 @@ function AcceptRisk({
   );
 }
 
-/**
- * Asks before a community package is installed. The admin ticks a box and types the package name,
- * so the install cannot happen by one fast click.
- */
-export function CommunityInstallConfirm({
-  item,
-  busy,
-  onCancel,
-  onConfirm,
-}: {
-  item: {
-    name: string;
-    label: string;
-    version: string;
-    registry: { name: string; url: string };
-    verified: boolean;
-  };
+export type CommunityItem = {
+  name: string;
+  label: string;
+  version: string;
+  registry: { name: string; url: string };
+  verified: boolean;
+};
+
+type CommunityProps = {
+  item: CommunityItem;
   busy: boolean;
   onCancel: () => void;
   onConfirm: () => void;
-}) {
+};
+
+/** The package and the registry that it comes from. */
+export function CommunitySource({ item }: { item: CommunityItem }) {
+  return (
+    <>
+      <span className="font-mono">
+        {item.name}@{item.version}
+      </span>{" "}
+      from the registry {item.registry.name} (
+      <span className="break-all font-mono">{item.registry.url}</span>).
+    </>
+  );
+}
+
+/**
+ * The risk of a community package. The admin ticks a box and types the package name,
+ * so the install cannot happen by one fast click.
+ */
+export function CommunityInstallForm({ item, busy, onCancel, onConfirm }: CommunityProps) {
   const [accepted, setAccepted] = useState(false);
   const [typed, setTyped] = useState("");
   const typedId = useId();
   const ready = accepted && typed.trim() === item.name;
+  return (
+    <>
+      <RiskWarning
+        title={item.verified ? m.nodes_verified_not_zerodot() : m.nodes_zerodot_did_not_check()}
+        lead={m.nodes_community_package_warning()}
+        verified={item.verified}
+      />
+      <AcceptRisk checked={accepted} disabled={busy} onChange={setAccepted}>
+        I know who wrote this package, I trust them, and I accept the risk for this instance.
+      </AcceptRisk>
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor={typedId}>
+          Type <span className="font-mono">{item.name}</span> to continue
+        </label>
+        <Input
+          id={typedId}
+          value={typed}
+          disabled={busy}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => setTyped(event.target.value)}
+        />
+      </div>
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="button" variant="destructive" disabled={busy || !ready} onClick={onConfirm}>
+          {busy && <Spinner />}
+          {busy ? m.nodes_installing() : m.nodes_install_anyway()}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+/** Asks before a community package is installed. */
+export function CommunityInstallConfirm(props: CommunityProps) {
+  const { item, busy, onCancel } = props;
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onCancel()}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>Install community package {item.label}?</DialogTitle>
           <DialogDescription>
-            <span className="font-mono">
-              {item.name}@{item.version}
-            </span>{" "}
-            from the registry {item.registry.name} (
-            <span className="break-all font-mono">{item.registry.url}</span>).
+            <CommunitySource item={item} />
           </DialogDescription>
         </DialogHeader>
-        <RiskWarning
-          title={item.verified ? m.nodes_verified_not_zerodot() : m.nodes_zerodot_did_not_check()}
-          lead={m.nodes_community_package_warning()}
-          verified={item.verified}
-        />
-        <AcceptRisk checked={accepted} disabled={busy} onChange={setAccepted}>
-          I know who wrote this package, I trust them, and I accept the risk for this instance.
-        </AcceptRisk>
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={typedId}>
-            Type <span className="font-mono">{item.name}</span> to continue
-          </label>
-          <Input
-            id={typedId}
-            value={typed}
-            disabled={busy}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(event) => setTyped(event.target.value)}
-          />
-        </div>
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
-            Cancel
-          </Button>
-          <Button type="button" variant="destructive" disabled={busy || !ready} onClick={onConfirm}>
-            {busy && <Spinner />}
-            {busy ? m.nodes_installing() : m.nodes_install_anyway()}
-          </Button>
-        </div>
+        <CommunityInstallForm {...props} />
       </DialogContent>
     </Dialog>
-  );
-}
-
-/** Adds a community registry, after the admin reads what it means. */
-function AddRegistryDialog({
-  busy,
-  onCancel,
-  onConfirm,
-}: {
-  busy: boolean;
-  onCancel: () => void;
-  onConfirm: (url: string) => void;
-}) {
-  const [url, setUrl] = useState("");
-  const [accepted, setAccepted] = useState(false);
-  const urlId = useId();
-  const ready = accepted && url.trim().startsWith("https://");
-  return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onCancel()}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{m.nodes_add_registry()}</DialogTitle>
-          <DialogDescription>
-            A registry is a <span className="font-mono">registry.json</span> file that lists node
-            packages on npm. Its packages show on this page. Nothing is installed until you install
-            a package.
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          className="flex flex-col gap-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (ready && !busy) onConfirm(url.trim());
-          }}
-        >
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor={urlId}>{m.nodes_registry_address()}</label>
-            <Input
-              id={urlId}
-              type="url"
-              value={url}
-              disabled={busy}
-              placeholder="https://example.com/registry.json"
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(event) => setUrl(event.target.value)}
-            />
-          </div>
-          <RiskWarning
-            title={m.nodes_anybody_can_make_registry()}
-            lead="zerodot does not check registries or the packages in them. A registry can list packages with bad code, or packages with names that look like ones you know. Each package that you install from it can do all of this:"
-          />
-          <AcceptRisk checked={accepted} disabled={busy} onChange={setAccepted}>
-            I trust the owner of this registry, and I accept the risk for this instance.
-          </AcceptRisk>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="destructive" disabled={busy || !ready}>
-              {busy && <Spinner />}
-              {busy ? "Adding" : m.nodes_add_registry_button()}
-            </Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/** Asks before a package goes away: workflows that use its nodes stop working. */
-function RemoveConfirm({
-  item,
-  busy,
-  onCancel,
-  onConfirm,
-}: {
-  item: { name: string; label: string };
-  busy: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  return (
-    <ConfirmDialog
-      title={`Remove ${item.label}?`}
-      description={`This removes the nodes of ${item.name} from every project. Workflows that use these nodes stop working until you install the package again.`}
-      action={busy ? m.nodes_removing() : m.nodes_remove()}
-      cancel={m.nodes_keep()}
-      destructive
-      busy={busy}
-      onCancel={onCancel}
-      onConfirm={onConfirm}
-    />
   );
 }
 
@@ -328,7 +239,7 @@ function RemoveConfirm({
 const parts = (version: string): number[] => version.split(".").map((n) => Number.parseInt(n, 10));
 
 /** True when `latest` is a higher version than `installed`. Plain numbers only. */
-function isNewer(latest: string | null, installed: string | null): boolean {
+export function isNewer(latest: string | null, installed: string | null): boolean {
   if (!latest || !installed) return false;
   const a = parts(latest);
   const b = parts(installed);
@@ -340,489 +251,6 @@ function isNewer(latest: string | null, installed: string | null): boolean {
   }
   return false;
 }
-
-/** Picks another version of an installed package, newer or older. The change needs no restart. */
-function VersionDialog({
-  item,
-  community,
-  busy,
-  onCancel,
-  onConfirm,
-}: {
-  item: { name: string; label: string; version: string };
-  /** True for a package from a community registry: the admin must accept the risk again. */
-  community: boolean;
-  busy: boolean;
-  onCancel: () => void;
-  onConfirm: (version: string) => void;
-}) {
-  const [versions, setVersions] = useState<string[] | null>(null);
-  const [target, setTarget] = useState<string | null>(null);
-  const [accepted, setAccepted] = useState(false);
-  const close = useRef(onCancel);
-  close.current = onCancel;
-
-  useEffect(() => {
-    getNodePackageVersionsFn({ data: { name: item.name } }).then(
-      (found) => {
-        setVersions(found.versions);
-        setTarget(found.versions.find((version) => version !== item.version) ?? null);
-      },
-      (error) => {
-        toast.error(errorText(error));
-        close.current();
-      },
-    );
-  }, [item.name, item.version]);
-
-  const newer = target !== null && isNewer(target, item.version);
-  const action =
-    target === null ? m.nodes_change() : newer ? m.nodes_update() : m.nodes_downgrade();
-  return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onCancel()}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle>Change version of {item.label}</DialogTitle>
-          <DialogDescription>
-            The new version runs at once, with no restart. Open workflow runs finish with the old
-            version. The package code runs on the server with the same rights as zerodot. If the new
-            version does not load, the old one stays.
-          </DialogDescription>
-        </DialogHeader>
-        {versions === null ? (
-          <p className="flex items-center gap-2 text-muted-foreground">
-            <Spinner />
-            Loading versions
-          </p>
-        ) : versions.every((version) => version === item.version) ? (
-          <p className="text-muted-foreground">
-            No other version is available. {item.version} is the only version that this zerodot can
-            use.
-          </p>
-        ) : (
-          <div className="flex items-center gap-3">
-            <span className="tabular-nums text-muted-foreground">{item.version}</span>
-            <span aria-hidden="true">→</span>
-            <Select
-              items={versions.map((version) => ({ value: version, label: version }))}
-              value={target ?? ""}
-              onValueChange={(next) => setTarget(next)}
-            >
-              <SelectTrigger className="w-40" aria-label={m.nodes_version()}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {versions.map((version) => (
-                  <SelectItem key={version} value={version} disabled={version === item.version}>
-                    {version}
-                    {version === item.version ? " (installed)" : ""}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-        {community && (
-          <>
-            <RiskWarning
-              title={m.nodes_version_not_checked()}
-              lead={m.nodes_version_not_checked_text()}
-            />
-            <AcceptRisk checked={accepted} disabled={busy} onChange={setAccepted}>
-              I trust the author of this version, and I accept the risk for this instance.
-            </AcceptRisk>
-          </>
-        )}
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            variant={community ? "destructive" : "default"}
-            disabled={busy || target === null || (community && !accepted)}
-            onClick={() => target && onConfirm(target)}
-          >
-            {busy ? m.nodes_changing() : action}
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-export type Overview = Awaited<ReturnType<typeof getNodePackagesFn>>;
-export type PackageView = Overview["packages"][number];
-
-export const STATUS: Record<PackageView["status"], { text: () => string; dot: string }> = {
-  loaded: { text: m.nodes_installed, dot: "bg-emerald-500" },
-  error: { text: m.nodes_failed_to_load, dot: "bg-destructive" },
-  "not-loaded": { text: m.nodes_not_loaded_yet, dot: "bg-amber-500" },
-  available: { text: m.nodes_not_installed, dot: "bg-muted-foreground/40" },
-};
-
-const matchesPackage = (item: PackageView, query: string): boolean =>
-  `${item.label} ${item.name} ${item.description} ${item.nodes
-    .map((node) => `${node.label} ${node.description ?? ""} ${node.type}`)
-    .join(" ")}`
-    .toLowerCase()
-    .includes(query);
-
-/** True when a newer version that works with this zerodot is in the catalog. */
-export const hasUpdate = (item: PackageView): boolean =>
-  item.compatible && isNewer(item.latest, item.version);
-
-type RegistryView = Overview["registries"][number];
-
-/** The community registries of this instance, and a way to add or remove one. */
-function RegistryList({
-  registries,
-  enabled,
-  onAdd,
-  onRemove,
-}: {
-  registries: RegistryView[];
-  enabled: boolean;
-  onAdd: () => void;
-  onRemove: (registry: RegistryView) => void;
-}) {
-  return (
-    <section aria-label={m.nodes_registries()} className="overflow-hidden rounded-xl border">
-      <div className="flex items-start justify-between gap-4 bg-muted/50 px-4 py-3 max-md:flex-col max-md:gap-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          <h2 className="flex items-baseline gap-2 font-medium">
-            {m.nodes_registries()}
-            <span className="tabular-nums text-muted-foreground">{registries.length}</span>
-          </h2>
-          <p className="max-w-prose text-pretty text-muted-foreground">
-            Other people make these packages. zerodot does not check them, and their code can do
-            anything on this server.
-          </p>
-        </div>
-        {enabled && (
-          <Button variant="outline" onClick={onAdd}>
-            {m.nodes_add_registry_button()}
-          </Button>
-        )}
-      </div>
-      {!enabled && (
-        <p className="border-t px-4 py-3 text-pretty">
-          {m.nodes_community_off()} <code className="font-mono">ZERODOT_COMMUNITY_NODES=true</code>.
-        </p>
-      )}
-      {registries.length > 0 && (
-        <ul className="divide-y border-t">
-          {registries.map((registry) => (
-            <li key={registry.url} className="flex items-start gap-4 px-4 py-3">
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <span className="flex flex-wrap items-baseline gap-x-2">
-                  <span className="font-medium">{registry.name}</span>
-                  {!registry.error && (
-                    <span className="tabular-nums text-muted-foreground">
-                      {registry.count} {registry.count === 1 ? "package" : "packages"}
-                    </span>
-                  )}
-                </span>
-                <span className="break-all font-mono text-muted-foreground">{registry.url}</span>
-                {registry.error && <span className="text-destructive">{registry.error}</span>}
-              </div>
-              <Button variant="outline" onClick={() => onRemove(registry)}>
-                Remove
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-export type Filter = "all" | "installed" | "available";
-
-export const FILTERS: { value: Filter; label: string }[] = [
-  { value: "all", label: m.nodes_all() },
-  { value: "installed", label: m.nodes_installed() },
-  { value: "available", label: m.nodes_not_installed() },
-];
-
-/** State and actions of the Nodes page. Each page design draws the same model. */
-export function useNodePackages(install?: string) {
-  const [overview, setOverview] = useState<Overview | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<Filter>("all");
-  const [confirm, setConfirm] = useState<PackageView | null>(null);
-  const [versionOf, setVersionOf] = useState<PackageView | null>(null);
-  const [removing, setRemoving] = useState<PackageView | null>(null);
-  const [addingRegistry, setAddingRegistry] = useState(false);
-  const [removingRegistry, setRemovingRegistry] = useState<RegistryView | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const opened = useRef<string | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      setOverview(await getNodePackagesFn());
-    } catch (error) {
-      toast.error(errorText(error));
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  // A link with `?install=name` opens the install dialog once. The admin must still click Install.
-  useEffect(() => {
-    if (!overview || !install || opened.current === install) return;
-    opened.current = install;
-    const item = overview.packages.find((entry) => entry.name === install);
-    if (!item || item.version !== null || !overview.installEnabled) return;
-    if (
-      item.registry &&
-      !(overview.communityEnabled && (item.verified || overview.unverifiedEnabled))
-    ) {
-      return;
-    }
-    setConfirm(item);
-  }, [overview, install]);
-
-  /** Reads the catalog again. The server keeps it for ten minutes, so a new version waits. */
-  async function refresh() {
-    setRefreshing(true);
-    try {
-      setOverview(await refreshNodePackagesFn());
-      toast.success(m.nodes_packages_refreshed());
-    } catch (error) {
-      toast.error(errorText(error));
-    } finally {
-      setRefreshing(false);
-    }
-  }
-
-  async function change(name: string, work: () => Promise<unknown>, done: string) {
-    setBusy(name);
-    try {
-      await work();
-      await refreshServerCatalog();
-      toast.success(done);
-      await load();
-    } catch (error) {
-      toast.error(errorText(error));
-    } finally {
-      setBusy(null);
-      setConfirm(null);
-      setVersionOf(null);
-      setRemoving(null);
-    }
-  }
-
-  async function changeRegistry(work: () => Promise<unknown>, done: string) {
-    setBusy("registry");
-    try {
-      await work();
-      toast.success(done);
-      await load();
-      setAddingRegistry(false);
-      setRemovingRegistry(null);
-    } catch (error) {
-      toast.error(errorText(error));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  const linked = install ? overview?.packages.find((entry) => entry.name === install) : undefined;
-  const linkNotice =
-    !install || !overview
-      ? null
-      : !overview.installEnabled
-        ? m.nodes_link_off({ name: install })
-        : !linked
-          ? m.nodes_link_missing({ name: install })
-          : linked.version !== null
-            ? m.nodes_link_installed({ name: install })
-            : linked.registry &&
-                !(overview.communityEnabled && (linked.verified || overview.unverifiedEnabled))
-              ? m.nodes_link_community_off({ name: install })
-              : m.nodes_link_ready({ name: install });
-  const text = query.trim().toLowerCase();
-  const found = (overview?.packages ?? []).filter((item) => !text || matchesPackage(item, text));
-  const installed = found.filter((item) => item.version !== null);
-  const available = found.filter((item) => item.version === null && !item.registry);
-  const community = found.filter((item) => item.version === null && item.registry);
-  const counts: Record<Filter, number> = {
-    all: found.length,
-    installed: installed.length,
-    available: available.length + community.length,
-  };
-  const groups = [
-    {
-      key: "installed",
-      title: m.nodes_installed(),
-      items: filter === "available" ? [] : installed,
-    },
-    {
-      key: "available",
-      title: m.nodes_available(),
-      items: filter === "installed" ? [] : available,
-    },
-    {
-      key: "community",
-      title: m.nodes_community(),
-      items: filter === "installed" ? [] : community,
-    },
-  ].filter((group) => group.items.length > 0);
-
-  const canChange = (item: PackageView): boolean =>
-    overview?.installEnabled === true &&
-    (!item.registry ||
-      item.version !== null ||
-      (overview.communityEnabled && (item.verified || overview.unverifiedEnabled)));
-
-  const registries = overview?.installEnabled ? (
-    <RegistryList
-      registries={overview.registries}
-      enabled={overview.communityEnabled}
-      onAdd={() => setAddingRegistry(true)}
-      onRemove={setRemovingRegistry}
-    />
-  ) : null;
-
-  const dialogs = (
-    <>
-      {addingRegistry && (
-        <AddRegistryDialog
-          busy={busy === "registry"}
-          onCancel={() => setAddingRegistry(false)}
-          onConfirm={(url) =>
-            void changeRegistry(
-              () => addNodeRegistryFn({ data: { url, acceptRisk: true } }),
-              m.nodes_registry_added(),
-            )
-          }
-        />
-      )}
-      {removingRegistry && (
-        <ConfirmDialog
-          title={`Remove ${removingRegistry.name}?`}
-          description={m.nodes_registry_removed_text()}
-          action={busy === "registry" ? "Removing" : "Remove"}
-          cancel={m.nodes_keep()}
-          destructive
-          busy={busy === "registry"}
-          onCancel={() => setRemovingRegistry(null)}
-          onConfirm={() =>
-            void changeRegistry(
-              () => removeNodeRegistryFn({ data: { url: removingRegistry.url } }),
-              `${removingRegistry.name} removed`,
-            )
-          }
-        />
-      )}
-
-      {versionOf?.version && (
-        <VersionDialog
-          item={{ name: versionOf.name, label: versionOf.label, version: versionOf.version }}
-          community={versionOf.registry !== null}
-          busy={busy === versionOf.name}
-          onCancel={() => setVersionOf(null)}
-          onConfirm={(version) =>
-            void change(
-              versionOf.name,
-              () =>
-                updateNodePackageFn({
-                  data: {
-                    name: versionOf.name,
-                    version,
-                    acceptRisk: versionOf.registry !== null,
-                  },
-                }),
-              `${versionOf.label} is now ${version}`,
-            )
-          }
-        />
-      )}
-      {removing && (
-        <RemoveConfirm
-          item={removing}
-          busy={busy === removing.name}
-          onCancel={() => setRemoving(null)}
-          onConfirm={() =>
-            void change(
-              removing.name,
-              () => uninstallNodePackageFn({ data: { name: removing.name } }),
-              `${removing.label} removed`,
-            )
-          }
-        />
-      )}
-      {confirm?.registry && confirm.latest && (
-        <CommunityInstallConfirm
-          item={{
-            name: confirm.name,
-            label: confirm.label,
-            version: confirm.latest,
-            registry: confirm.registry,
-            verified: confirm.verified,
-          }}
-          busy={busy === confirm.name}
-          onCancel={() => setConfirm(null)}
-          onConfirm={() =>
-            void change(
-              confirm.name,
-              () =>
-                installNodePackageFn({
-                  data: {
-                    name: confirm.name,
-                    registry: confirm.registry?.url,
-                    version: confirm.latest ?? undefined,
-                    acceptRisk: true,
-                  },
-                }),
-              `${confirm.label} installed`,
-            )
-          }
-        />
-      )}
-      {confirm && !confirm.registry && (
-        <InstallConfirm
-          item={{ name: confirm.name, label: confirm.label, version: confirm.latest }}
-          busy={busy === confirm.name}
-          onCancel={() => setConfirm(null)}
-          onConfirm={() =>
-            void change(
-              confirm.name,
-              () => installNodePackageFn({ data: { name: confirm.name } }),
-              `${confirm.label} installed`,
-            )
-          }
-        />
-      )}
-    </>
-  );
-
-  return {
-    overview,
-    groups,
-    counts,
-    query,
-    setQuery,
-    filter,
-    setFilter,
-    linkNotice,
-    refresh,
-    refreshing,
-    busy,
-    canChange,
-    askInstall: setConfirm,
-    askVersion: setVersionOf,
-    askRemove: setRemoving,
-    registries,
-    dialogs,
-  };
-}
-
-export type NodePackagesModel = ReturnType<typeof useNodePackages>;
 
 type Available = Awaited<ReturnType<typeof getAvailableNodePackagesFn>>;
 
@@ -865,7 +293,7 @@ export function AvailableNodePackages({
           ? { ...current, packages: current.packages.filter((p) => p.name !== item.name) }
           : current,
       );
-      toast.success(`${item.label} installed`);
+      toast.success(m.nodes_installed_done({ name: item.label }));
       onInstalled();
     } catch (error) {
       toast.error(errorText(error));

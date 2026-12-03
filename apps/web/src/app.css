@@ -14,6 +14,11 @@ body {
   @apply bg-background text-foreground text-sm antialiased;
 }
 
+/* System pages differ in height. A fixed gutter stops the content from moving when a scrollbar shows. */
+html:has(.system-page) {
+  scrollbar-gutter: stable;
+}
+
 /* Children of a .reveal parent rise in one after the other when the page opens. */
 @keyframes reveal {
   from {
