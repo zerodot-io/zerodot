@@ -12,9 +12,6 @@ const STATUS: Record<PackageView["status"], { text: () => string; dot: string }>
   available: { text: m.nodes_not_installed, dot: "bg-muted-foreground/40" },
 };
 
-export const nodeCount = (count: number): string =>
-  count === 1 ? m.nodes_count_one() : m.nodes_count({ count });
-
 /** The logo of a package. It has no box behind it, so the brand colors stand alone. */
 export function Glyph({ item, large = false }: { item: PackageView; large?: boolean }) {
   return (

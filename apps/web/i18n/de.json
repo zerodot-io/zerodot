@@ -1124,8 +1124,6 @@
   "nodes_install_off": "Die Installation ist auf dieser Instanz deaktiviert (ZERODOT_NODES_INSTALL).",
   "nodes_catalog_error": "Die Paketliste konnte nicht gelesen werden: {error}",
   "nodes_no_match": "Kein Paket passt zu \"{query}\".",
-  "nodes_count_one": "1 Knoten",
-  "nodes_count": "{count} Knoten",
   "nodes_package": "Paket",
   "nodes_set_by_env": "ZERODOT_NODE_PACKAGES legt dieses Paket fest. Ändern oder entfernen Sie es dort.",
   "nodes_install_title": "{name} installieren?",

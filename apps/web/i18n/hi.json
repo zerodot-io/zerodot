@@ -1124,8 +1124,6 @@
   "nodes_install_off": "इस इंस्टेंस पर इंस्टॉल करना बंद है (ZERODOT_NODES_INSTALL)।",
   "nodes_catalog_error": "पैकेज सूची पढ़ी नहीं जा सकी: {error}",
   "nodes_no_match": "\"{query}\" से कोई पैकेज मेल नहीं खाता।",
-  "nodes_count_one": "1 नोड",
-  "nodes_count": "{count} नोड",
   "nodes_package": "पैकेज",
   "nodes_set_by_env": "ZERODOT_NODE_PACKAGES यह पैकेज सेट करता है। इसे वहीं बदलें या हटाएँ।",
   "nodes_install_title": "{name} इंस्टॉल करें?",

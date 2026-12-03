@@ -37,7 +37,7 @@ import {
   RiskWarning,
 } from "../node-packages";
 import { MORPH_NAME } from "./morph";
-import { Glyph, nodeCount, Status } from "./parts";
+import { Glyph, Status } from "./parts";
 import { hasUpdate, type NodesPageModel, type PackageView, type Panel } from "./use-nodes-page";
 
 /**
@@ -74,6 +74,8 @@ export function PackageDialog({ model }: { model: NodesPageModel }) {
         )}
         style={morphed ? { viewTransitionName: MORPH_NAME } : undefined}
       >
+        {/* app.css blurs the page behind a surface that holds this mark. */}
+        <span data-blur-backdrop hidden />
         {content}
       </DialogContent>
     </Dialog>
@@ -138,7 +140,7 @@ function PackagePanel({
         <Glyph item={item} large />
         <div className="flex flex-col items-center">
           <Title>{item.label}</Title>
-          <span className="break-all font-mono text-muted-foreground">{item.name}</span>
+          <span className="break-all font-mono text-muted-foreground text-xs">{item.name}</span>
         </div>
         {(item.version !== null || item.error || item.incompatible) && <Status item={item} />}
         {step === "detail" && (
@@ -227,7 +229,7 @@ function Detail({ item }: { item: PackageView }) {
       {item.source === "env" && <p className="text-pretty text-center">{m.nodes_set_by_env()}</p>}
       {item.nodes.length > 0 && (
         <div className="flex flex-col gap-2">
-          <h3 className="text-center text-muted-foreground">{nodeCount(item.nodes.length)}</h3>
+          <h3 className="text-center text-muted-foreground">{m.nav_nodes()}</h3>
           <ul className="divide-y rounded-xl border">
             {item.nodes.map((node) => (
               <li key={node.type} className="flex flex-col px-4 py-3">

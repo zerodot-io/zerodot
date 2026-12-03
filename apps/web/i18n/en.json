@@ -1126,8 +1126,6 @@
   "nodes_install_off": "Installing is off on this instance (ZERODOT_NODES_INSTALL).",
   "nodes_catalog_error": "The list of packages could not be read: {error}",
   "nodes_no_match": "No package matches \"{query}\".",
-  "nodes_count_one": "1 node",
-  "nodes_count": "{count} nodes",
   "nodes_package": "Package",
   "nodes_set_by_env": "ZERODOT_NODE_PACKAGES sets this package. Change or remove it there.",
   "nodes_install_title": "Install {name}?",

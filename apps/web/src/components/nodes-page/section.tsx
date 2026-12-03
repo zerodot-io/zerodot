@@ -13,7 +13,7 @@ import {
 } from "@zerodot/ui";
 import { m } from "../../lib/i18n";
 import { PackageDialog } from "./package-dialog";
-import { Glyph, nodeCount, Status } from "./parts";
+import { Glyph, Status } from "./parts";
 import { RegistryList } from "./registry-list";
 import {
   type Filter,
@@ -98,7 +98,7 @@ function Card({ model, item }: { model: NodesPageModel; item: PackageView }) {
         <Glyph item={item} />
         <div className="flex min-w-0 flex-col">
           <span className="truncate font-semibold">{item.label}</span>
-          <span className="truncate font-mono text-muted-foreground" title={item.name}>
+          <span className="truncate font-mono text-muted-foreground text-xs" title={item.name}>
             {item.name}
           </span>
         </div>
@@ -111,7 +111,6 @@ function Card({ model, item }: { model: NodesPageModel; item: PackageView }) {
               <Status item={item} />
             </span>
           )}
-          <span className="truncate tabular-nums">{nodeCount(item.nodes.length)}</span>
           {hasUpdate(item) && (
             <span className="flex items-center gap-1.5 truncate text-foreground tabular-nums">
               <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-primary" />

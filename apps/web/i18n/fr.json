@@ -1124,8 +1124,6 @@
   "nodes_install_off": "L'installation est désactivée sur cette instance (ZERODOT_NODES_INSTALL).",
   "nodes_catalog_error": "Impossible de lire la liste des paquets : {error}",
   "nodes_no_match": "Aucun paquet ne correspond à \"{query}\".",
-  "nodes_count_one": "1 nœud",
-  "nodes_count": "{count} nœuds",
   "nodes_package": "Paquet",
   "nodes_set_by_env": "ZERODOT_NODE_PACKAGES définit ce paquet. Modifiez-le ou retirez-le à cet endroit.",
   "nodes_install_title": "Installer {name} ?",

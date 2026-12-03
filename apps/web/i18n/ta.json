@@ -1124,8 +1124,6 @@
   "nodes_install_off": "இந்த நிகழ்வில் நிறுவுதல் அணைக்கப்பட்டுள்ளது (ZERODOT_NODES_INSTALL).",
   "nodes_catalog_error": "தொகுப்புப் பட்டியலைப் படிக்க முடியவில்லை: {error}",
   "nodes_no_match": "\"{query}\" உடன் எந்தத் தொகுப்பும் பொருந்தவில்லை.",
-  "nodes_count_one": "1 நோடு",
-  "nodes_count": "{count} நோடுகள்",
   "nodes_package": "தொகுப்பு",
   "nodes_set_by_env": "ZERODOT_NODE_PACKAGES இந்தத் தொகுப்பை அமைக்கிறது. அங்கே மாற்றவும் அல்லது அகற்றவும்.",
   "nodes_install_title": "{name} ஐ நிறுவவா?",
