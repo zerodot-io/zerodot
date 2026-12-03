@@ -1617,7 +1617,11 @@ export function Editor({
   type Target = Parameters<typeof startTestRunFn>[0]["data"]["target"];
 
   /** One test run. `target` stops it early: run to a node, or run one node. */
-  async function startRun(target?: Target, input?: unknown): Promise<string | undefined> {
+  async function startRun(
+    target?: Target,
+    input?: unknown,
+    keepOpen = false,
+  ): Promise<string | undefined> {
     setMessage(null);
     const parsed = input === undefined ? parseTriggerInput() : { ok: true as const, value: input };
     if (!parsed.ok) return undefined;
@@ -1633,7 +1637,7 @@ export function Editor({
         setStatuses({});
         setIos({});
         nodeStartTimes.current = {};
-        setOpenId(null);
+        if (!keepOpen) setOpenId(null);
       }
       const result = await startTestRunFn({
         data: { projectSlug, workflowId: workflow.id, graph, input: parsed.value, target },
@@ -1695,10 +1699,34 @@ export function Editor({
     }
     const input = inputFor(node);
     if (input === undefined) {
+      // The nodes before this one have no data yet. Run them first, when the run can get here.
+      if (runStartsBefore(node.id)) {
+        return startRun({ kind: "to", nodeId: node.id }, undefined, true);
+      }
       setMessage(m.editor_no_input());
       return;
     }
     return startRun({ kind: "only", nodeId: node.id, input, outputs: knownOutputs() });
+  }
+
+  /** True when a test run starts at a trigger that leads to the node and needs no event. */
+  function runStartsBefore(nodeId: string) {
+    // The engine starts a test run at the first trigger node.
+    const trigger = nodes.find((n) => isTriggerType(n.data.graphNode.type));
+    if (!trigger) return false;
+    const type = trigger.data.graphNode.type;
+    if (!trigger.data.graphNode.pinned && (isWebhookType(type) || hasServiceTest(type))) {
+      return false;
+    }
+    const seen = new Set<string>();
+    const queue = [nodeId];
+    for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
+      if (id === trigger.id) return true;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      for (const e of edges) if (e.target === id && !isSupplyFlowEdge(e)) queue.push(e.source);
+    }
+    return false;
   }
 
   // A webhook trigger gets its test URL when its dialog opens. It does not need a publish.
