@@ -24,6 +24,8 @@ html:has(.system-page) {
   overflow: clip;
   /* The same corners as the card and the dialog. */
   border-radius: var(--radius-3xl);
+  /* The moving box clips its pictures, so it needs the shadow of the dialog itself. */
+  box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.25);
   animation-duration: 320ms;
   animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
 }

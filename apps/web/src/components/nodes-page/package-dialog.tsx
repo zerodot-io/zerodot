@@ -68,7 +68,7 @@ export function PackageDialog({ model }: { model: NodesPageModel }) {
     <Dialog open={panel !== null} onOpenChange={(open) => !open && !busy && model.close()}>
       <DialogContent
         className={cn(
-          "flex max-h-[85svh] flex-col gap-0 overflow-hidden p-0 text-foreground sm:max-w-lg",
+          "flex max-h-[85svh] flex-col gap-0 overflow-hidden p-0 text-foreground shadow-2xl! ring-1 ring-foreground/10 sm:max-w-lg",
           // The view transition moves the dialog, so its own animation must not run.
           morphed && "duration-0 data-open:animate-none data-closed:animate-none",
         )}
