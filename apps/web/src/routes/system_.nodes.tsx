@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createFileRoute, notFound, redirect } from "@tanstack/react-router";
-import { NodePackagesSection } from "../components/node-packages";
-import { SystemHeader } from "../components/system-header";
+import { NodePackagesSection } from "../components/nodes-page/section";
+import { SystemPage } from "../components/system-header";
 import { m } from "../lib/i18n";
 import { getHomeFn, getIsInstanceAdmin } from "../server/fns";
 
@@ -31,8 +31,7 @@ function SystemNodes() {
   const { homeSlug, isAdmin } = Route.useRouteContext();
   const { install } = Route.useSearch();
   return (
-    <main className="reveal mx-auto flex w-full max-w-5xl flex-col gap-8 p-6">
-      <SystemHeader homeSlug={homeSlug} />
+    <SystemPage homeSlug={homeSlug}>
       {isAdmin ? (
         <NodePackagesSection install={install} />
       ) : (
@@ -40,6 +39,6 @@ function SystemNodes() {
           {m.nodes_link_ask_admin({ name: install ?? "" })}
         </p>
       )}
-    </main>
+    </SystemPage>
   );
 }

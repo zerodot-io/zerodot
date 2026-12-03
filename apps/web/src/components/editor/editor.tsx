@@ -2967,7 +2967,7 @@ export function Editor({
         }}
       >
         <SheetContent container={canvasEl}>
-          <SheetHeader className={cn(addApp && "bg-muted/50")}>
+          <SheetHeader className={cn(addApp && "md:bg-muted/50")}>
             {addApp ? (
               <div className="flex items-center gap-2">
                 <Button

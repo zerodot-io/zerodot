@@ -12,6 +12,7 @@ import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import { Link, useLocation } from "@tanstack/react-router";
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from "@zerodot/ui";
 import { m, msg } from "../lib/i18n";
+import { ThemeMenu } from "./theme-switch";
 import { AdminUpdateNotice } from "./update-notice";
 
 /** Tabs of the /system page, kept in the `tab` search param. Nodes is its own route. */
@@ -25,8 +26,31 @@ const TABS: Record<SystemTab, { labelKey: string; icon: IconSvgElement }> = {
   auth: { labelKey: "sys_auth", icon: LockPasswordIcon },
 };
 
-/** Header of the System pages: the title, the tabs, and a link back to the app. */
-export function SystemHeader({
+/** The frame of each System page. All of them have the same width and header. */
+export function SystemPage({
+  homeSlug,
+  status,
+  children,
+}: {
+  homeSlug: string | null | undefined;
+  /** Shows next to the title, for example the live status. */
+  status?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    // The page scrolls in this box, not in the window. So its scrollbar has a fixed place under a
+    // dialog, and the content does not move between tabs or when a dialog locks the window.
+    <div className="h-svh overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+      <main className="reveal mx-auto flex w-full max-w-5xl flex-col gap-8 p-6">
+        <SystemHeader homeSlug={homeSlug}>{status}</SystemHeader>
+        {children}
+      </main>
+    </div>
+  );
+}
+
+/** Header of the System pages: the title, the tabs, the theme, and a link back to the app. */
+function SystemHeader({
   homeSlug,
   children,
 }: {
@@ -44,16 +68,19 @@ export function SystemHeader({
           <h1 className="text-lg font-semibold">{m.sys_title()}</h1>
           {children}
         </div>
-        {homeSlug && (
-          <Link
-            to="/p/$projectSlug/workflows"
-            params={{ projectSlug: homeSlug }}
-            search={{ all: true }}
-            className="text-muted-foreground transition-colors duration-150 ease-out hover:text-foreground"
-          >
-            {m.sys_back_to_app()}
-          </Link>
-        )}
+        <div className="flex items-center gap-3">
+          <ThemeMenu />
+          {homeSlug && (
+            <Link
+              to="/p/$projectSlug/workflows"
+              params={{ projectSlug: homeSlug }}
+              search={{ all: true }}
+              className="text-muted-foreground transition-colors duration-150 ease-out hover:text-foreground"
+            >
+              {m.sys_back_to_app()}
+            </Link>
+          )}
+        </div>
       </div>
       {/* The tabs are links, so each tab has its own URL and the back button works.
           On a phone only the current tab shows its label. */}

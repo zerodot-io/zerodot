@@ -14,6 +14,77 @@ body {
   @apply bg-background text-foreground text-sm antialiased;
 }
 
+/* An open bottom sheet pushes the page back on a black ground. The rules follow the sheet that
+   is on screen, so each sheet does it, and one that closes cannot undo the push of another.
+   The push is at the window, also on a scrolled page. */
+body:has([data-vaul-drawer-wrapper]) {
+  /* The ground stays black until the page is back. */
+  transition: background-color 0s linear 0.5s;
+}
+
+[data-vaul-drawer-wrapper] {
+  transition:
+    scale 0.5s cubic-bezier(0.32, 0.72, 0, 1),
+    translate 0.5s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+html:has([data-slot="drawer-content"][data-state="open"]),
+body:has([data-slot="drawer-content"][data-state="open"]) {
+  background-color: black;
+  transition-delay: 0s;
+}
+
+body:has([data-slot="drawer-content"][data-state="open"]) [data-vaul-drawer-wrapper] {
+  transform-origin: 50% var(--page-scroll, 0px);
+  scale: 0.93;
+  translate: 0 calc(env(safe-area-inset-top) + 14px);
+  clip-path: inset(
+    var(--page-scroll, 0px) 0 calc(100% - var(--page-scroll, 0px) - 100svh) 0 round 12px
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-vaul-drawer-wrapper] {
+    transition: none;
+  }
+}
+
+/* The Nodes page: a card grows into its dialog, and goes back. See nodes-page/morph.ts. */
+::view-transition-group(node-card) {
+  overflow: clip;
+  /* The same corners as the card and the dialog. */
+  border-radius: var(--radius-3xl);
+  /* The moving box clips its pictures, so it needs the shadow of the dialog itself. */
+  box-shadow: 0 25px 50px -12px rgb(0 0 0 / 0.25);
+  animation-duration: 320ms;
+  animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* Both pictures keep their proportions and fill the moving box from the top. */
+::view-transition-old(node-card),
+::view-transition-new(node-card) {
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+  animation-duration: 200ms;
+  animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+html[data-morph]::view-transition-old(root),
+html[data-morph]::view-transition-new(root) {
+  animation-duration: 240ms;
+}
+
+/* The way back is faster than the way in. */
+html[data-morph="card"]::view-transition-group(node-card) {
+  animation-duration: 260ms;
+}
+
+/* The page behind the dialog of the Nodes page, or behind its bottom sheet, goes out of focus. */
+body:has([data-blur-backdrop]) :is([data-slot="dialog-overlay"], [data-slot="drawer-overlay"]) {
+  backdrop-filter: blur(2px);
+}
+
 /* Children of a .reveal parent rise in one after the other when the page opens. */
 @keyframes reveal {
   from {
