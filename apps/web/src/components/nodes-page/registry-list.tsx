@@ -11,9 +11,9 @@ export function RegistryList({ model }: { model: NodesPageModel }) {
   const { registries, communityEnabled } = overview;
   return (
     <section aria-label={m.nodes_registries()} className="overflow-hidden rounded-xl border">
-      <div className="flex items-start justify-between gap-4 bg-muted/50 px-4 py-3 max-md:flex-col max-md:gap-3">
+      <div className="flex items-start justify-between gap-4 px-4 py-3 max-md:flex-col max-md:gap-3">
         <div className="flex min-w-0 flex-col gap-1">
-          <h2 className="flex items-baseline gap-2 font-medium">
+          <h2 className="flex items-baseline gap-2 font-semibold text-lg">
             {m.nodes_registries()}
             <span className="font-normal tabular-nums text-muted-foreground">
               {registries.length}

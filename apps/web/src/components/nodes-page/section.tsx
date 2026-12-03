@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { RefreshIcon } from "@hugeicons/core-free-icons";
+import { PackageAddIcon, RefreshIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   Button,
@@ -12,7 +12,7 @@ import {
   Tooltip,
 } from "@zerodot/ui";
 import { m } from "../../lib/i18n";
-import { PackageSheet } from "./package-sheet";
+import { PackageDialog } from "./package-dialog";
 import { Glyph, nodeCount, Status } from "./parts";
 import { RegistryList } from "./registry-list";
 import {
@@ -80,41 +80,44 @@ function Toolbar({ model }: { model: NodesPageModel }) {
   );
 }
 
-/** One package. A click opens the sheet. Install opens the sheet at the install step. */
+/** One package. A click opens its dialog. Install opens the dialog at the install step. */
 function Card({ model, item }: { model: NodesPageModel; item: PackageView }) {
-  const open = (step: "detail" | "install") =>
-    model.setPanel({ kind: "package", name: item.name, step });
+  const open = (step: "detail" | "install") => model.openCard(item.name, step);
   return (
-    <li className="relative flex flex-col gap-3 rounded-xl border p-4 transition-[border-color,scale] duration-150 ease-out hover:border-foreground/25 has-[>button:active]:scale-[0.98]">
+    <li
+      data-package={item.name}
+      className="relative flex flex-col gap-4 bg-background rounded-xl border p-4 transition-[border-color,scale] duration-150 ease-out hover:border-foreground/25 has-[>button:active]:scale-[0.98]"
+    >
       <button
         type="button"
         aria-label={item.label}
         onClick={() => open("detail")}
         className="absolute inset-0 rounded-xl focus-visible:outline-2 focus-visible:outline-ring"
       />
-      <div className="flex items-start justify-between gap-2">
+      <div className="flex items-center gap-3">
         <Glyph item={item} />
-        {hasUpdate(item) && (
-          <span className="flex items-center gap-1.5 tabular-nums">
-            <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
-            {m.nodes_update()} {item.latest}
+        <div className="flex min-w-0 flex-col">
+          <span className="truncate font-semibold">{item.label}</span>
+          <span className="truncate font-mono text-muted-foreground" title={item.name}>
+            {item.name}
           </span>
-        )}
+        </div>
       </div>
-      <div className="flex flex-1 flex-col gap-1">
-        <span className="font-medium">{item.label}</span>
-        <p className="line-clamp-2 text-pretty text-muted-foreground">
-          {item.summary || item.description}
-        </p>
-      </div>
+      <p className="line-clamp-2 flex-1 text-pretty">{item.summary || item.description}</p>
       <div className="flex min-h-8 items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="relative">
-            <Status item={item} />
-          </span>
-          <span className="truncate tabular-nums text-muted-foreground">
-            {nodeCount(item.nodes.length)}
-          </span>
+        <div className="flex min-w-0 items-center gap-3 text-muted-foreground">
+          {(item.version !== null || item.error || item.incompatible) && (
+            <span className="relative">
+              <Status item={item} />
+            </span>
+          )}
+          <span className="truncate tabular-nums">{nodeCount(item.nodes.length)}</span>
+          {hasUpdate(item) && (
+            <span className="flex items-center gap-1.5 truncate text-foreground tabular-nums">
+              <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-primary" />
+              {m.nodes_update()} {item.latest}
+            </span>
+          )}
         </div>
         {item.version === null && model.canChange(item) && (
           <Button
@@ -123,6 +126,7 @@ function Card({ model, item }: { model: NodesPageModel; item: PackageView }) {
             disabled={!item.compatible || (item.registry !== null && !item.latest)}
             onClick={() => open("install")}
           >
+            <HugeiconsIcon icon={PackageAddIcon} />
             {m.nodes_install()}
           </Button>
         )}
@@ -151,18 +155,20 @@ export function NodePackagesSection({ install }: { install?: string }) {
   }
 
   return (
-    <div className="flex flex-col gap-8">
-      <p className="max-w-prose text-pretty text-muted-foreground">
-        {m.nodes_intro()}
-        {!overview.installEnabled && ` ${m.nodes_install_off()}`}
-      </p>
-      {model.linkNotice && (
-        <p className="max-w-prose text-pretty font-medium">{model.linkNotice}</p>
-      )}
-      <Toolbar model={model} />
+    <div className="flex flex-col gap-10">
+      <div className="flex flex-col gap-4">
+        <p className="max-w-prose text-pretty text-muted-foreground">
+          {m.nodes_intro()}
+          {!overview.installEnabled && ` ${m.nodes_install_off()}`}
+        </p>
+        {model.linkNotice && (
+          <p className="max-w-prose text-pretty font-medium">{model.linkNotice}</p>
+        )}
+        <Toolbar model={model} />
+      </div>
       {groups.map((group) => (
         <section key={group.key} aria-label={group.title} className="flex flex-col gap-3">
-          <h2 className="flex items-baseline gap-2 font-medium">
+          <h2 className="flex items-baseline gap-2 font-semibold text-lg">
             {group.title}
             <span className="font-normal tabular-nums text-muted-foreground">
               {group.items.length}
@@ -194,7 +200,7 @@ export function NodePackagesSection({ install }: { install?: string }) {
         </p>
       )}
       <RegistryList model={model} />
-      <PackageSheet model={model} />
+      <PackageDialog model={model} />
     </div>
   );
 }

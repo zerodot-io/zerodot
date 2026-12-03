@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { Alert02Icon } from "@hugeicons/core-free-icons";
+import { Alert02Icon, PackageAddIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   Button,
@@ -176,7 +176,13 @@ export function CommunitySource({ item }: { item: CommunityItem }) {
  * The risk of a community package. The admin ticks a box and types the package name,
  * so the install cannot happen by one fast click.
  */
-export function CommunityInstallForm({ item, busy, onCancel, onConfirm }: CommunityProps) {
+export function CommunityInstallForm({
+  item,
+  busy,
+  onCancel,
+  onConfirm,
+  centered = false,
+}: CommunityProps & { centered?: boolean }) {
   const [accepted, setAccepted] = useState(false);
   const [typed, setTyped] = useState("");
   const typedId = useId();
@@ -204,12 +210,12 @@ export function CommunityInstallForm({ item, busy, onCancel, onConfirm }: Commun
           onChange={(event) => setTyped(event.target.value)}
         />
       </div>
-      <div className="flex justify-end gap-2">
+      <div className={centered ? "flex justify-center gap-2 pt-2" : "flex justify-end gap-2"}>
         <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
           Cancel
         </Button>
         <Button type="button" variant="destructive" disabled={busy || !ready} onClick={onConfirm}>
-          {busy && <Spinner />}
+          {busy ? <Spinner /> : <HugeiconsIcon icon={PackageAddIcon} />}
           {busy ? m.nodes_installing() : m.nodes_install_anyway()}
         </Button>
       </div>
@@ -326,7 +332,8 @@ export function AvailableNodePackages({
           </span>
           {available.canInstall ? (
             <Button disabled={busy !== null || !item.compatible} onClick={() => setConfirm(item)}>
-              {busy === item.name ? "Installing" : "Install"}
+              <HugeiconsIcon icon={PackageAddIcon} />
+              {busy === item.name ? m.nodes_installing() : m.nodes_install()}
             </Button>
           ) : (
             item.compatible && <span className="text-muted-foreground">{m.nodes_ask_admin()}</span>

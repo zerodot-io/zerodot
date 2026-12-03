@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { cn } from "@zerodot/ui";
 import { m } from "../../lib/i18n";
 import { NodeIcon } from "../node-icon";
 import { Warning } from "../node-packages";
@@ -16,16 +15,15 @@ const STATUS: Record<PackageView["status"], { text: () => string; dot: string }>
 export const nodeCount = (count: number): string =>
   count === 1 ? m.nodes_count_one() : m.nodes_count({ count });
 
-export function Glyph({ item, className }: { item: PackageView; className?: string }) {
+/** The logo of a package. It has no box behind it, so the brand colors stand alone. */
+export function Glyph({ item, large = false }: { item: PackageView; large?: boolean }) {
   return (
-    <span
-      className={cn(
-        "flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted",
-        className,
-      )}
-    >
-      <NodeIcon name={item.icon ?? "PackageIcon"} src={item.iconUrl ?? undefined} />
-    </span>
+    <NodeIcon
+      variant="inline"
+      name={item.icon ?? "PackageIcon"}
+      src={item.iconUrl ?? undefined}
+      className={large ? "size-12" : "size-8"}
+    />
   );
 }
 

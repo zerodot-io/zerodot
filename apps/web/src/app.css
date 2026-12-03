@@ -19,6 +19,34 @@ html:has(.system-page) {
   scrollbar-gutter: stable;
 }
 
+/* The Nodes page: a card grows into its dialog, and goes back. See nodes-page/morph.ts. */
+::view-transition-group(node-card) {
+  overflow: clip;
+  border-radius: 1.5rem;
+  animation-duration: 320ms;
+  animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* Both pictures keep their proportions and fill the moving box from the top. */
+::view-transition-old(node-card),
+::view-transition-new(node-card) {
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+  animation-duration: 200ms;
+  animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+html[data-morph]::view-transition-old(root),
+html[data-morph]::view-transition-new(root) {
+  animation-duration: 240ms;
+}
+
+/* The way back is faster than the way in. */
+html[data-morph="card"]::view-transition-group(node-card) {
+  animation-duration: 260ms;
+}
+
 /* Children of a .reveal parent rise in one after the other when the page opens. */
 @keyframes reveal {
   from {

@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { PackageAddIcon, PackageRemoveIcon } from "@hugeicons/core-free-icons";
+import { HugeiconsIcon } from "@hugeicons/react";
 import {
   Button,
+  cn,
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
   Input,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
   Spinner,
   toast,
 } from "@zerodot/ui";
@@ -33,19 +36,21 @@ import {
   isNewer,
   RiskWarning,
 } from "../node-packages";
-import { Glyph, Status } from "./parts";
+import { MORPH_NAME } from "./morph";
+import { Glyph, nodeCount, Status } from "./parts";
 import { hasUpdate, type NodesPageModel, type PackageView, type Panel } from "./use-nodes-page";
 
 /**
- * The one surface of the Nodes page. Details, questions, and forms all show here,
- * so a person never moves between a sheet and a dialog.
+ * The one surface of the Nodes page: a dialog, and on a phone a bottom sheet. Details,
+ * questions, and forms all show here, so a person never moves between two surfaces.
  */
-export function PackageSheet({ model }: { model: NodesPageModel }) {
-  const { panel, setPanel, busy, overview } = model;
-  // Keeps the content in place while the sheet slides out.
+export function PackageDialog({ model }: { model: NodesPageModel }) {
+  const { panel, busy, overview, morphed } = model;
+  // Keeps the content in place while the dialog fades out.
   const last = useRef<Panel | null>(null);
   if (panel) last.current = panel;
-  const shown = panel ?? last.current;
+  // A morph needs the dialog gone at once: the card takes its place.
+  const shown = panel ?? (morphed ? null : last.current);
   if (!shown || !overview) return null;
 
   let content: ReactNode;
@@ -56,27 +61,54 @@ export function PackageSheet({ model }: { model: NodesPageModel }) {
   } else {
     const item = overview.packages.find((entry) => entry.name === shown.name);
     if (!item) return null;
-    content = <PackagePanel model={model} item={item} step={shown.step} />;
+    content = <PackagePanel key={item.name} model={model} item={item} step={shown.step} />;
   }
 
   return (
-    <Sheet open={panel !== null} onOpenChange={(open) => !open && !busy && setPanel(null)}>
-      <SheetContent className="w-[28rem]">{content}</SheetContent>
-    </Sheet>
+    <Dialog open={panel !== null} onOpenChange={(open) => !open && !busy && model.close()}>
+      <DialogContent
+        className={cn(
+          "flex max-h-[85svh] flex-col gap-0 overflow-hidden p-0 text-foreground sm:max-w-lg",
+          // The view transition moves the dialog, so its own animation must not run.
+          morphed && "duration-0 data-open:animate-none data-closed:animate-none",
+        )}
+        style={morphed ? { viewTransitionName: MORPH_NAME } : undefined}
+      >
+        {content}
+      </DialogContent>
+    </Dialog>
   );
 }
 
-/** The body of one step. A new step comes in with a short move, so the change is clear. */
-function Step({ children }: { children: ReactNode }) {
+function Header({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 transition-[opacity,translate] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] starting:translate-x-2 starting:opacity-0 motion-reduce:starting:translate-x-0">
+    <DialogHeader className="shrink-0 items-center px-12 pt-8 pb-1 text-center max-md:pt-4">
+      {children}
+    </DialogHeader>
+  );
+}
+
+function Title({ children }: { children: ReactNode }) {
+  return <DialogTitle className="font-semibold text-lg">{children}</DialogTitle>;
+}
+
+/** The body of one step. A new step comes in with a short move, so the change is clear. */
+function Step({ children, enter = false }: { children: ReactNode; enter?: boolean }) {
+  return (
+    <div
+      className={cn(
+        "flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-4 pb-6",
+        enter &&
+          "transition-[opacity,translate] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] starting:translate-x-2 starting:opacity-0 motion-reduce:starting:translate-x-0",
+      )}
+    >
       {children}
     </div>
   );
 }
 
 function Buttons({ children }: { children: ReactNode }) {
-  return <div className="flex justify-end gap-2">{children}</div>;
+  return <div className="flex justify-center gap-2 pt-2 *:min-w-28">{children}</div>;
 }
 
 function PackagePanel({
@@ -91,24 +123,32 @@ function PackagePanel({
   // A step that does not fit the package, for example Remove after it is gone, shows the details.
   const fits = asked === "detail" || (asked === "install") === (item.version === null);
   const step = fits && model.canChange(item) ? asked : "detail";
-  const go = (next: typeof asked) =>
+  // The first step comes in with the dialog. Only a later step moves by itself.
+  const [moved, setMoved] = useState(false);
+  const go = (next: typeof asked) => {
+    setMoved(true);
     model.setPanel({ kind: "package", name: item.name, step: next });
+  };
   const back = () => go("detail");
   const detail: Panel = { kind: "package", name: item.name, step: "detail" };
 
   return (
     <>
-      <SheetHeader>
-        <div className="flex items-center gap-3">
-          <Glyph item={item} />
-          <div className="flex min-w-0 flex-col">
-            <SheetTitle>{item.label}</SheetTitle>
-            <Status item={item} />
-          </div>
+      <Header>
+        <Glyph item={item} large />
+        <div className="flex flex-col items-center">
+          <Title>{item.label}</Title>
+          <span className="break-all font-mono text-muted-foreground">{item.name}</span>
         </div>
-        {step === "detail" && <Actions model={model} item={item} go={go} />}
-      </SheetHeader>
-      <Step key={`${item.name}:${step}`}>
+        {(item.version !== null || item.error || item.incompatible) && <Status item={item} />}
+        {step === "detail" && (
+          <>
+            <p className="text-pretty text-muted-foreground">{item.description || item.summary}</p>
+            <Actions model={model} item={item} go={go} />
+          </>
+        )}
+      </Header>
+      <Step key={step} enter={moved}>
         {step === "detail" && <Detail item={item} />}
         {step === "install" && <Install model={model} item={item} back={back} detail={detail} />}
         {step === "version" && item.version !== null && (
@@ -116,8 +156,10 @@ function PackagePanel({
         )}
         {step === "remove" && (
           <>
-            <h3 className="font-medium">{m.nodes_remove_title({ name: item.label })}</h3>
-            <p className="text-pretty">{m.nodes_remove_text({ name: item.name })}</p>
+            <h3 className="text-center font-medium">
+              {m.nodes_remove_title({ name: item.label })}
+            </h3>
+            <p className="text-center text-pretty">{m.nodes_remove_text({ name: item.name })}</p>
             <Buttons>
               <Button autoFocus variant="outline" disabled={model.busy} onClick={back}>
                 {m.nodes_keep()}
@@ -133,7 +175,7 @@ function PackagePanel({
                   )
                 }
               >
-                {model.busy && <Spinner />}
+                {model.busy ? <Spinner /> : <HugeiconsIcon icon={PackageRemoveIcon} />}
                 {model.busy ? m.nodes_removing() : m.nodes_remove()}
               </Button>
             </Buttons>
@@ -160,50 +202,50 @@ function Actions({
         disabled={!item.compatible || (item.registry !== null && !item.latest)}
         onClick={() => go("install")}
       >
+        <HugeiconsIcon icon={PackageAddIcon} />
         {m.nodes_install()}
       </Button>
     );
   }
   return (
-    <div className="flex gap-2">
+    <div className="flex justify-center gap-2">
       <Button variant={hasUpdate(item) ? "default" : "outline"} onClick={() => go("version")}>
         {hasUpdate(item) ? `${m.nodes_update()} ${item.latest}` : m.nodes_version()}
       </Button>
       <Button variant="ghost" onClick={() => go("remove")}>
+        <HugeiconsIcon icon={PackageRemoveIcon} />
         {m.nodes_remove()}
       </Button>
     </div>
   );
 }
 
-/** Everything about one package: text, source, and its nodes. */
+/** The nodes of a package, then the source of the package. */
 function Detail({ item }: { item: PackageView }) {
+  const source = item.registry
+    ? `${item.verified ? m.nodes_verified() : m.nodes_community()} · ${item.registry.name}`
+    : "zerodot";
   return (
     <>
-      {item.description && <p className="text-pretty">{item.description}</p>}
-      {item.source === "env" && <p className="text-pretty">{m.nodes_set_by_env()}</p>}
-      <dl className="grid grid-cols-[6rem_1fr] gap-y-1">
-        <dt className="text-muted-foreground">{m.nodes_package()}</dt>
-        <dd className="break-all font-mono">{item.name}</dd>
-        <dt className="text-muted-foreground">{m.nodes_source()}</dt>
-        <dd title={item.registry?.url}>
-          {item.registry
-            ? `${item.verified ? m.nodes_verified() : m.nodes_community()} · ${item.registry.name}`
-            : "zerodot"}
-        </dd>
-      </dl>
+      {item.source === "env" && <p className="text-pretty text-center">{m.nodes_set_by_env()}</p>}
       {item.nodes.length > 0 && (
-        <ul className="divide-y border-y">
-          {item.nodes.map((node) => (
-            <li key={node.type} className="flex flex-col py-2">
-              <span className="font-medium">{node.label}</span>
-              {node.description && (
-                <span className="text-pretty text-muted-foreground">{node.description}</span>
-              )}
-            </li>
-          ))}
-        </ul>
+        <div className="flex flex-col gap-2">
+          <h3 className="text-center text-muted-foreground">{nodeCount(item.nodes.length)}</h3>
+          <ul className="divide-y rounded-xl border">
+            {item.nodes.map((node) => (
+              <li key={node.type} className="flex flex-col px-4 py-3">
+                <span className="font-medium">{node.label}</span>
+                {node.description && (
+                  <span className="text-pretty text-muted-foreground">{node.description}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
+      <p className="text-center text-muted-foreground" title={item.registry?.url}>
+        {m.nodes_source()}: {source}
+      </p>
     </>
   );
 }
@@ -228,11 +270,12 @@ function Install({ model, item, back, detail }: StepProps) {
     };
     return (
       <>
-        <h3 className="font-medium">{m.nodes_install_title({ name: item.label })}</h3>
-        <p className="text-pretty text-muted-foreground">
+        <h3 className="text-center font-medium">{m.nodes_install_title({ name: item.label })}</h3>
+        <p className="text-center text-pretty text-muted-foreground">
           <CommunitySource item={community} />
         </p>
         <CommunityInstallForm
+          centered
           item={community}
           busy={model.busy}
           onCancel={back}
@@ -257,8 +300,8 @@ function Install({ model, item, back, detail }: StepProps) {
   }
   return (
     <>
-      <h3 className="font-medium">{m.nodes_install_title({ name: item.label })}</h3>
-      <p className="text-pretty">
+      <h3 className="text-center font-medium">{m.nodes_install_title({ name: item.label })}</h3>
+      <p className="text-center text-pretty">
         {m.nodes_install_text({ name: latest ? `${item.name} ${latest}` : item.name })}
       </p>
       <Buttons>
@@ -271,7 +314,7 @@ function Install({ model, item, back, detail }: StepProps) {
             void model.run(() => installNodePackageFn({ data: { name: item.name } }), done, detail)
           }
         >
-          {model.busy && <Spinner />}
+          {model.busy ? <Spinner /> : <HugeiconsIcon icon={PackageAddIcon} />}
           {model.busy ? m.nodes_installing() : m.nodes_install()}
         </Button>
       </Buttons>
@@ -309,17 +352,19 @@ function Version({ model, item, installed, back, detail }: StepProps & { install
         : m.nodes_downgrade();
   return (
     <>
-      <h3 className="font-medium">{m.nodes_version_title({ name: item.label })}</h3>
-      <p className="text-pretty">{m.nodes_version_text()}</p>
+      <h3 className="text-center font-medium">{m.nodes_version_title({ name: item.label })}</h3>
+      <p className="text-center text-pretty">{m.nodes_version_text()}</p>
       {versions === null ? (
-        <p className="flex items-center gap-2 text-muted-foreground">
+        <p className="flex items-center justify-center gap-2 text-muted-foreground">
           <Spinner />
           {m.nodes_versions_loading()}
         </p>
       ) : versions.every((version) => version === installed) ? (
-        <p className="text-muted-foreground">{m.nodes_versions_none({ version: installed })}</p>
+        <p className="text-center text-muted-foreground">
+          {m.nodes_versions_none({ version: installed })}
+        </p>
       ) : (
-        <div className="flex items-center gap-3">
+        <div className="flex items-center justify-center gap-3">
           <span className="tabular-nums text-muted-foreground">{installed}</span>
           <span aria-hidden="true">→</span>
           <Select
@@ -386,11 +431,11 @@ function AddRegistry({ model }: { model: NodesPageModel }) {
   const ready = accepted && url.trim().startsWith("https://");
   return (
     <>
-      <SheetHeader>
-        <SheetTitle>{m.nodes_add_registry()}</SheetTitle>
-      </SheetHeader>
+      <Header>
+        <Title>{m.nodes_add_registry()}</Title>
+      </Header>
       <Step>
-        <p className="text-pretty text-muted-foreground">{m.nodes_registry_help()}</p>
+        <p className="text-center text-pretty text-muted-foreground">{m.nodes_registry_help()}</p>
         <form
           className="flex flex-col gap-4"
           onSubmit={(event) => {
@@ -421,12 +466,7 @@ function AddRegistry({ model }: { model: NodesPageModel }) {
             {m.nodes_registry_trust()}
           </AcceptRisk>
           <Buttons>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={model.busy}
-              onClick={() => model.setPanel(null)}
-            >
+            <Button type="button" variant="outline" disabled={model.busy} onClick={model.close}>
               {m.common_cancel()}
             </Button>
             <Button type="submit" variant="destructive" disabled={model.busy || !ready}>
@@ -449,19 +489,14 @@ function RemoveRegistry({
 }) {
   return (
     <>
-      <SheetHeader>
-        <SheetTitle>{m.nodes_remove_title({ name: registry.name })}</SheetTitle>
-      </SheetHeader>
+      <Header>
+        <Title>{m.nodes_remove_title({ name: registry.name })}</Title>
+      </Header>
       <Step>
-        <p className="break-all font-mono text-muted-foreground">{registry.url}</p>
-        <p className="text-pretty">{m.nodes_registry_removed_text()}</p>
+        <p className="break-all text-center font-mono text-muted-foreground">{registry.url}</p>
+        <p className="text-center text-pretty">{m.nodes_registry_removed_text()}</p>
         <Buttons>
-          <Button
-            autoFocus
-            variant="outline"
-            disabled={model.busy}
-            onClick={() => model.setPanel(null)}
-          >
+          <Button autoFocus variant="outline" disabled={model.busy} onClick={model.close}>
             {m.nodes_keep()}
           </Button>
           <Button

@@ -5,12 +5,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { m } from "../../lib/i18n";
 import { getNodePackagesFn, refreshNodePackagesFn } from "../../server/fns";
 import { errorText, isNewer, refreshServerCatalog } from "../node-packages";
+import { morph } from "./morph";
 
 export type Overview = Awaited<ReturnType<typeof getNodePackagesFn>>;
 export type PackageView = Overview["packages"][number];
 export type RegistryView = Overview["registries"][number];
 
-/** What the side sheet shows. The page has no other surface for details or questions. */
+/** What the dialog shows. The page has no other surface for details or questions. */
 export type Panel =
   | { kind: "package"; name: string; step: "detail" | "install" | "version" | "remove" }
   | { kind: "add-registry" }
@@ -33,6 +34,8 @@ const matches = (item: PackageView, query: string): boolean =>
 export function useNodesPage(install?: string) {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [panel, setPanel] = useState<Panel | null>(null);
+  /** True while the open dialog came from a card, so it moves as that card and not by itself. */
+  const [morphed, setMorphed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -83,7 +86,7 @@ export function useNodesPage(install?: string) {
     }
   }
 
-  /** Runs one change. On success the sheet goes to `next`. On an error it stays where it is. */
+  /** Runs one change. On success the dialog goes to `next`. On an error it stays where it is. */
   async function run(work: () => Promise<unknown>, done: string, next: Panel | null) {
     setBusy(true);
     try {
@@ -96,6 +99,33 @@ export function useNodesPage(install?: string) {
       toast.error(errorText(error));
     } finally {
       setBusy(false);
+    }
+  }
+
+  /** Opens a package from its card. The dialog grows from the card when the browser can do it. */
+  function openCard(name: string, step: "detail" | "install") {
+    const next: Panel = { kind: "package", name, step };
+    const moved = morph(name, "dialog", () => {
+      setMorphed(true);
+      setPanel(next);
+    });
+    if (!moved) {
+      setMorphed(false);
+      setPanel(next);
+    }
+  }
+
+  /** Closes the dialog. A package goes back into its card. */
+  function close() {
+    const moved =
+      panel?.kind === "package" &&
+      morph(panel.name, "card", () => {
+        setMorphed(true);
+        setPanel(null);
+      });
+    if (!moved) {
+      setMorphed(false);
+      setPanel(null);
     }
   }
 
@@ -154,6 +184,9 @@ export function useNodesPage(install?: string) {
     refreshing,
     panel,
     setPanel,
+    morphed,
+    openCard,
+    close,
     busy,
     run,
     canChange,
