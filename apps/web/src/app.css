@@ -22,7 +22,8 @@ html:has(.system-page) {
 /* The Nodes page: a card grows into its dialog, and goes back. See nodes-page/morph.ts. */
 ::view-transition-group(node-card) {
   overflow: clip;
-  border-radius: 1.5rem;
+  /* The same corners as the card and the dialog. */
+  border-radius: var(--radius-3xl);
   animation-duration: 320ms;
   animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
 }
@@ -49,7 +50,7 @@ html[data-morph="card"]::view-transition-group(node-card) {
 
 /* The page behind the dialog of the Nodes page, or behind its bottom sheet, goes out of focus. */
 body:has([data-blur-backdrop]) :is([data-slot="dialog-overlay"], [data-slot="drawer-overlay"]) {
-  backdrop-filter: blur(8px);
+  backdrop-filter: blur(2px);
 }
 
 /* Children of a .reveal parent rise in one after the other when the page opens. */

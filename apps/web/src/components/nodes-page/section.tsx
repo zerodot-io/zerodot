@@ -86,13 +86,13 @@ function Card({ model, item }: { model: NodesPageModel; item: PackageView }) {
   return (
     <li
       data-package={item.name}
-      className="relative flex flex-col gap-4 bg-background rounded-xl border p-4 transition-[border-color,scale] duration-150 ease-out hover:border-foreground/25 has-[>button:active]:scale-[0.98]"
+      className="relative flex flex-col gap-4 bg-background rounded-3xl border p-5 transition-[border-color,scale] duration-150 ease-out hover:border-foreground/25 has-[>button:active]:scale-[0.98]"
     >
       <button
         type="button"
         aria-label={item.label}
         onClick={() => open("detail")}
-        className="absolute inset-0 rounded-xl focus-visible:outline-2 focus-visible:outline-ring"
+        className="absolute inset-0 rounded-3xl focus-visible:outline-2 focus-visible:outline-ring"
       />
       <div className="flex items-center gap-3">
         <Glyph item={item} />
@@ -147,7 +147,7 @@ export function NodePackagesSection({ install }: { install?: string }) {
         className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
       >
         {[0, 1, 2, 3, 4, 5].map((i) => (
-          <Skeleton key={i} className="h-44 w-full rounded-xl" />
+          <Skeleton key={i} className="h-44 w-full rounded-3xl" />
         ))}
       </div>
     );
