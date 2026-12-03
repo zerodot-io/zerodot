@@ -1127,7 +1127,6 @@
   "nodes_count_one": "1 nodo",
   "nodes_count": "{count} nodos",
   "nodes_package": "Paquete",
-  "nodes_source": "Origen",
   "nodes_set_by_env": "ZERODOT_NODE_PACKAGES define este paquete. Cámbialo o elimínalo allí.",
   "nodes_install_title": "¿Instalar {name}?",
   "nodes_install_text": "Esto añade los nodos de {name} a todos los proyectos. El código del paquete se ejecuta en el servidor con los mismos permisos que zerodot. Instala solo paquetes de confianza.",

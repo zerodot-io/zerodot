@@ -1127,7 +1127,6 @@
   "nodes_count_one": "1 Knoten",
   "nodes_count": "{count} Knoten",
   "nodes_package": "Paket",
-  "nodes_source": "Quelle",
   "nodes_set_by_env": "ZERODOT_NODE_PACKAGES legt dieses Paket fest. Ändern oder entfernen Sie es dort.",
   "nodes_install_title": "{name} installieren?",
   "nodes_install_text": "Dies fügt die Knoten von {name} zu jedem Projekt hinzu. Der Paketcode läuft auf dem Server mit denselben Rechten wie zerodot. Installieren Sie nur Pakete, denen Sie vertrauen.",

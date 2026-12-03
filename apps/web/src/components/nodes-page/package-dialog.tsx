@@ -220,11 +220,8 @@ function Actions({
   );
 }
 
-/** The nodes of a package, then the source of the package. */
+/** The nodes of a package. A community package also shows the registry that it comes from. */
 function Detail({ item }: { item: PackageView }) {
-  const source = item.registry
-    ? `${item.verified ? m.nodes_verified() : m.nodes_community()} · ${item.registry.name}`
-    : "zerodot";
   return (
     <>
       {item.source === "env" && <p className="text-pretty text-center">{m.nodes_set_by_env()}</p>}
@@ -243,9 +240,11 @@ function Detail({ item }: { item: PackageView }) {
           </ul>
         </div>
       )}
-      <p className="text-center text-muted-foreground" title={item.registry?.url}>
-        {m.nodes_source()}: {source}
-      </p>
+      {item.registry && (
+        <p className="text-center text-muted-foreground" title={item.registry.url}>
+          {item.verified ? m.nodes_verified() : m.nodes_community()} · {item.registry.name}
+        </p>
+      )}
     </>
   );
 }

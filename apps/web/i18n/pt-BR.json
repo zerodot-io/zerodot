@@ -1127,7 +1127,6 @@
   "nodes_count_one": "1 nó",
   "nodes_count": "{count} nós",
   "nodes_package": "Pacote",
-  "nodes_source": "Origem",
   "nodes_set_by_env": "ZERODOT_NODE_PACKAGES define este pacote. Altere ou remova o pacote lá.",
   "nodes_install_title": "Instalar {name}?",
   "nodes_install_text": "Isto adiciona os nós de {name} a todos os projetos. O código do pacote roda no servidor com os mesmos direitos do zerodot. Instale somente pacotes em que você confia.",

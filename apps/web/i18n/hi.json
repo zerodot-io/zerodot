@@ -1127,7 +1127,6 @@
   "nodes_count_one": "1 नोड",
   "nodes_count": "{count} नोड",
   "nodes_package": "पैकेज",
-  "nodes_source": "स्रोत",
   "nodes_set_by_env": "ZERODOT_NODE_PACKAGES यह पैकेज सेट करता है। इसे वहीं बदलें या हटाएँ।",
   "nodes_install_title": "{name} इंस्टॉल करें?",
   "nodes_install_text": "यह {name} के नोड हर प्रोजेक्ट में जोड़ता है। पैकेज का कोड सर्वर पर zerodot के समान अधिकारों से चलता है। केवल भरोसेमंद पैकेज इंस्टॉल करें।",

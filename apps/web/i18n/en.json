@@ -1129,7 +1129,6 @@
   "nodes_count_one": "1 node",
   "nodes_count": "{count} nodes",
   "nodes_package": "Package",
-  "nodes_source": "Source",
   "nodes_set_by_env": "ZERODOT_NODE_PACKAGES sets this package. Change or remove it there.",
   "nodes_install_title": "Install {name}?",
   "nodes_install_text": "This adds the nodes of {name} to every project. The package code runs on the server with the same rights as zerodot. Install only packages that you trust.",
