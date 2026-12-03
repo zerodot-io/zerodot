@@ -27,7 +27,7 @@ import {
 } from "@zerodot/ui";
 import { type FormEvent, useEffect, useState } from "react";
 import { formatAge } from "../lib/admin-format";
-import { m } from "../lib/i18n";
+import { m, msg } from "../lib/i18n";
 import {
   createWorkflowShareFn,
   deleteWorkflowShareFn,
@@ -39,8 +39,8 @@ type Share = Awaited<ReturnType<typeof createWorkflowShareFn>>;
 type Access = "anyone" | "password";
 
 const ACCESS = [
-  { value: "anyone", label: "share_anyone_with_link" },
-  { value: "password", label: "share_password_protected" },
+  { value: "anyone", labelKey: "share_anyone_with_link" },
+  { value: "password", labelKey: "share_password_protected" },
 ] as const;
 
 const MIN_PASSWORD = 8;
@@ -232,7 +232,7 @@ export function ShareDialog({
             <FieldLabel htmlFor="share-access">{m.share_access()}</FieldLabel>
             <Select
               value={access}
-              items={ACCESS.map((a) => ({ value: a.value, label: a.label }))}
+              items={ACCESS.map((a) => ({ value: a.value, label: msg(a.labelKey) }))}
               onValueChange={(value) => {
                 if (!value) return;
                 setAccess(value as Access);
@@ -245,7 +245,7 @@ export function ShareDialog({
               <SelectContent>
                 {ACCESS.map((a) => (
                   <SelectItem key={a.value} value={a.value}>
-                    {a.label}
+                    {msg(a.labelKey)}
                   </SelectItem>
                 ))}
               </SelectContent>
