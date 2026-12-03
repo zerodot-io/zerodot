@@ -1147,5 +1147,6 @@
   "nodes_registry_count": "{count} தொகுப்புகள்",
   "nodes_installed_done": "{name} நிறுவப்பட்டது",
   "nodes_removed_done": "{name} அகற்றப்பட்டது",
-  "nodes_version_done": "{name} இப்போது {version}"
+  "nodes_version_done": "{name} இப்போது {version}",
+  "nodes_change_or_downgrade": "பதிப்பை மாற்றவும் அல்லது தரமிறக்கவும்"
 }

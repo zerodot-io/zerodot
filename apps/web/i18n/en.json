@@ -1149,5 +1149,6 @@
   "nodes_registry_count": "{count} packages",
   "nodes_installed_done": "{name} installed",
   "nodes_removed_done": "{name} removed",
-  "nodes_version_done": "{name} is now {version}"
+  "nodes_version_done": "{name} is now {version}",
+  "nodes_change_or_downgrade": "Change version or downgrade"
 }

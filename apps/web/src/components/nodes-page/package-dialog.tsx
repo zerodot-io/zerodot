@@ -208,9 +208,9 @@ function Actions({
     );
   }
   return (
-    <div className="flex justify-center gap-2">
+    <div className="flex flex-wrap justify-center gap-2">
       <Button variant={hasUpdate(item) ? "default" : "outline"} onClick={() => go("version")}>
-        {hasUpdate(item) ? `${m.nodes_update()} ${item.latest}` : m.nodes_version()}
+        {hasUpdate(item) ? `${m.nodes_update()} ${item.latest}` : m.nodes_change_or_downgrade()}
       </Button>
       <Button variant="ghost" onClick={() => go("remove")}>
         <HugeiconsIcon icon={PackageRemoveIcon} />
