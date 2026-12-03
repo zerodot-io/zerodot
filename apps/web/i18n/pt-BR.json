@@ -1148,5 +1148,5 @@
   "nodes_installed_done": "{name} instalado",
   "nodes_removed_done": "{name} removido",
   "nodes_version_done": "{name} agora está na versão {version}",
-  "nodes_change_or_downgrade": "Mudar ou voltar a versão"
+  "nodes_change_version": "Mudar versão"
 }

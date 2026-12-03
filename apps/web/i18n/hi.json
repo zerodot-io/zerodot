@@ -1148,5 +1148,5 @@
   "nodes_installed_done": "{name} इंस्टॉल हुआ",
   "nodes_removed_done": "{name} हटाया गया",
   "nodes_version_done": "{name} अब {version} पर है",
-  "nodes_change_or_downgrade": "वर्शन बदलें या डाउनग्रेड करें"
+  "nodes_change_version": "वर्शन बदलें"
 }
