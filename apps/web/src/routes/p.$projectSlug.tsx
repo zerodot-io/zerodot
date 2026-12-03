@@ -503,15 +503,27 @@ function ProjectLayout() {
           </div>
         </DrawerContent>
       </Drawer>
-      <button
-        type="button"
-        aria-label={m.nav_show_sidebar()}
+      {/* The small form of the rail. The logo stays on screen while the rail is hidden. */}
+      <div
         inert={!hidden}
-        onClick={() => setHidden(false)}
-        className={`fixed top-1/2 left-3 z-20 flex size-9 -translate-y-1/2 max-md:hidden items-center justify-center rounded-xl border bg-card text-muted-foreground shadow-md hover:text-foreground motion-reduce:transition-none ${animate ? "transition-opacity duration-150 ease-out" : ""} ${hidden ? "opacity-100" : "opacity-0"}`}
+        className={`fixed top-1/2 left-3 z-20 flex -translate-y-1/2 flex-col items-center gap-1 rounded-xl border bg-card p-1.5 shadow-md max-md:hidden motion-reduce:transition-none ${animate ? "transition-opacity duration-150 ease-out" : ""} ${hidden ? "opacity-100" : "pointer-events-none opacity-0"}`}
       >
-        <HugeiconsIcon icon={SidebarLeftIcon} className="size-4" />
-      </button>
+        <Tooltip label={m.nav_about()} side="right">
+          <button
+            type="button"
+            aria-label={m.nav_about()}
+            onClick={() => setAbout(true)}
+            className="flex size-9 cursor-pointer items-center justify-center border-b pb-0.5 text-xs"
+          >
+            <LogoMark />
+          </button>
+        </Tooltip>
+        <Tooltip label={m.nav_show_sidebar()} side="right">
+          <button type="button" onClick={() => setHidden(false)} className={railButton}>
+            <HugeiconsIcon icon={SidebarLeftIcon} className="size-4" />
+          </button>
+        </Tooltip>
+      </div>
       <div
         inert={hidden}
         className={`fixed top-1/2 left-3 z-20 flex max-h-[calc(100dvh-15rem)] -translate-y-1/2 items-stretch max-md:hidden rounded-xl border bg-card shadow-md motion-reduce:transition-none ${animate ? "transition-[translate,opacity] duration-150 ease-out" : ""} ${hidden ? "pointer-events-none -translate-x-2 opacity-0" : ""}`}
