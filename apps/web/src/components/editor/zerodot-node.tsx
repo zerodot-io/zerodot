@@ -94,6 +94,10 @@ function actionSummary(action: { config: Record<string, unknown> } | undefined) 
   return values.length > 0 ? values.join(": ") : undefined;
 }
 
+/** One button of the node actions. A touch screen needs a larger target with its own ground. */
+const TOOLBAR_BUTTON =
+  "grid size-5 place-items-center rounded text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground [@media(hover:none)]:size-9 [@media(hover:none)]:rounded-lg [@media(hover:none)]:border [@media(hover:none)]:bg-card [&_svg]:[@media(hover:none)]:size-4";
+
 function ToolbarButton({
   label,
   onClick,
@@ -109,7 +113,7 @@ function ToolbarButton({
       aria-label={label}
       title={label}
       onClick={onClick}
-      className="grid size-5 place-items-center rounded text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+      className={TOOLBAR_BUTTON}
     >
       {children}
     </button>
@@ -215,7 +219,15 @@ function ZerodotNodeView({ id, data, selected }: NodeProps<ZerodotFlowNode>) {
     <div className="group relative">
       {!readOnly && (
         // The padding keeps the hover while the pointer moves from the node to the buttons.
-        <div className="nodrag nopan absolute bottom-full left-1/2 flex -translate-x-1/2 gap-1 pb-2 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100">
+        // A touch screen has no hover. There a tap selects the node, and that shows the actions.
+        <div
+          className={cn(
+            "nodrag nopan absolute bottom-full left-1/2 flex -translate-x-1/2 gap-1 pb-2 opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100",
+            selected
+              ? "[@media(hover:none)]:opacity-100"
+              : "[@media(hover:none)]:pointer-events-none",
+          )}
+        >
           <ToolbarButton label={m.editor_execute_step()} onClick={() => executeNode?.(id)}>
             <HugeiconsIcon icon={PlayIcon} className="size-3" />
           </ToolbarButton>
@@ -233,7 +245,7 @@ function ZerodotNodeView({ id, data, selected }: NodeProps<ZerodotFlowNode>) {
               onBlur={() => setConfirmDelete(false)}
               // biome-ignore lint/a11y/noAutofocus: the click that opened the confirm moves focus here.
               autoFocus
-              className="h-5 rounded bg-destructive px-1.5 text-2xs font-medium text-white"
+              className="h-5 rounded bg-destructive px-1.5 text-2xs font-medium text-white [@media(hover:none)]:h-9 [@media(hover:none)]:rounded-lg [@media(hover:none)]:px-3"
             >
               Delete?
             </button>
@@ -246,7 +258,7 @@ function ZerodotNodeView({ id, data, selected }: NodeProps<ZerodotFlowNode>) {
             <DropdownMenuTrigger
               aria-label={m.editor_more()}
               title={m.editor_more()}
-              className="grid size-5 place-items-center rounded text-muted-foreground transition-colors duration-150 hover:bg-muted hover:text-foreground"
+              className={TOOLBAR_BUTTON}
             >
               <HugeiconsIcon icon={MoreHorizontalIcon} className="size-3" />
             </DropdownMenuTrigger>
