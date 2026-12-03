@@ -43,7 +43,10 @@ function RootDocument() {
           }}
         >
           <TooltipProvider>
-            <Outlet />
+            {/* A bottom sheet pushes this page back. See the Drawer of @zerodot/ui. */}
+            <div data-vaul-drawer-wrapper className="min-h-svh bg-background">
+              <Outlet />
+            </div>
           </TooltipProvider>
           <Toaster />
         </UiLabelsProvider>

@@ -22,6 +22,18 @@ function usePortalContainer() {
   return React.useContext(PortalContainerContext) ?? undefined;
 }
 
+/**
+ * An open sheet pushes the page back on a black ground, see the CSS of the app. The push
+ * starts at the top of the page, so a scrolled page needs its scroll position.
+ */
+function usePageScroll(open: boolean) {
+  React.useLayoutEffect(() => {
+    if (!open) return;
+    const page = document.querySelector<HTMLElement>("[data-vaul-drawer-wrapper]");
+    page?.style.setProperty("--page-scroll", `${window.scrollY}px`);
+  }, [open]);
+}
+
 function Drawer({ ...props }: React.ComponentProps<typeof DrawerPrimitive.Root>) {
   // Not vaul NestedRoot: it steps the parent back only when its own trigger opens it.
   const stepBack = React.useContext(NestContext);
@@ -31,6 +43,7 @@ function Drawer({ ...props }: React.ComponentProps<typeof DrawerPrimitive.Root>)
     stepBack(true);
     return () => stepBack(false);
   }, [stepBack, open]);
+  usePageScroll(open && !stepBack);
   return (
     <InDrawerContext.Provider value={true}>
       <DrawerPrimitive.Root data-slot="drawer" {...props} />

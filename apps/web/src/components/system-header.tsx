@@ -38,10 +38,14 @@ export function SystemPage({
   children: React.ReactNode;
 }) {
   return (
-    <main className="system-page reveal mx-auto flex w-full max-w-5xl flex-col gap-8 p-6">
-      <SystemHeader homeSlug={homeSlug}>{status}</SystemHeader>
-      {children}
-    </main>
+    // The page scrolls in this box, not in the window. So its scrollbar has a fixed place under a
+    // dialog, and the content does not move between tabs or when a dialog locks the window.
+    <div className="h-svh overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+      <main className="reveal mx-auto flex w-full max-w-5xl flex-col gap-8 p-6">
+        <SystemHeader homeSlug={homeSlug}>{status}</SystemHeader>
+        {children}
+      </main>
+    </div>
   );
 }
 

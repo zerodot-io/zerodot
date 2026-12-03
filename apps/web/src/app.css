@@ -14,13 +14,38 @@ body {
   @apply bg-background text-foreground text-sm antialiased;
 }
 
-/* System pages differ in height. They center on the full window, with or without a scrollbar,
-   so the content does not move between tabs. A reserved gutter would stay clear above a dialog. */
-@media (min-width: 1100px) {
-  .system-page {
-    position: relative;
-    /* 100% is the width without the scrollbar, so this is half of the scrollbar. */
-    left: calc((100vw - 100%) / 2);
+/* An open bottom sheet pushes the page back on a black ground. The rules follow the sheet that
+   is on screen, so each sheet does it, and one that closes cannot undo the push of another.
+   The push is at the window, also on a scrolled page. */
+body:has([data-vaul-drawer-wrapper]) {
+  /* The ground stays black until the page is back. */
+  transition: background-color 0s linear 0.5s;
+}
+
+[data-vaul-drawer-wrapper] {
+  transition:
+    scale 0.5s cubic-bezier(0.32, 0.72, 0, 1),
+    translate 0.5s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+html:has([data-slot="drawer-content"][data-state="open"]),
+body:has([data-slot="drawer-content"][data-state="open"]) {
+  background-color: black;
+  transition-delay: 0s;
+}
+
+body:has([data-slot="drawer-content"][data-state="open"]) [data-vaul-drawer-wrapper] {
+  transform-origin: 50% var(--page-scroll, 0px);
+  scale: 0.93;
+  translate: 0 calc(env(safe-area-inset-top) + 14px);
+  clip-path: inset(
+    var(--page-scroll, 0px) 0 calc(100% - var(--page-scroll, 0px) - 100svh) 0 round 12px
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-vaul-drawer-wrapper] {
+    transition: none;
   }
 }
 

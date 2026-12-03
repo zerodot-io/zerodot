@@ -1585,7 +1585,7 @@ export function BuildWithAiPanel({
     if (!mobileOpen) return null;
     return (
       <Drawer open onOpenChange={(next) => !next && onClose()}>
-        <DrawerContent className="flex h-[82svh] flex-col overflow-hidden">
+        <DrawerContent showCloseButton={false} className="flex h-[82svh] flex-col overflow-hidden">
           <DrawerTitle className="sr-only">{m.buildai_title()}</DrawerTitle>
           {body}
         </DrawerContent>
