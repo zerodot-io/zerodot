@@ -183,6 +183,7 @@ function buildSystemPrompt(workflowId?: string): string {
     "",
     "# Documentation",
     "- The zerodot documentation is at https://zerodot.io/docs. Share this link when the user asks for docs or wants to learn more about a zerodot feature. Do not make up deeper documentation URLs.",
+    "- For pricing or to get a commercial license, share https://zerodot.io/pricing/.",
     "",
     AUTHORING_GUIDE,
   ];
