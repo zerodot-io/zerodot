@@ -17,8 +17,9 @@ When a worker starts, it removes the old schedulers from `zerodot-runs`. They no
 
 - `GET /healthz` on web (3000), API (3003), worker (3001), and sandbox (3002) says that the process runs. Use it as the liveness probe.
 - `GET /readyz` on web, API, and worker answers 200 only when Postgres and Valkey answer within 2 seconds, else 503. Use it as the readiness probe.
-- After a stop signal `/readyz` answers 503. Web and API then wait `ZERODOT_DRAIN_DELAY_MS` (default 0) before they close the server. The API lets open `wait=true` requests finish.
-- The worker takes no new jobs after a stop signal. It waits `ZERODOT_SHUTDOWN_GRACE_MS` (default 30000) for the runs in progress, then interrupts them and puts them back in the queue. Docker and Kubernetes must wait longer than that before they kill the process.
+- After a stop signal `/readyz` answers 503. Web and API then wait `ZERODOT_DRAIN_DELAY_MS` (default 0) and take no new connections. Open requests, such as `wait=true` calls, get `ZERODOT_WEBHOOK_SYNC_TIMEOUT_MS` (default 30000) plus 5 seconds to finish. Then the connections that stay open are cut.
+- The worker takes no new jobs after a stop signal. It waits `ZERODOT_SHUTDOWN_GRACE_MS` (default 30000) for the runs in progress, then interrupts them and puts them back in the queue. A sub-workflow that its parent waits for ends as cancelled, and the parent starts a new one.
+- Docker and Kubernetes must wait longer than these times before they kill the process. `docker-compose.yml` has `stop_grace_period` 45s for web and API and 60s for the worker. If you raise one of the times, raise the period in `docker-compose.override.yml`. A native install uses the systemd default of 90 seconds (`TimeoutStopSec`).
 - Migrations run before the API and the worker listen. Give a start probe enough time for a long migration.
 
 ### Fair share between projects

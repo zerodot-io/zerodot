@@ -24,6 +24,8 @@ services:
     logging: *logging
     build: { context: . }
     command: [web]
+    # The drain delay, then the requests in progress (at most 35 s).
+    stop_grace_period: 45s
     environment:
       DATABASE_URL: postgres://zerodot:${ZERODOT_DB_PASSWORD:-zerodot}@postgres:5432/zerodot
       VALKEY_URL: redis://:${ZERODOT_VALKEY_PASSWORD:-}@valkey:6379
@@ -71,6 +73,8 @@ services:
     logging: *logging
     build: { context: . }
     command: [api]
+    # The drain delay, then the requests that wait for a run (at most 35 s).
+    stop_grace_period: 45s
     environment:
       DATABASE_URL: postgres://zerodot:${ZERODOT_DB_PASSWORD:-zerodot}@postgres:5432/zerodot
       VALKEY_URL: redis://:${ZERODOT_VALKEY_PASSWORD:-}@valkey:6379
@@ -120,6 +124,8 @@ services:
     logging: *logging
     build: { context: . }
     command: [worker]
+    # Longer than ZERODOT_SHUTDOWN_GRACE_MS (30 s). Then the interrupted runs go back to the queue.
+    stop_grace_period: 60s
     # More replicas = more runs at once. Each one takes ZERODOT_WORKER_CONCURRENCY runs from the
     # queue in Valkey. Or run:
     #   docker compose up -d --scale worker=3

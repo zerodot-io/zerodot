@@ -5,6 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import viteReact from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
+import { drainOnClose } from "./drain-plugin";
 
 // The .env file sits in the repo root. The server code reads process.env, so load it here.
 Object.assign(process.env, loadEnv("development", "../..", ""));
@@ -85,21 +86,6 @@ const previewHosts = [
     return [];
   }
 });
-
-// `vite preview` closes its server on SIGTERM. Before that, `/readyz` answers 503 for the drain
-// delay, so a load balancer stops sending requests.
-const drainOnClose: Plugin = {
-  name: "zerodot:drain",
-  configurePreviewServer(server) {
-    const close = server.close.bind(server);
-    server.close = async () => {
-      Object.assign(globalThis, { zerodotDraining: true });
-      const delay = Number(process.env.ZERODOT_DRAIN_DELAY_MS) || 0;
-      await new Promise((resolve) => setTimeout(resolve, Math.max(0, delay)));
-      await close();
-    };
-  },
-};
 
 export default defineConfig({
   define: {
