@@ -32,6 +32,45 @@ A job that finds no free slot waits 1 to 3 seconds in the queue and tries again.
 
 `ZERODOT_MAX_LISTEN_TRIGGERS` (default 100) is the most listen triggers (for example IMAP) that one worker keeps open. Workers try the triggers in random order, so the triggers spread over the workers. Add workers when the cap is reached. The log shows `listen.cap_reached`.
 
+### Worker pools
+
+A pool is a separate run queue with its own workers. Use it to keep heavy or important workflows apart from the rest.
+
+1. Give web, API, and all workers the same routes. A workflow route wins over a project route. Runs with no route go to the pool `default`.
+
+   ```
+   ZERODOT_POOLS={"reports":{"projects":["<project id>"],"workflows":["<workflow id>"]}}
+   ```
+
+   The workflow id is in the address of the editor. A pool name has 1 to 32 lower case letters, digits, or `-`.
+
+2. Give each worker the pools it serves, comma separated, in `ZERODOT_WORKER_POOLS`. The default is `default`. A worker has `ZERODOT_WORKER_CONCURRENCY` slots for each pool.
+
+With Docker Compose, put this in `.env`:
+
+```
+ZERODOT_POOLS='{"reports":{"workflows":["<workflow id>"]}}'
+```
+
+and this in `docker-compose.override.yml`:
+
+```yaml
+services:
+  worker-reports:
+    extends: { file: docker-compose.yml, service: worker }
+    environment:
+      ZERODOT_WORKER_POOLS: reports
+```
+
+Then run `docker compose up -d`.
+
+- Runs of a pool with no worker stay `queued` until a worker of that pool starts. The sweep job logs `pool.unserved`. They do not move to another pool.
+- Before you remove a pool or change its routes, wait until its queue has no waiting and no delayed jobs. The sweep job looks only at the configured pools.
+- Every worker also runs cron, poll, and listen triggers, whatever its pools.
+- Fair share caps count over all pools. A sub-workflow that a node waits for runs inside the parent run, in the pool of the parent.
+- `/metrics` has the pool queues as `queue="runs-<pool>"`. `GET /queue` has them as `pools.<name>.backlog`.
+- The System page shows the default queue only.
+
 ### PgBouncer
 
 Many workers need many Postgres connections. PgBouncer in transaction mode lets them share a small number of server connections. With the bundled Postgres:

@@ -86,6 +86,21 @@ A removed worker has `worker.shutdownGraceMs` to end its runs. A run that does n
 
 Keep an eye on Postgres connections: `maxReplicas` x (`worker.concurrency` + 10).
 
+## Worker pools
+
+`worker.pools` makes one Deployment for each pool and sets `ZERODOT_POOLS`. Read [Worker pools](reference/scaling.md#worker-pools) first.
+
+```yaml
+worker:
+  pools:
+    - name: reports
+      replicas: 2
+      workflows: ["<workflow id>"]
+      keda: { enabled: true, maxReplicas: 5 }
+```
+
+Before you remove a pool, wait until its queue is empty.
+
 ## Upgrades
 
 Change `image.tag` and run `helm upgrade`. During the rollout, old pods run against the new database schema for a short time. Back up the database first. Do not set `ZERODOT_APP_VERSION`.

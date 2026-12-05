@@ -57,6 +57,7 @@ services:
       ZERODOT_UNVERIFIED_NODES: ${ZERODOT_UNVERIFIED_NODES:-true}
       ZERODOT_VERIFIED_NODES_URL: ${ZERODOT_VERIFIED_NODES_URL:-}
       ZERODOT_NODE_CATALOG_URL: ${ZERODOT_NODE_CATALOG_URL:-}
+      ZERODOT_POOLS: ${ZERODOT_POOLS:-}
     # Set ZERODOT_BLOB_DIR=/blobs to keep files and large outputs on disk. web, api and worker share it.
     volumes: [blob-data:/blobs, node-packages:/nodes]
     depends_on:
@@ -106,6 +107,7 @@ services:
       ZERODOT_UNVERIFIED_NODES: ${ZERODOT_UNVERIFIED_NODES:-true}
       ZERODOT_VERIFIED_NODES_URL: ${ZERODOT_VERIFIED_NODES_URL:-}
       ZERODOT_NODE_CATALOG_URL: ${ZERODOT_NODE_CATALOG_URL:-}
+      ZERODOT_POOLS: ${ZERODOT_POOLS:-}
     # Set ZERODOT_BLOB_DIR=/blobs to keep files and large outputs on disk. web, api and worker share it.
     volumes: [blob-data:/blobs, node-packages:/nodes]
     depends_on:
@@ -153,7 +155,9 @@ services:
       ZERODOT_UNVERIFIED_NODES: ${ZERODOT_UNVERIFIED_NODES:-true}
       ZERODOT_VERIFIED_NODES_URL: ${ZERODOT_VERIFIED_NODES_URL:-}
       ZERODOT_NODE_CATALOG_URL: ${ZERODOT_NODE_CATALOG_URL:-}
+      ZERODOT_POOLS: ${ZERODOT_POOLS:-}
       ZERODOT_DB_POOL_MAX: ${ZERODOT_DB_POOL_MAX:-}
+      ZERODOT_WORKER_POOLS: ${ZERODOT_WORKER_POOLS:-default}
       ZERODOT_WORKER_CONCURRENCY: ${ZERODOT_WORKER_CONCURRENCY:-20}
       ZERODOT_SYSTEM_CONCURRENCY: ${ZERODOT_SYSTEM_CONCURRENCY:-5}
       ZERODOT_ORG_MAX_CONCURRENT_RUNS: ${ZERODOT_ORG_MAX_CONCURRENT_RUNS:-0}

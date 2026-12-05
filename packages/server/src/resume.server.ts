@@ -37,7 +37,7 @@ export async function handleResume(
   nodeId: string,
 ): Promise<Response> {
   const url = new URL(request.url);
-  const { db, secretKey, queue, config } = await getServices();
+  const { db, secretKey, runQueues, config } = await getServices();
   if (
     !UUID.test(runId) ||
     !verifyResumeSignature(secretKey, runId, nodeId, url.searchParams.get("sig") ?? "")
@@ -56,7 +56,7 @@ export async function handleResume(
   const graph = graphSchema.safeParse(version?.graph ?? record?.graphSnapshot);
   const node = graph.success ? graph.data.nodes.find((n) => n.id === nodeId) : undefined;
   const definition = node ? registry.get(node.type) : undefined;
-  if (!node || !definition) return page("This request is not known.", 404);
+  if (!record || !node || !definition) return page("This request is not known.", 404);
   const form = definition.waitForm?.(node.config) ?? null;
   const callback = definition.waitsForCallback?.(node.config) === true;
 
@@ -89,7 +89,12 @@ export async function handleResume(
     }
     return page("This request was answered, or it has expired.", 410);
   }
-  await enqueueResume(queue, { runId, organizationId, delayMs: 0 });
+  await enqueueResume(runQueues, {
+    runId,
+    organizationId,
+    workflowId: record.workflowId,
+    delayMs: 0,
+  });
   if (callback) return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
   return page("Thank you. Your answer is saved.", 200);
 }

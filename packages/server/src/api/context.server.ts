@@ -42,6 +42,7 @@ export type ApiServices = {
   enqueue(input: {
     runId: string;
     organizationId: string;
+    workflowId: string;
     mode: "production" | "test";
   }): Promise<void>;
   /** Number of calls with this key in the current one-minute window, this call included. */

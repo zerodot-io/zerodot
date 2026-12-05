@@ -5,6 +5,13 @@ metadata:
   labels: {{- include "zerodot.labels" (dict "root" . "component" "config") | nindent 4 }}
 data:
   ZERODOT_BASE_URL: {{ required "Set baseUrl to the public address of the app" .Values.baseUrl | quote }}
+  {{- if .Values.worker.pools }}
+  {{- $routes := dict }}
+  {{- range .Values.worker.pools }}
+  {{- $_ := set $routes .name (dict "projects" (.projects | default list) "workflows" (.workflows | default list)) }}
+  {{- end }}
+  ZERODOT_POOLS: {{ toJson $routes | quote }}
+  {{- end }}
   {{- if .Values.blobs.existingClaim }}
   ZERODOT_BLOB_DIR: /blobs
   {{- end }}

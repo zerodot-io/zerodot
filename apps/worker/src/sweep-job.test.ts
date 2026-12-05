@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { handleSweepJob } from "./sweep-job";
 
-const run = (id: string) => ({ id, organizationId: "o", mode: "production" as const });
+const run = (id: string) => ({
+  id,
+  organizationId: "o",
+  workflowId: "w",
+  mode: "production" as const,
+});
 
 describe("handleSweepJob", () => {
   it("queues again only the runs without a job", async () => {

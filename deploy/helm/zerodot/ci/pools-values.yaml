@@ -1,0 +1,9 @@
+worker:
+  keda: { enabled: true }
+  pools:
+    - name: reports
+      replicas: 2
+      workflows: ["w1"]
+      keda: { enabled: true, maxReplicas: 5 }
+    - name: mail
+      projects: ["p1"]

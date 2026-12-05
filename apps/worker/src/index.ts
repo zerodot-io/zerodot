@@ -26,23 +26,27 @@ import {
   type CronJob,
   checkReady,
   createConnection,
-  createRunQueue,
+  createRunQueues,
   createSystemQueue,
+  DEFAULT_POOL,
   enqueueResume,
   enqueueRun,
   findLiveRuns,
   listenForNodesChanged,
+  listWorkers,
   POLL_JOB_NAME,
   type PollJob,
+  parsePools,
+  parseWorkerPools,
   type QueueJob,
   queueCounts,
   queuePrefix,
   RUN_JOB_NAME,
-  RUN_QUEUE,
   RUN_RETENTION_JOB_NAME,
   RUN_SWEEP_JOB_NAME,
   type RunJob,
   removeLegacySchedulers,
+  runQueueName,
   runSlotScopes,
   STATS_RETENTION_JOB_NAME,
   SYSTEM_QUEUE,
@@ -52,6 +56,7 @@ import {
   syncRunSweep,
   syncSchedulers,
   syncStatsRetention,
+  unservedPools,
   WORKER_HEARTBEAT_MS,
 } from "@zerodot/queue";
 import { DelayedError, type Job, Worker } from "bullmq";
@@ -73,9 +78,15 @@ import { handlePollJob } from "./poll-job";
 import { processRun } from "./process-run";
 import { handleSweepJob } from "./sweep-job";
 
+// Each pool that this worker serves has its own slots.
+const workerPoolCount = parseWorkerPools(
+  process.env.ZERODOT_WORKER_POOLS,
+  parsePools(process.env.ZERODOT_POOLS),
+).length;
 const database = createDb(env.DATABASE_URL, {
   max:
-    env.ZERODOT_DB_POOL_MAX ?? env.ZERODOT_WORKER_CONCURRENCY + env.ZERODOT_SYSTEM_CONCURRENCY + 5,
+    env.ZERODOT_DB_POOL_MAX ??
+    env.ZERODOT_WORKER_CONCURRENCY * workerPoolCount + env.ZERODOT_SYSTEM_CONCURRENCY + 5,
 });
 // The worker can start before the web app. Both run migrations. A lock makes them take turns.
 await runMigrations(database);
@@ -90,9 +101,9 @@ const syncNodePackages = createPackageSyncer(
 );
 await syncNodePackages();
 const eventsRedis = createConnection(env.VALKEY_URL);
-const workerRedis = createConnection(env.VALKEY_URL, { blocking: true });
 const systemWorkerRedis = createConnection(env.VALKEY_URL, { blocking: true });
-const queue = createRunQueue(createConnection(env.VALKEY_URL));
+const runQueues = createRunQueues(createConnection(env.VALKEY_URL));
+const servedPools = parseWorkerPools(process.env.ZERODOT_WORKER_POOLS, runQueues.routes);
 const systemQueue = createSystemQueue(createConnection(env.VALKEY_URL));
 const shutdown = new AbortController();
 const workerId = randomUUID();
@@ -101,6 +112,10 @@ const activeRuns = createActiveRuns();
 // A connection in subscribe mode cannot run other commands, so cancel messages get their own.
 const cancelRedis = createConnection(env.VALKEY_URL);
 const nodesRedis = createConnection(env.VALKEY_URL);
+
+function queueProductionRun(input: { runId: string; organizationId: string; workflowId: string }) {
+  return enqueueRun(runQueues, { ...input, mode: "production" });
+}
 
 const deps = {
   db: database.db,
@@ -113,10 +128,13 @@ const deps = {
   baseUrl: env.ZERODOT_BASE_URL,
   tableMaxRows: env.ZERODOT_TABLE_MAX_ROWS,
   sandbox: env.SANDBOX_URL ? createSandboxClient(env.SANDBOX_URL) : undefined,
-  scheduleResume: (input: { runId: string; organizationId: string; delayMs: number }) =>
-    enqueueResume(queue, input),
-  enqueueRun: ({ runId, organizationId }: { runId: string; organizationId: string }) =>
-    enqueueRun(queue, { runId, organizationId, mode: "production" }),
+  scheduleResume: (input: {
+    runId: string;
+    organizationId: string;
+    workflowId: string;
+    delayMs: number;
+  }) => enqueueResume(runQueues, input),
+  enqueueRun: queueProductionRun,
 };
 
 const VERSION_RETRY_MS = 5000;
@@ -126,8 +144,7 @@ const listenManager = createListenManager({
   db: database.db,
   registry,
   secretKey: deps.secretKey,
-  enqueueRun: ({ runId, organizationId }) =>
-    enqueueRun(queue, { runId, organizationId, mode: "production" }),
+  enqueueRun: queueProductionRun,
   acquire: async (key, ttlMs) => {
     const token = randomUUID();
     if ((await eventsRedis.set(key, token, "PX", ttlMs, "NX")) !== "OK") return null;
@@ -155,14 +172,31 @@ const listenManager = createListenManager({
   maxTriggers: env.ZERODOT_MAX_LISTEN_TRIGGERS,
 });
 
+/** Runs of a pool with no worker wait forever. Say so. */
+async function warnUnservedPools(): Promise<void> {
+  if (runQueues.pools.length === 1) return;
+  const waiting = await Promise.all(
+    runQueues.pools.map(async (pool) => {
+      const counts = await queueCounts(runQueues.byPool(pool));
+      return { pool, jobs: counts.waiting + counts.prioritized };
+    }),
+  );
+  const workers = await listWorkers(eventsRedis);
+  for (const pool of unservedPools(
+    waiting,
+    workers.map((w) => w.pools),
+  )) {
+    log("warn", "pool.unserved", { pool });
+  }
+}
+
 /** Cron, poll, retention and sweep jobs. They have their own queue and a small worker. */
 async function handleSystemJob(job: Job<QueueJob>): Promise<void> {
   if (job.name === CRON_JOB_NAME) {
     await handleCronJob(
       {
         db: database.db,
-        enqueueRun: ({ runId, organizationId }) =>
-          enqueueRun(queue, { runId, organizationId, mode: "production" }),
+        enqueueRun: queueProductionRun,
       },
       job.data as CronJob,
       job,
@@ -175,8 +209,7 @@ async function handleSystemJob(job: Job<QueueJob>): Promise<void> {
         db: database.db,
         registry,
         secretKey: deps.secretKey,
-        enqueueRun: ({ runId, organizationId }) =>
-          enqueueRun(queue, { runId, organizationId, mode: "production" }),
+        enqueueRun: queueProductionRun,
         tryLock: async (key, ttlMs) => {
           const token = randomUUID();
           if ((await eventsRedis.set(key, token, "PX", ttlMs, "NX")) !== "OK") return null;
@@ -225,10 +258,16 @@ async function handleSystemJob(job: Job<QueueJob>): Promise<void> {
           queuedBefore: new Date(Date.now() - env.ZERODOT_SWEEP_QUEUED_AFTER_MS),
           runningBefore: new Date(Date.now() - env.ZERODOT_RUN_TIMEOUT_MS * 2),
         }),
-      findLive: (ids) => findLiveRuns(queue, ids),
+      findLive: (ids) => findLiveRuns(runQueues.all(), ids),
       requeue: (run) =>
-        enqueueResume(queue, { runId: run.id, organizationId: run.organizationId, delayMs: 0 }),
+        enqueueResume(runQueues, {
+          runId: run.id,
+          organizationId: run.organizationId,
+          workflowId: run.workflowId,
+          delayMs: 0,
+        }),
     });
+    await warnUnservedPools();
     if (requeued > 0) {
       log("warn", "runs.swept", { runs: { requeued } });
       countSafely(eventsRedis, "sweeper_requeued", requeued);
@@ -238,60 +277,66 @@ async function handleSystemJob(job: Job<QueueJob>): Promise<void> {
   log("warn", "job.unknown_system_job", { job: { id: job.id, name: job.name } });
 }
 
-const worker = new Worker<QueueJob>(
-  RUN_QUEUE,
-  async (job: Job<QueueJob>, token?: string) => {
-    // Schedulers lived in this queue before the split. A leftover tick is dropped.
-    // The scheduler now lives in the system queue and makes the next tick there.
-    if (job.name !== RUN_JOB_NAME) {
-      log("warn", "job.legacy_dropped", { job: { id: job.id, name: job.name } });
-      return;
-    }
-    const data = job.data as RunJob;
-    // A worker with another app version leaves the job for a matching worker.
-    if (data.appVersion !== APP_VERSION) {
-      log("error", "job.version_mismatch", {
-        job: { id: job.id },
-        jobVersion: data.appVersion,
-        workerVersion: APP_VERSION,
-      });
-      await job.moveToDelayed(Date.now() + VERSION_RETRY_MS, token);
-      throw new DelayedError();
-    }
-    // Fair share: a project (and optionally a workflow) may use only so many slots at once.
-    // A child run that a node waits for runs inside this job, so it does not take a slot.
-    const workflowId =
-      env.ZERODOT_WORKFLOW_MAX_CONCURRENT_RUNS > 0
-        ? (await forOrganization(database.db, data.organizationId).runs.get(data.runId))?.workflowId
-        : undefined;
-    const lease = await acquireSlots(
-      eventsRedis,
-      runSlotScopes({
-        organizationId: data.organizationId,
-        workflowId,
-        orgMax: env.ZERODOT_ORG_MAX_CONCURRENT_RUNS,
-        workflowMax: env.ZERODOT_WORKFLOW_MAX_CONCURRENT_RUNS,
-      }),
-      `${data.runId}:${randomUUID()}`,
-      {
-        onLost: (key) => log("warn", "slot.lost", { run: { id: data.runId }, key }),
-        onFull: (key) => countSafely(eventsRedis, capCounterFor(key)),
-      },
-    );
-    if (!lease) {
-      // No free slot. Try again soon. This does not use up an attempt.
-      await job.moveToDelayed(Date.now() + slotRetryDelayMs(), token);
-      throw new DelayedError();
-    }
-    const tracked = activeRuns.track(data.runId);
-    try {
-      await processRun(deps, data, shutdown.signal, tracked.signal);
-    } finally {
-      tracked.done();
-      await lease.release();
-    }
-  },
-  { connection: workerRedis, prefix: queuePrefix(), concurrency: env.ZERODOT_WORKER_CONCURRENCY },
+async function handleRunJob(job: Job<QueueJob>, token?: string): Promise<void> {
+  // Schedulers lived in this queue before the split. A leftover tick is dropped.
+  // The scheduler now lives in the system queue and makes the next tick there.
+  if (job.name !== RUN_JOB_NAME) {
+    log("warn", "job.legacy_dropped", { job: { id: job.id, name: job.name } });
+    return;
+  }
+  const data = job.data as RunJob;
+  // A worker with another app version leaves the job for a matching worker.
+  if (data.appVersion !== APP_VERSION) {
+    log("error", "job.version_mismatch", {
+      job: { id: job.id },
+      jobVersion: data.appVersion,
+      workerVersion: APP_VERSION,
+    });
+    await job.moveToDelayed(Date.now() + VERSION_RETRY_MS, token);
+    throw new DelayedError();
+  }
+  // Fair share: a project (and optionally a workflow) may use only so many slots at once.
+  // A child run that a node waits for runs inside this job, so it does not take a slot.
+  const workflowId =
+    env.ZERODOT_WORKFLOW_MAX_CONCURRENT_RUNS > 0
+      ? (await forOrganization(database.db, data.organizationId).runs.get(data.runId))?.workflowId
+      : undefined;
+  const lease = await acquireSlots(
+    eventsRedis,
+    runSlotScopes({
+      organizationId: data.organizationId,
+      workflowId,
+      orgMax: env.ZERODOT_ORG_MAX_CONCURRENT_RUNS,
+      workflowMax: env.ZERODOT_WORKFLOW_MAX_CONCURRENT_RUNS,
+    }),
+    `${data.runId}:${randomUUID()}`,
+    {
+      onLost: (key) => log("warn", "slot.lost", { run: { id: data.runId }, key }),
+      onFull: (key) => countSafely(eventsRedis, capCounterFor(key)),
+    },
+  );
+  if (!lease) {
+    // No free slot. Try again soon. This does not use up an attempt.
+    await job.moveToDelayed(Date.now() + slotRetryDelayMs(), token);
+    throw new DelayedError();
+  }
+  const tracked = activeRuns.track(data.runId);
+  try {
+    await processRun(deps, data, shutdown.signal, tracked.signal);
+  } finally {
+    tracked.done();
+    await lease.release();
+  }
+}
+
+/** One BullMQ worker for each pool this process serves. */
+const runWorkers = servedPools.map(
+  (pool) =>
+    new Worker<QueueJob>(runQueueName(pool), handleRunJob, {
+      connection: createConnection(env.VALKEY_URL, { blocking: true }),
+      prefix: queuePrefix(),
+      concurrency: env.ZERODOT_WORKER_CONCURRENCY,
+    }),
 );
 
 const systemWorker = new Worker<QueueJob>(
@@ -306,7 +351,7 @@ const systemWorker = new Worker<QueueJob>(
 
 let jobsCompleted = 0;
 let jobsFailed = 0;
-for (const w of [worker, systemWorker]) {
+for (const w of [...runWorkers, systemWorker]) {
   w.on("completed", () => {
     jobsCompleted++;
   });
@@ -326,7 +371,8 @@ const heartbeat = startHeartbeat(
     workerInfo({
       id: workerId,
       version: displayVersion,
-      concurrency: env.ZERODOT_WORKER_CONCURRENCY,
+      concurrency: env.ZERODOT_WORKER_CONCURRENCY * servedPools.length,
+      pools: servedPools,
       startedAt,
       activeRuns: activeRuns.ids(),
     }),
@@ -344,6 +390,17 @@ listenForCancel(cancelRedis, activeRuns).catch((error) =>
   log("error", "cancel.subscribe_failed", { error: String(error) }),
 );
 
+/** The counts of every run queue. They are global, so each worker gives the same answer. */
+const poolCounts = () =>
+  Promise.all(
+    runQueues.pools.map(async (pool) => ({
+      pool,
+      counts: await queueCounts(runQueues.byPool(pool)),
+    })),
+  );
+/** The default pool keeps the label "runs". */
+const metricName = (pool: string) => (pool === DEFAULT_POOL ? "runs" : `runs-${pool}`);
+
 const server = createServer((req, res) => {
   if (req.url === "/healthz") {
     res.writeHead(200, { "content-type": "application/json" });
@@ -359,7 +416,7 @@ const server = createServer((req, res) => {
     return;
   }
   if (req.url === "/queue") {
-    queueCounts(queue)
+    poolCounts()
       .then((counts) => {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify(backlogBody(counts)));
@@ -368,17 +425,20 @@ const server = createServer((req, res) => {
     return;
   }
   if (req.url === "/metrics") {
-    Promise.all([queueCounts(queue), queueCounts(systemQueue)])
+    Promise.all([poolCounts(), queueCounts(systemQueue)])
       .then(([runs, system]) => {
         res.writeHead(200, { "content-type": "text/plain; version=0.0.4" });
         res.end(
           renderMetrics({
             queues: [
-              { queue: "runs", counts: runs },
+              ...runs.map(({ pool, counts }) => ({ queue: metricName(pool), counts })),
               { queue: "system", counts: system },
             ],
             concurrency: [
-              { queue: "runs", value: env.ZERODOT_WORKER_CONCURRENCY },
+              ...servedPools.map((pool) => ({
+                queue: metricName(pool),
+                value: env.ZERODOT_WORKER_CONCURRENCY,
+              })),
               { queue: "system", value: env.ZERODOT_SYSTEM_CONCURRENCY },
             ],
             runsProcessed: jobsCompleted,
@@ -393,7 +453,7 @@ const server = createServer((req, res) => {
   res.writeHead(404).end();
 });
 // Schedulers moved to the system queue. Remove the old ones, or each tick would fire twice.
-removeLegacySchedulers(queue)
+removeLegacySchedulers(runQueues.byPool(DEFAULT_POOL))
   .then((removed) => {
     if (removed.length > 0) log("info", "scheduler.legacy_removed", { count: removed.length });
   })
@@ -439,7 +499,7 @@ async function stop() {
   // Stop taking jobs. Wait for current jobs. After the grace time, interrupt them.
   const timer = setTimeout(() => shutdown.abort(), env.ZERODOT_SHUTDOWN_GRACE_MS);
   clearInterval(listenTimer);
-  await Promise.all([worker.close(), systemWorker.close()]);
+  await Promise.all([...runWorkers, systemWorker].map((w) => w.close()));
   await listenManager.closeAll();
   await heartbeat.stop();
   cancelRedis.disconnect();

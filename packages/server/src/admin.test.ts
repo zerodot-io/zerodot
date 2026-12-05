@@ -5,7 +5,7 @@ import { createDb, forOrganization, listAudit, schema } from "@zerodot/db";
 import { resetDatabase, seedOrganization } from "@zerodot/db/testing";
 import {
   createConnection,
-  createRunQueue,
+  createRunQueues,
   createSystemQueue,
   enqueueRun,
   RUN_CANCEL_CHANNEL,
@@ -102,7 +102,8 @@ describe("admin operations", { skip: !dbUrl || !valkeyUrl }, () => {
   const redis = createConnection(valkeyUrl ?? "redis://unused");
   const runsConnection = createConnection(valkeyUrl ?? "redis://unused", { blocking: true });
   const systemConnection = createConnection(valkeyUrl ?? "redis://unused", { blocking: true });
-  const runs = createRunQueue(runsConnection);
+  const runQueues = createRunQueues(runsConnection, {});
+  const runs = runQueues.byPool("default");
   const system = createSystemQueue(systemConnection);
   const ops = createAdminOps({ db: handle.db, redis, queues: { runs, system } });
   const actor = { id: "u1", email: "admin@example.com" };
@@ -146,7 +147,7 @@ describe("admin operations", { skip: !dbUrl || !valkeyUrl }, () => {
 
   it("cancels a queued run, removes its job, tells workers, and is idempotent", async () => {
     const runId = await addRun("queued");
-    await enqueueRun(runs, { runId, organizationId: "o1", mode: "production" });
+    await enqueueRun(runQueues, { runId, organizationId: "o1", workflowId, mode: "production" });
     const subscriber = createConnection(valkeyUrl ?? "");
     const messages: string[] = [];
     await subscriber.subscribe(RUN_CANCEL_CHANNEL);

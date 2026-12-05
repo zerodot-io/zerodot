@@ -10,7 +10,7 @@ import {
 } from "@zerodot/db";
 import {
   createConnection,
-  createRunQueue,
+  createRunQueues,
   createRunWaiter,
   createSystemQueue,
 } from "@zerodot/queue";
@@ -113,7 +113,7 @@ async function init() {
   await startNodePackages(handle.db, createConnection(config.VALKEY_URL), (level, msg, fields) =>
     console.log(JSON.stringify({ level, msg, ...fields })),
   );
-  const queue = createRunQueue(createConnection(config.VALKEY_URL, { blocking: true }));
+  const runQueues = createRunQueues(createConnection(config.VALKEY_URL, { blocking: true }));
   /** Schedulers and pollers live here, not in the run queue. */
   const systemQueue = createSystemQueue(createConnection(config.VALKEY_URL, { blocking: true }));
   return {
@@ -130,7 +130,7 @@ async function init() {
     redis,
     /** Wakes a request that holds for a run. The Valkey subscription is shared by all of them. */
     runWaiter: createRunWaiter(createConnection(config.VALKEY_URL)),
-    queue,
+    runQueues,
     systemQueue,
     /** SSE readers use XREAD BLOCK. Each reader needs its own connection. */
     readerConnection: () => createConnection(config.VALKEY_URL),

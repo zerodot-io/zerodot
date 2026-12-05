@@ -60,11 +60,16 @@ export type ProcessDeps = {
    */
   saveSuccessNodeData?: boolean;
   /** Queue a new run. Used to start the error workflow. Without it, no error workflow starts. */
-  enqueueRun?: (input: { runId: string; organizationId: string }) => Promise<void>;
+  enqueueRun?: (input: {
+    runId: string;
+    organizationId: string;
+    workflowId: string;
+  }) => Promise<void>;
   /** Queue the run again after a delay. The run waits in the queue, not in this worker. */
   scheduleResume: (input: {
     runId: string;
     organizationId: string;
+    workflowId: string;
     delayMs: number;
   }) => Promise<void>;
 };
@@ -125,7 +130,13 @@ async function startErrorWorkflow(
     },
     idempotencyKey: `error:${failed.id}`,
   });
-  if (isNew) await deps.enqueueRun({ runId: created.id, organizationId: failed.organizationId });
+  if (isNew) {
+    await deps.enqueueRun({
+      runId: created.id,
+      organizationId: failed.organizationId,
+      workflowId: target.id,
+    });
+  }
 }
 
 /** Longest wait before an automatic retry: 1 hour. */
@@ -150,6 +161,7 @@ async function startAutoRetry(deps: ProcessDeps, scope: Scope, failed: RunRow): 
   await deps.scheduleResume({
     runId: created.id,
     organizationId: failed.organizationId,
+    workflowId: failed.workflowId,
     delayMs: Math.min(source.autoRetryBackoffMs, MAX_AUTO_RETRY_BACKOFF_MS),
   });
   log("info", "run.auto_retry", {
@@ -305,7 +317,11 @@ export async function processRun(
       idempotencyKey: `sub:${job.runId}:${randomUUID()}`,
     });
     if (!options.wait) {
-      await deps.enqueueRun?.({ runId: created.id, organizationId: job.organizationId });
+      await deps.enqueueRun?.({
+        runId: created.id,
+        organizationId: job.organizationId,
+        workflowId,
+      });
       return { runId: created.id };
     }
     await processRun(
@@ -551,6 +567,7 @@ export async function processRun(
       await deps.scheduleResume({
         runId: job.runId,
         organizationId: job.organizationId,
+        workflowId: run.workflowId,
         delayMs: result.resumeAt - Date.now(),
       });
       await scope.runs.setWaiting(job.runId);
@@ -583,6 +600,7 @@ export async function processRun(
         await deps.scheduleResume({
           runId: job.runId,
           organizationId: job.organizationId,
+          workflowId: run.workflowId,
           delayMs: 0,
         });
       }

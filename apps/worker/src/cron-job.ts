@@ -10,7 +10,11 @@ import { log } from "./log";
 export async function handleCronJob(
   deps: {
     db: Db;
-    enqueueRun: (input: { runId: string; organizationId: string }) => Promise<void>;
+    enqueueRun: (input: {
+      runId: string;
+      organizationId: string;
+      workflowId: string;
+    }) => Promise<void>;
   },
   data: CronJob,
   job: { id?: string; timestamp: number; opts?: { delay?: number } },
@@ -32,5 +36,11 @@ export async function handleCronJob(
     triggerInput: { scheduledAt: scheduledAt.toISOString(), timezone: data.timezone },
     idempotencyKey: `cron:${job.id ?? job.timestamp}`,
   });
-  if (created) await deps.enqueueRun({ runId: run.id, organizationId: data.organizationId });
+  if (created) {
+    await deps.enqueueRun({
+      runId: run.id,
+      organizationId: data.organizationId,
+      workflowId: trigger.workflowId,
+    });
+  }
 }

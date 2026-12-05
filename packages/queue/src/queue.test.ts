@@ -5,9 +5,11 @@ import {
   acquireSlots,
   connectionPlan,
   createConnection,
-  createRunQueue,
+  createRunQueues,
   createSystemQueue,
   enqueueResume,
+  enqueueRun,
+  findLiveRuns,
   queuePrefix,
   removeLegacySchedulers,
   runSlotScopes,
@@ -20,7 +22,11 @@ const url = process.env.VALKEY_URL;
 
 describe("queue", { skip: !url }, () => {
   const connection = createConnection(url ?? "redis://unused", { blocking: true });
-  const queue = createRunQueue(connection);
+  const queues = createRunQueues(connection, {
+    ZERODOT_POOLS: '{"test-pool":{"workflows":["w-pool"]}}',
+  });
+  const queue = queues.byPool("default");
+  const pooled = queues.byPool("test-pool");
   const schedule = (triggerId: string, workflowId: string, expression = "* * * * *") => ({
     triggerId,
     workflowId,
@@ -31,8 +37,10 @@ describe("queue", { skip: !url }, () => {
   });
 
   after(async () => {
-    await queue.obliterate({ force: true });
-    await queue.close();
+    for (const q of queues.all()) {
+      await q.obliterate({ force: true });
+      await q.close();
+    }
     connection.disconnect();
   });
 
@@ -72,10 +80,24 @@ describe("queue", { skip: !url }, () => {
     systemConnection.disconnect();
   });
 
+  it("sends a run to the queue of its pool and finds it there", async () => {
+    await enqueueRun(queues, {
+      runId: "pooled-run",
+      organizationId: "o1",
+      workflowId: "w-pool",
+      mode: "production",
+    });
+    assert.ok(await pooled.getJob("pooled-run"));
+    assert.equal(await queue.getJob("pooled-run"), undefined);
+    const live = await findLiveRuns(queues.all(), ["pooled-run", "gone"]);
+    assert.deepEqual([...live], ["pooled-run"]);
+  });
+
   it("queues a resume as a delayed job with a new id each time", async () => {
-    await enqueueResume(queue, { runId: "r1", organizationId: "o1", delayMs: 60_000 });
+    const target = { runId: "r1", organizationId: "o1", workflowId: "w1" };
+    await enqueueResume(queues, { ...target, delayMs: 60_000 });
     await new Promise((resolve) => setTimeout(resolve, 5));
-    await enqueueResume(queue, { runId: "r1", organizationId: "o1", delayMs: 60_000 });
+    await enqueueResume(queues, { ...target, delayMs: 60_000 });
     const delayed = await queue.getDelayed();
     assert.equal(delayed.length, 2);
     assert.notEqual(delayed[0]?.id, delayed[1]?.id);

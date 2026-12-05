@@ -19,6 +19,8 @@ export type WorkerInfo = {
   host: string;
   version: string;
   concurrency: number;
+  /** The pools this worker takes runs from. Not set: a worker of an older release. */
+  pools?: string[];
   /** Run jobs this worker is running now. */
   activeRuns: string[];
   startedAt: number;

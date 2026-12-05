@@ -62,6 +62,15 @@ worker:
     targetBacklog: null
     # Wait this long before workers are removed.
     scaleDownSeconds: 300
+  # Separate queues with their own workers. The workers above serve all other runs. Example:
+  # pools:
+  #   - name: reports
+  #     replicas: 2
+  #     concurrency: 5
+  #     projects: []
+  #     workflows: ["<workflow id>"]
+  #     keda: { enabled: true, maxReplicas: 5 }
+  pools: []
   resources:
     requests: { cpu: 200m, memory: 384Mi }
 
