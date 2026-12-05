@@ -25,6 +25,7 @@ import { openCredential, registry } from "@zerodot/nodes";
 import { notifyRun, publishRunEvent, runResponseKey } from "@zerodot/queue";
 import type { Redis } from "ioredis";
 import { valkeyKeyValueStore } from "./kv-store";
+import { linkSignals } from "./link-signals";
 import { log } from "./log";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -368,9 +369,9 @@ export async function processRun(
     ? settings.timeoutSeconds * 1000
     : deps.runTimeoutMs;
   const timeout = AbortSignal.timeout(runTimeoutMs);
-  const signal = AbortSignal.any(
-    [timeout, jobSignal, cancelSignal].filter((s): s is AbortSignal => s !== undefined),
-  );
+  // Not `AbortSignal.any`: the job signal lives as long as the worker. See `linkSignals`.
+  const linked = linkSignals([timeout, jobSignal, cancelSignal]);
+  const signal = linked.signal;
   const startedAtById = new Map<string, Date>();
 
   const saveSuccessNodeData =
@@ -642,5 +643,7 @@ export async function processRun(
     // Keep the rollups of the nodes that did finish.
     await flushNodeStats();
     throw error;
+  } finally {
+    linked.dispose();
   }
 }
