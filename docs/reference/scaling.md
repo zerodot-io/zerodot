@@ -28,6 +28,23 @@ A job that finds no free slot waits 1 to 3 seconds in the queue and tries again.
 
 `ZERODOT_MAX_LISTEN_TRIGGERS` (default 100) is the most listen triggers (for example IMAP) that one worker keeps open. Workers try the triggers in random order, so the triggers spread over the workers. Add workers when the cap is reached. The log shows `listen.cap_reached`.
 
+### PgBouncer
+
+Many workers need many Postgres connections. PgBouncer in transaction mode lets them share a small number of server connections. With the bundled Postgres:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.pgbouncer.yml up -d
+```
+
+`ZERODOT_PGBOUNCER_POOL_SIZE` (default 40) is the number of server connections. `ZERODOT_PGBOUNCER_MAX_CLIENTS` (default 2000) is the number of app connections that PgBouncer accepts.
+
+For your own pooler, point `DATABASE_URL` of web, API, and worker at it. It must have:
+
+- PgBouncer 1.21 or later with `max_prepared_statements` above 0. The apps use prepared statements. With 0, queries fail with `prepared statement ... does not exist`.
+- A pool of 2 server connections or more. The migration at start uses 2.
+
+Tested with PgBouncer 1.26.1 in transaction mode: the database tests, and concurrent starts that run migrations.
+
 ### Large and binary data
 
 By default, files (`binary.<property>`) and all node data are `jsonb` in Postgres. To keep them out of Postgres, set a blob store. Web, API, and worker must all use the same store.

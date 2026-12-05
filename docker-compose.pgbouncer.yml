@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Optional PgBouncer in front of the bundled Postgres, for many workers. Use it with:
+#   docker compose -f docker-compose.yml -f docker-compose.pgbouncer.yml up -d
+# To keep it on, add both files (and docker-compose.override.yml, if you have one) to COMPOSE_FILE
+# in .env. Not for an external database: point DATABASE_URL at your own pooler for that.
+x-pooled: &pooled
+  environment:
+    DATABASE_URL: postgres://zerodot:${ZERODOT_DB_PASSWORD:-zerodot}@pgbouncer:5432/zerodot
+  depends_on:
+    pgbouncer: { condition: service_healthy }
+
+services:
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.26.1-p0
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "${ZERODOT_LOG_MAX_SIZE:-10m}"
+        max-file: "${ZERODOT_LOG_MAX_FILES:-3}"
+    environment:
+      DB_HOST: postgres
+      DB_USER: zerodot
+      DB_PASSWORD: ${ZERODOT_DB_PASSWORD:-zerodot}
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction
+      # Server connections to Postgres. Keep it under ZERODOT_DB_MAX_CONNECTIONS. At least 2.
+      DEFAULT_POOL_SIZE: ${ZERODOT_PGBOUNCER_POOL_SIZE:-40}
+      MAX_CLIENT_CONN: ${ZERODOT_PGBOUNCER_MAX_CLIENTS:-2000}
+      # The apps use prepared statements. Without this, queries fail.
+      MAX_PREPARED_STATEMENTS: 200
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "zerodot", "-d", "zerodot"]
+      interval: 5s
+      retries: 30
+
+  web: *pooled
+  api: *pooled
+  worker: *pooled
