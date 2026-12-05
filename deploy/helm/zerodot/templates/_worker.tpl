@@ -70,11 +70,12 @@ spec:
         scaleDown:
           stabilizationWindowSeconds: {{ int .keda.scaleDownSeconds }}
   triggers:
-    # Every worker reports the count of the whole queue, so ask the Service, not each pod.
+    # Every worker reports the count of the whole queue, so ask the Service of these workers,
+    # not each pod.
     - type: metrics-api
       metricType: AverageValue
       metadata:
-        url: "http://{{ $fullname }}-worker.{{ .root.Release.Namespace }}.svc:3001/queue"
+        url: "http://{{ $fullname }}-{{ .component }}.{{ .root.Release.Namespace }}.svc:3001/queue"
         format: json
         valueLocation: {{ if .pool }}pools.{{ .pool }}.backlog{{ else }}runs.backlog{{ end }}
         targetValue: {{ .keda.targetBacklog | default .concurrency | int | quote }}

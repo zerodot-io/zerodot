@@ -3,8 +3,9 @@
 
 image:
   repository: ghcr.io/zerodot-io/zerodot
-  # Pin a release. The chart needs 0.2.42 or later (it uses /readyz).
-  tag: latest
+  # Empty: the release of the chart (appVersion). The chart needs the 0.2.42 image or later,
+  # because it uses /readyz.
+  tag: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 

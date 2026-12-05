@@ -1,5 +1,9 @@
 {{- if .Values.podDisruptionBudget.enabled }}
-{{- range $component := list "web" "api" "worker" "sandbox" }}
+{{- $components := list "web" "api" "worker" "sandbox" }}
+{{- range .Values.worker.pools }}
+{{- $components = append $components (printf "worker-%s" .name) }}
+{{- end }}
+{{- range $component := $components }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

@@ -7,7 +7,7 @@ You need:
 - Kubernetes 1.27 or later, and Helm 3
 - Postgres 17 and Valkey 8 (or Redis 7) that the cluster can reach. Valkey must keep its data (AOF on).
 - A network plugin that enforces NetworkPolicy
-- Zerodot 0.2.42 or later
+- The Zerodot image 0.2.42 or later. The chart uses `/readyz`.
 
 ## Install
 
@@ -20,7 +20,7 @@ A small `my-values.yaml`:
 ```yaml
 baseUrl: https://flows.example.com
 image:
-  tag: "0.2.42"
+  tag: "" # empty: the appVersion of the chart
 secrets:
   secretKey: "..." # openssl rand -base64 32
   betterAuthSecret: "..." # openssl rand -hex 32
@@ -99,11 +99,13 @@ worker:
       keda: { enabled: true, maxReplicas: 5 }
 ```
 
+Each pool also gets a Service, which its scaler asks for the backlog, and a PodDisruptionBudget when `podDisruptionBudget.enabled` is set.
+
 Before you remove a pool, wait until its queue is empty.
 
 ## Upgrades
 
-Change `image.tag` and run `helm upgrade`. During the rollout, old pods run against the new database schema for a short time. Back up the database first. Do not set `ZERODOT_APP_VERSION`.
+Upgrade the chart, or set `image.tag`, and run `helm upgrade`. During the rollout, old pods run against the new database schema for a short time. Back up the database first. Do not set `ZERODOT_APP_VERSION`.
 
 ## Scale
 
