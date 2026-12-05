@@ -7,7 +7,7 @@ You need:
 - Kubernetes 1.27 or later, and Helm 3
 - Postgres 17 and Valkey 8 (or Redis 7) that the cluster can reach. Valkey must keep its data (AOF on).
 - A network plugin that enforces NetworkPolicy
-- The Zerodot image 0.2.42 or later. The chart uses `/readyz`.
+- The Zerodot image 0.2.43 or later. The chart uses `/readyz`.
 
 ## Install
 

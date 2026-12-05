@@ -4,7 +4,7 @@ name: zerodot
 description: Self-hosted workflow automation. Web, API, workers and code sandbox.
 type: application
 version: 0.1.0
-appVersion: "0.2.42"
+appVersion: "0.2.43"
 home: https://zerodot.io
 sources:
   - https://github.com/zerodot-io/zerodot
