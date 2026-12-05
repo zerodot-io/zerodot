@@ -593,19 +593,21 @@ export async function processRun(
       error = { message: `Run timed out after ${runTimeoutMs} ms` };
     }
     if (status === "cancelled" && !cancelled && jobSignal?.aborted) {
-      // Worker is shutting down. Leave the run as running and queue it again, so another worker
-      // resumes it now. A nested run gets no job: its parent starts a new one. If this fails,
-      // BullMQ tries the job again.
+      log("warn", "run.interrupted", { run: { id: job.runId } });
       if (!job.nested) {
+        // Worker is shutting down. Leave the run as running and queue it again, so another worker
+        // resumes it now. If this fails, BullMQ tries the job again.
         await deps.scheduleResume({
           runId: job.runId,
           organizationId: job.organizationId,
           workflowId: run.workflowId,
           delayMs: 0,
         });
+        return;
       }
-      log("warn", "run.interrupted", { run: { id: job.runId } });
-      return;
+      // A sub-workflow that its parent waits for. The parent starts a new one when it resumes,
+      // so this one ends. Left as running, the sweep would later run it alone, a second time.
+      error = { message: "The parent run stopped before this run ended" };
     }
     await rollupRun(await scope.runs.finish(job.runId, { status, error }));
     await publish({ type: "run.finished", runId: job.runId, status, error });
