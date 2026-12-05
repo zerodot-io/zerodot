@@ -51,6 +51,17 @@ worker:
   shutdownGraceMs: 30000
   # Default: shutdownGraceMs in seconds, plus 30.
   terminationGracePeriodSeconds: null
+  # Add and remove workers by the number of runs that wait or run. Needs KEDA in the cluster.
+  # With it, replicas is not used.
+  keda:
+    enabled: false
+    # At least 1: the backlog comes from a worker, and workers also run cron and listen triggers.
+    minReplicas: 1
+    maxReplicas: 10
+    # Runs for each worker. Default: worker.concurrency.
+    targetBacklog: null
+    # Wait this long before workers are removed.
+    scaleDownSeconds: 300
   resources:
     requests: { cpu: 200m, memory: 384Mi }
 

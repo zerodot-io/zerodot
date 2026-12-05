@@ -607,6 +607,11 @@ describe("processRun", { skip: !(databaseUrl && valkeyUrl) }, () => {
     stop.abort();
     await other;
     assert.equal((await scope.runs.get(interrupted.id))?.status, "running");
+    // Another worker gets it at once.
+    assert.deepEqual(
+      resumes.filter((r) => r.runId === interrupted.id).map((r) => r.delayMs),
+      [0],
+    );
 
     // A run that ended before the cancel stays as it is.
     const done = await newRun();

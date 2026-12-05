@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { QueueCounts } from "@zerodot/queue";
+import { type QueueCounts, queueBacklog } from "@zerodot/queue";
 
 export type WorkerMetrics = {
   /** Job counts of each queue. `queue` is "runs" or "system". */
@@ -20,6 +20,11 @@ export function renderMetrics(m: WorkerMetrics): string {
       Object.entries(counts).map(
         ([state, n]) => `zerodot_queue_jobs{queue="${queue}",state="${state}"} ${n}`,
       ),
+    ),
+    "# HELP zerodot_queue_backlog Jobs that wait for a worker or run now.",
+    "# TYPE zerodot_queue_backlog gauge",
+    ...m.queues.map(
+      ({ queue, counts }) => `zerodot_queue_backlog{queue="${queue}"} ${queueBacklog(counts)}`,
     ),
     "# HELP zerodot_worker_concurrency Jobs this worker can run at once, by queue.",
     "# TYPE zerodot_worker_concurrency gauge",

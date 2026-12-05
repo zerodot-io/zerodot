@@ -68,6 +68,24 @@ Kubernetes has no process limit for one pod. Set `podPidsLimit` on the kubelet.
 - Files and large outputs stay in Postgres by default. For S3, set `ZERODOT_BLOB_S3_BUCKET` and related variables in `env` and `secrets.extra`. A `blobs.existingClaim` must be ReadWriteMany if pods run on more than one node.
 - The Read/Write Files node is not set up by the chart.
 
+## Autoscale workers
+
+Install [KEDA](https://keda.sh), then:
+
+```yaml
+worker:
+  keda:
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 10
+```
+
+KEDA reads `GET /queue` of the workers: the runs that wait or run. It aims at `targetBacklog` runs for each worker (default: `worker.concurrency`). Delayed jobs do not count. CPU is a poor signal here, because most runs wait on the network.
+
+A removed worker has `worker.shutdownGraceMs` to end its runs. A run that does not end in time goes back to the queue, and another worker resumes it from the last saved node. A node that was running starts again.
+
+Keep an eye on Postgres connections: `maxReplicas` x (`worker.concurrency` + 10).
+
 ## Upgrades
 
 Change `image.tag` and run `helm upgrade`. During the rollout, old pods run against the new database schema for a short time. Back up the database first. Do not set `ZERODOT_APP_VERSION`.

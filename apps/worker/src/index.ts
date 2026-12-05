@@ -63,6 +63,7 @@ import {
   startHeartbeat,
   workerInfo,
 } from "./admin-runtime";
+import { backlogBody } from "./backlog";
 import { handleCronJob } from "./cron-job";
 import { env } from "./env";
 import { createListenManager, LISTEN_TICK_MS } from "./listen-manager";
@@ -355,6 +356,15 @@ const server = createServer((req, res) => {
       res.writeHead(ok ? 200 : 503, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok }));
     });
+    return;
+  }
+  if (req.url === "/queue") {
+    queueCounts(queue)
+      .then((counts) => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(backlogBody(counts)));
+      })
+      .catch(() => res.writeHead(503).end());
     return;
   }
   if (req.url === "/metrics") {

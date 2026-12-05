@@ -1,0 +1,33 @@
+{{- with .Values.worker.keda }}
+{{- if .enabled }}
+{{- if lt (int .minReplicas) 1 }}
+{{- fail "worker.keda.minReplicas must be 1 or more" }}
+{{- end }}
+{{- $fullname := include "zerodot.fullname" $ }}
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ $fullname }}-worker
+  labels: {{- include "zerodot.labels" (dict "root" $ "component" "worker") | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: {{ $fullname }}-worker
+  minReplicaCount: {{ int .minReplicas }}
+  maxReplicaCount: {{ int .maxReplicas }}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: {{ int .scaleDownSeconds }}
+  triggers:
+    # Every worker reports the count of the whole queue, so ask the Service, not each pod.
+    - type: metrics-api
+      metricType: AverageValue
+      metadata:
+        url: "http://{{ $fullname }}-worker.{{ $.Release.Namespace }}.svc:3001/queue"
+        format: json
+        valueLocation: runs.backlog
+        targetValue: {{ .targetBacklog | default $.Values.worker.concurrency | int | quote }}
+        aggregateFromKubeServiceEndpoints: "false"
+{{- end }}
+{{- end }}

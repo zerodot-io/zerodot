@@ -9,6 +9,8 @@ The worker has two queues in Valkey. Each has its own worker loop in the same pr
 
 To run more jobs at once, raise `ZERODOT_WORKER_CONCURRENCY`, or add workers. With Docker Compose, set `WORKER_REPLICAS` in `.env` or run `docker compose up -d --scale worker=3`. All workers take jobs from the same queue. Each worker opens about `ZERODOT_WORKER_CONCURRENCY + ZERODOT_SYSTEM_CONCURRENCY + 5` Postgres connections, so check `max_connections` before you add many. Docker Compose sets it to 200. Change it with `ZERODOT_DB_MAX_CONNECTIONS` in `.env`.
 
+`GET /queue` on the worker gives `{"runs":{"backlog":N}}`, the runs that wait or run, for autoscalers. `/metrics` has it as `zerodot_queue_backlog`.
+
 When a worker starts, it removes the old schedulers from `zerodot-runs`. They now live in `zerodot-system`, so nothing fires twice. `GET /metrics` on the worker shows `zerodot_queue_jobs{queue="runs"|"system",state=...}`.
 
 ### Health, readiness, and shutdown
@@ -16,7 +18,7 @@ When a worker starts, it removes the old schedulers from `zerodot-runs`. They no
 - `GET /healthz` on web (3000), API (3003), worker (3001), and sandbox (3002) says that the process runs. Use it as the liveness probe.
 - `GET /readyz` on web, API, and worker answers 200 only when Postgres and Valkey answer within 2 seconds, else 503. Use it as the readiness probe.
 - After a stop signal `/readyz` answers 503. Web and API then wait `ZERODOT_DRAIN_DELAY_MS` (default 0) before they close the server. The API lets open `wait=true` requests finish.
-- The worker takes no new jobs after a stop signal. It waits `ZERODOT_SHUTDOWN_GRACE_MS` (default 30000) for the runs in progress, then interrupts them. Docker and Kubernetes must wait longer than that before they kill the process.
+- The worker takes no new jobs after a stop signal. It waits `ZERODOT_SHUTDOWN_GRACE_MS` (default 30000) for the runs in progress, then interrupts them and puts them back in the queue. Docker and Kubernetes must wait longer than that before they kill the process.
 - Migrations run before the API and the worker listen. Give a start probe enough time for a long migration.
 
 ### Fair share between projects

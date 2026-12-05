@@ -366,3 +366,11 @@ export async function queueCounts(queue: RunQueue): Promise<QueueCounts> {
     completed: counts.completed ?? 0,
   };
 }
+
+/**
+ * Run jobs that wait for a worker or run now. Delayed jobs do not count: they are resumes, retries,
+ * and runs that wait for a free slot, and more workers do not help them.
+ */
+export function queueBacklog(counts: QueueCounts): number {
+  return counts.waiting + counts.prioritized + counts.active;
+}

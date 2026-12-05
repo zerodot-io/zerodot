@@ -173,7 +173,8 @@ const isOmitted = (output: unknown): boolean =>
 /** Run one workflow run. Safe to call again for the same run: it resumes. */
 export async function processRun(
   deps: ProcessDeps,
-  job: { runId: string; organizationId: string },
+  /** `nested`: a sub-workflow that runs inside the job of its parent. */
+  job: { runId: string; organizationId: string; nested?: boolean },
   jobSignal?: AbortSignal,
   /** An admin cancelled the run. This ends the run as cancelled. It is not a shutdown. */
   cancelSignal?: AbortSignal,
@@ -309,7 +310,7 @@ export async function processRun(
     }
     await processRun(
       deps,
-      { runId: created.id, organizationId: job.organizationId },
+      { runId: created.id, organizationId: job.organizationId, nested: true },
       signal,
       cancelSignal,
     );
@@ -575,7 +576,16 @@ export async function processRun(
       error = { message: `Run timed out after ${runTimeoutMs} ms` };
     }
     if (status === "cancelled" && !cancelled && jobSignal?.aborted) {
-      // Worker is shutting down. Leave the run as running so another worker resumes it.
+      // Worker is shutting down. Leave the run as running and queue it again, so another worker
+      // resumes it now. A nested run gets no job: its parent starts a new one. If this fails,
+      // BullMQ tries the job again.
+      if (!job.nested) {
+        await deps.scheduleResume({
+          runId: job.runId,
+          organizationId: job.organizationId,
+          delayMs: 0,
+        });
+      }
       log("warn", "run.interrupted", { run: { id: job.runId } });
       return;
     }

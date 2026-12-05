@@ -9,7 +9,9 @@ metadata:
   name: {{ include "zerodot.fullname" . }}-worker
   labels: {{- include "zerodot.labels" (dict "root" . "component" "worker") | nindent 4 }}
 spec:
+  {{- if not .Values.worker.keda.enabled }}
   replicas: {{ .Values.worker.replicas }}
+  {{- end }}
   selector:
     matchLabels: {{- include "zerodot.selector" (dict "root" . "component" "worker") | nindent 6 }}
   template:
