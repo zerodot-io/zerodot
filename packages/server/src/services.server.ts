@@ -80,7 +80,12 @@ async function init() {
   const config = env.parse(process.env);
   const secretKey = parseSecretKey(config.ZERODOT_SECRET_KEY);
   const handle = createDb(config.DATABASE_URL, { max: config.ZERODOT_DB_POOL_MAX });
-  await runMigrations(handle);
+  try {
+    await runMigrations(handle);
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
   // Reads of node results get large and binary data back from the blob store.
   setBlobSetup(blobSetup());
   // Tell at boot, not at the first run that writes binary data.
@@ -117,6 +122,10 @@ async function init() {
     /** Caps the requests that wait for a run. Shared by the webhook route and the API. */
     heldLimiter: createHeldLimiter(config.ZERODOT_MAX_HELD_WEBHOOKS),
     db: handle.db,
+    /** One round trip to Postgres, for the readiness probe. */
+    ping: async () => {
+      await handle.client`select 1`;
+    },
     auth,
     redis,
     /** Wakes a request that holds for a run. The Valkey subscription is shared by all of them. */
@@ -135,6 +144,10 @@ const holder = globalThis as typeof globalThis & { zerodotServices?: ReturnType<
 
 /** Lazy singleton. First call connects and runs migrations. */
 export function getServices() {
-  holder.zerodotServices ??= init();
+  holder.zerodotServices ??= init().catch((error) => {
+    // Do not keep a failed start. The next call tries again, for example when Postgres starts late.
+    holder.zerodotServices = undefined;
+    throw error;
+  });
   return holder.zerodotServices;
 }

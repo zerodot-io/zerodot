@@ -86,6 +86,21 @@ const previewHosts = [
   }
 });
 
+// `vite preview` closes its server on SIGTERM. Before that, `/readyz` answers 503 for the drain
+// delay, so a load balancer stops sending requests.
+const drainOnClose: Plugin = {
+  name: "zerodot:drain",
+  configurePreviewServer(server) {
+    const close = server.close.bind(server);
+    server.close = async () => {
+      Object.assign(globalThis, { zerodotDraining: true });
+      const delay = Number(process.env.ZERODOT_DRAIN_DELAY_MS) || 0;
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, delay)));
+      await close();
+    };
+  },
+};
+
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
@@ -112,6 +127,7 @@ export default defineConfig({
   plugins: [
     browserCrypto,
     browserServerOnly,
+    drainOnClose,
     // Compiles i18n/*.json into src/paraglide (type-safe message functions).
     // The locale comes from the saved locale of the user (custom-user, see src/server.ts), then the
     // cookie, then Accept-Language, then English. No URL prefix.

@@ -24,6 +24,7 @@ import {
   acquireSlots,
   CRON_JOB_NAME,
   type CronJob,
+  checkReady,
   createConnection,
   createRunQueue,
   createSystemQueue,
@@ -346,6 +347,14 @@ const server = createServer((req, res) => {
   if (req.url === "/healthz") {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ ok: true, service: "worker", version: displayVersion }));
+    return;
+  }
+  if (req.url === "/readyz") {
+    const checks = [() => database.client`select 1`, () => eventsRedis.ping()];
+    void (stopping ? Promise.resolve(false) : checkReady(checks)).then((ok) => {
+      res.writeHead(ok ? 200 : 503, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok }));
+    });
     return;
   }
   if (req.url === "/metrics") {

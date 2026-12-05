@@ -9,6 +9,14 @@ To run more jobs at once, raise `ZERODOT_WORKER_CONCURRENCY`, or add workers. Wi
 
 When a worker starts, it removes the old schedulers from `zerodot-runs`. They now live in `zerodot-system`, so nothing fires twice. `GET /metrics` on the worker shows `zerodot_queue_jobs{queue="runs"|"system",state=...}`.
 
+### Health, readiness, and shutdown
+
+- `GET /healthz` on web (3000), API (3003), worker (3001), and sandbox (3002) says that the process runs. Use it as the liveness probe.
+- `GET /readyz` on web, API, and worker answers 200 only when Postgres and Valkey answer within 2 seconds, else 503. Use it as the readiness probe.
+- After a stop signal `/readyz` answers 503. Web and API then wait `ZERODOT_DRAIN_DELAY_MS` (default 0) before they close the server. The API lets open `wait=true` requests finish.
+- The worker takes no new jobs after a stop signal. It waits `ZERODOT_SHUTDOWN_GRACE_MS` (default 30000) for the runs in progress, then interrupts them. Docker and Kubernetes must wait longer than that before they kill the process.
+- Migrations run before the API and the worker listen. Give a start probe enough time for a long migration.
+
 ### Fair share between projects
 
 - `ZERODOT_ORG_MAX_CONCURRENT_RUNS` is the most runs of one project that run at once over all workers. `0` (default) means no cap.
