@@ -53,6 +53,7 @@ export function workerInfo(input: {
   id: string;
   version: string;
   concurrency: number;
+  pools: string[];
   startedAt: number;
   activeRuns: string[];
   now?: number;
@@ -63,6 +64,7 @@ export function workerInfo(input: {
     host: input.host ?? hostname(),
     version: input.version,
     concurrency: input.concurrency,
+    pools: input.pools,
     activeRuns: input.activeRuns,
     startedAt: input.startedAt,
     lastSeenAt: input.now ?? Date.now(),

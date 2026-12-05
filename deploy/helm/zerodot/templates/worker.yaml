@@ -1,0 +1,30 @@
+{{- include "zerodot.workerDeployment" (dict "root" . "component" "worker" "pool" "" "replicas" .Values.worker.replicas "concurrency" .Values.worker.concurrency "keda" .Values.worker.keda) }}
+---
+# For metrics. Workers take their jobs from Valkey, not through this Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "zerodot.fullname" . }}-worker
+  labels: {{- include "zerodot.labels" (dict "root" . "component" "worker") | nindent 4 }}
+spec:
+  selector: {{- include "zerodot.selector" (dict "root" . "component" "worker") | nindent 4 }}
+  ports: [{ name: http, port: 3001, targetPort: http }]
+{{- range $pool := .Values.worker.pools }}
+{{- $component := printf "worker-%s" $pool.name }}
+{{- $service := printf "%s-%s" (include "zerodot.fullname" $) $component }}
+{{- if gt (len $service) 63 }}
+{{- fail (printf "The Service name %s is longer than 63 characters. Use a shorter pool or release name." $service) }}
+{{- end }}
+---
+# The scaler of the pool asks its own workers, so it works when the other workers are not ready.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $service }}
+  labels: {{- include "zerodot.labels" (dict "root" $ "component" $component) | nindent 4 }}
+spec:
+  selector: {{- include "zerodot.selector" (dict "root" $ "component" $component) | nindent 4 }}
+  ports: [{ name: http, port: 3001, targetPort: http }]
+---
+{{ include "zerodot.workerDeployment" (dict "root" $ "component" (printf "worker-%s" $pool.name) "pool" $pool.name "replicas" ($pool.replicas | default 1) "concurrency" ($pool.concurrency | default $.Values.worker.concurrency) "keda" (merge (deepCopy ($pool.keda | default dict)) (dict "enabled" false))) }}
+{{- end }}

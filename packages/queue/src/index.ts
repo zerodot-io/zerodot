@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { type ConnectionOptions, Queue } from "bullmq";
 import { Cluster, Redis } from "ioredis";
+import { DEFAULT_POOL, type PoolRoutes, parsePools, poolFor } from "./pools";
 
 /** Run jobs only. They are the work of users, so they get their own queue and workers. */
 export const RUN_QUEUE = "zerodot-runs";
@@ -148,12 +149,49 @@ const jobOptions = {
   removeOnFail: 5000,
 } as const;
 
-export function createRunQueue(connection: ConnectionOptions) {
-  return new Queue<QueueJob>(RUN_QUEUE, {
+export function createRunQueue(connection: ConnectionOptions, pool = DEFAULT_POOL) {
+  return new Queue<QueueJob>(runQueueName(pool), {
     connection,
     prefix: queuePrefix(),
     defaultJobOptions: jobOptions,
   });
+}
+
+/** The default pool keeps the plain name. BullMQ does not take `:` in a name. */
+export const runQueueName = (pool: string) =>
+  pool === DEFAULT_POOL ? RUN_QUEUE : `${RUN_QUEUE}-${pool}`;
+
+export type RunQueues = {
+  routes: PoolRoutes;
+  /** The default pool first, then the pools of `ZERODOT_POOLS`. */
+  pools: string[];
+  /** The queue of one pool. Throws for an unknown pool. */
+  byPool(pool: string): RunQueue;
+  /** The queue where the runs of this workflow go. */
+  forRun(target: { organizationId: string; workflowId: string }): RunQueue;
+  all(): RunQueue[];
+};
+
+/** One run queue for the default pool and one for each pool of `ZERODOT_POOLS`. */
+export function createRunQueues(
+  connection: ConnectionOptions,
+  env: Record<string, string | undefined> = process.env,
+): RunQueues {
+  const routes = parsePools(env.ZERODOT_POOLS);
+  const pools = [DEFAULT_POOL, ...routes.names];
+  const queues = new Map(pools.map((pool) => [pool, createRunQueue(connection, pool)]));
+  const byPool = (pool: string) => {
+    const queue = queues.get(pool);
+    if (!queue) throw new Error(`There is no pool "${pool}"`);
+    return queue;
+  };
+  return {
+    routes,
+    pools,
+    byPool,
+    forRun: (target) => byPool(poolFor(routes, target)),
+    all: () => [...queues.values()],
+  };
 }
 
 /** The queue of schedulers and housekeeping jobs. Same job options as the run queue. */
@@ -170,18 +208,27 @@ export type SystemQueue = ReturnType<typeof createSystemQueue>;
 
 /** The job id is the run id, so a run is never queued twice. Test runs get a lower priority. */
 export async function enqueueRun(
-  queue: RunQueue,
-  input: { runId: string; organizationId: string; mode: "production" | "test" },
+  queues: RunQueues,
+  input: {
+    runId: string;
+    organizationId: string;
+    workflowId: string;
+    mode: "production" | "test";
+  },
 ) {
-  await queue.add(
-    RUN_JOB_NAME,
-    { runId: input.runId, organizationId: input.organizationId, appVersion: APP_VERSION },
-    { jobId: input.runId, priority: input.mode === "test" ? 10 : 1 },
-  );
+  await queues
+    .forRun(input)
+    .add(
+      RUN_JOB_NAME,
+      { runId: input.runId, organizationId: input.organizationId, appVersion: APP_VERSION },
+      { jobId: input.runId, priority: input.mode === "test" ? 10 : 1 },
+    );
 }
 
 export * from "./admin";
 export * from "./events";
+export * from "./pools";
+export * from "./ready";
 export * from "./run-wake";
 export * from "./slots";
 
@@ -190,10 +237,10 @@ export * from "./slots";
  * The job id is new each time, because BullMQ keeps the id of a finished job.
  */
 export async function enqueueResume(
-  queue: RunQueue,
-  input: { runId: string; organizationId: string; delayMs: number },
+  queues: RunQueues,
+  input: { runId: string; organizationId: string; workflowId: string; delayMs: number },
 ) {
-  await queue.add(
+  await queues.forRun(input).add(
     RUN_JOB_NAME,
     { runId: input.runId, organizationId: input.organizationId, appVersion: APP_VERSION },
     {
@@ -324,19 +371,73 @@ export async function removeLegacySchedulers(runQueue: RunQueue): Promise<string
 const LIVE_STATES = new Set(["waiting", "active", "delayed", "prioritized", "waiting-children"]);
 
 /**
- * The ids of runs that still have a job in the queue. `candidates` are checked by job id.
- * A resumed run has a job with another id, so the active jobs are read too.
+ * The ids of runs that still have a job in one of the queues. `candidates` are checked by job id.
+ * A resumed run has a job with another id, so the active jobs are read too. Give all run queues: a
+ * run that is live in a queue that is left out looks lost, and would run twice.
  */
-export async function findLiveRuns(queue: RunQueue, candidates: string[]): Promise<Set<string>> {
+export async function findLiveRuns(
+  queues: RunQueue[],
+  candidates: string[],
+  /** Also look in the run queues that Valkey holds and this process does not know. */
+  discover?: Redis,
+): Promise<Set<string>> {
+  if (!discover) return liveRunsIn(queues, candidates);
+  // A process with another `ZERODOT_POOLS` (a rollout, a wrong setting) puts jobs in other queues.
+  const known = new Set(queues.map((queue) => queue.name));
+  const others = (await runQueueNames(discover))
+    .filter((name) => !known.has(name))
+    .map((name) => new Queue<QueueJob>(name, { connection: discover, prefix: queuePrefix() }));
+  try {
+    return await liveRunsIn([...queues, ...others], candidates);
+  } finally {
+    await Promise.all(others.map((queue) => queue.close()));
+  }
+}
+
+/** `createConnection` gives a Cluster in Cluster mode, under the type of Redis. */
+const mastersOf = (client: Redis | Cluster) =>
+  client instanceof Cluster ? client.nodes("master") : [client];
+
+/** The names of the run queues that exist in Valkey. A cluster has the keys on any of its masters. */
+export async function runQueueNames(connection: Redis): Promise<string[]> {
+  const start = `${queuePrefix() ?? "bull"}:`;
+  const end = ":meta";
+  const nodes = mastersOf(connection);
+  const names = new Set<string>();
+  for (const node of nodes) {
+    let cursor = "0";
+    do {
+      const [next, keys] = await node.scan(
+        cursor,
+        "MATCH",
+        `${start}${RUN_QUEUE}*${end}`,
+        "COUNT",
+        1000,
+      );
+      cursor = next;
+      for (const key of keys) {
+        const name = key.slice(start.length, -end.length);
+        if (name === RUN_QUEUE || name.startsWith(`${RUN_QUEUE}-`)) names.add(name);
+      }
+    } while (cursor !== "0");
+  }
+  return [...names];
+}
+
+async function liveRunsIn(queues: RunQueue[], candidates: string[]): Promise<Set<string>> {
   const live = new Set<string>();
-  for (const job of await queue.getActive(0, 1000)) {
-    const data = job.data as Partial<RunJob>;
-    if (job.name === RUN_JOB_NAME && data.runId) live.add(data.runId);
+  for (const queue of queues) {
+    for (const job of await queue.getActive(0, 1000)) {
+      const data = job.data as Partial<RunJob>;
+      if (job.name === RUN_JOB_NAME && data.runId) live.add(data.runId);
+    }
   }
   for (const runId of candidates) {
-    if (live.has(runId)) continue;
-    const job = await queue.getJob(runId);
-    if (job && LIVE_STATES.has(await job.getState())) live.add(runId);
+    for (const queue of queues) {
+      if (live.has(runId)) break;
+      const job = await queue.getJob(runId);
+      if (job && LIVE_STATES.has(await job.getState())) live.add(runId);
+    }
   }
   return live;
 }
@@ -364,4 +465,12 @@ export async function queueCounts(queue: RunQueue): Promise<QueueCounts> {
     failed: counts.failed ?? 0,
     completed: counts.completed ?? 0,
   };
+}
+
+/**
+ * Run jobs that wait for a worker or run now. Delayed jobs do not count: they are resumes, retries,
+ * and runs that wait for a free slot, and more workers do not help them.
+ */
+export function queueBacklog(counts: QueueCounts): number {
+  return counts.waiting + counts.prioritized + counts.active;
 }

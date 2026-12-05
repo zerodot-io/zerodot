@@ -1,0 +1,10 @@
+Zerodot: {{ .Values.baseUrl }}
+
+The first account that signs up is the instance admin.
+{{- if not .Values.ingress.enabled }}
+No Ingress. Send {{ include "zerodot.fullname" . }}-api and -web through your own router, with the
+same paths as the Caddyfile.
+{{- end }}
+{{- if .Values.networkPolicy.enabled }}
+Check that your network plugin enforces NetworkPolicy. See docs/deploy-kubernetes.md.
+{{- end }}

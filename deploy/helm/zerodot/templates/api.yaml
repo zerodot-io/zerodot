@@ -1,0 +1,41 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "zerodot.fullname" . }}-api
+  labels: {{- include "zerodot.labels" (dict "root" . "component" "api") | nindent 4 }}
+spec:
+  replicas: {{ .Values.api.replicas }}
+  selector:
+    matchLabels: {{- include "zerodot.selector" (dict "root" . "component" "api") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "zerodot.labels" (dict "root" . "component" "api") | nindent 8 }}
+      annotations: {{- include "zerodot.checksums" . | nindent 8 }}
+    spec:
+      {{- include "zerodot.podCommon" . | nindent 6 }}
+      terminationGracePeriodSeconds: {{ add (div (add (int .Values.drainDelayMs) (int .Values.api.syncTimeoutMs)) 1000) 20 }}
+      containers:
+        - name: api
+          image: {{ include "zerodot.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [api]
+          ports: [{ name: http, containerPort: 3003 }]
+          {{- include "zerodot.envFrom" . | nindent 10 }}
+          env:
+            - { name: ZERODOT_DRAIN_DELAY_MS, value: {{ .Values.drainDelayMs | int | quote }} }
+            - { name: ZERODOT_TRUST_PROXY, value: "true" }
+            - { name: ZERODOT_WEBHOOK_SYNC_TIMEOUT_MS, value: {{ .Values.api.syncTimeoutMs | int | quote }} }
+          {{- include "zerodot.probes" . | nindent 10 }}
+          {{- include "zerodot.containerSecurity" . | nindent 10 }}
+          {{- include "zerodot.sharedMounts" . | nindent 10 }}
+          resources: {{- toYaml .Values.api.resources | nindent 12 }}
+      {{- include "zerodot.sharedVolumes" . | nindent 6 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "zerodot.fullname" . }}-api
+  labels: {{- include "zerodot.labels" (dict "root" . "component" "api") | nindent 4 }}
+spec:
+  selector: {{- include "zerodot.selector" (dict "root" . "component" "api") | nindent 4 }}
+  ports: [{ name: http, port: 3003, targetPort: http }]

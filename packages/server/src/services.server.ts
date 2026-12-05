@@ -10,7 +10,7 @@ import {
 } from "@zerodot/db";
 import {
   createConnection,
-  createRunQueue,
+  createRunQueues,
   createRunWaiter,
   createSystemQueue,
 } from "@zerodot/queue";
@@ -80,6 +80,31 @@ async function init() {
   const config = env.parse(process.env);
   const secretKey = parseSecretKey(config.ZERODOT_SECRET_KEY);
   const handle = createDb(config.DATABASE_URL, { max: config.ZERODOT_DB_POOL_MAX });
+  const connections: ReturnType<typeof createConnection>[] = [];
+  const connect = (options?: Parameters<typeof createConnection>[1]) => {
+    const connection = createConnection(config.VALKEY_URL, options);
+    connections.push(connection);
+    return connection;
+  };
+  try {
+    return await start(config, secretKey, handle, connect);
+  } catch (error) {
+    // A later call starts again. Nothing of this try may stay open.
+    for (const connection of connections) connection.disconnect();
+    await handle.close();
+    throw error;
+  }
+}
+
+async function start(
+  config: z.infer<typeof env>,
+  secretKey: ReturnType<typeof parseSecretKey>,
+  handle: ReturnType<typeof createDb>,
+  /** Opens a Valkey connection that closes when the start fails. */
+  connect: (
+    options?: Parameters<typeof createConnection>[1],
+  ) => ReturnType<typeof createConnection>,
+) {
   await runMigrations(handle);
   // Reads of node results get large and binary data back from the blob store.
   setBlobSetup(blobSetup());
@@ -89,7 +114,7 @@ async function init() {
       JSON.stringify({ level: "error", msg: "blobs.not_writable", error: String(error) }),
     ),
   );
-  const redis = createConnection(config.VALKEY_URL);
+  const redis = connect();
   const auth = createAuth({
     db: handle.db,
     baseURL: config.ZERODOT_BASE_URL,
@@ -105,23 +130,27 @@ async function init() {
   });
   // Node packages load once Valkey is there, so an install in another process reaches this one.
   const { startNodePackages } = await import("./node-packages.server");
-  await startNodePackages(handle.db, createConnection(config.VALKEY_URL), (level, msg, fields) =>
+  await startNodePackages(handle.db, connect(), (level, msg, fields) =>
     console.log(JSON.stringify({ level, msg, ...fields })),
   );
-  const queue = createRunQueue(createConnection(config.VALKEY_URL, { blocking: true }));
+  const runQueues = createRunQueues(connect({ blocking: true }));
   /** Schedulers and pollers live here, not in the run queue. */
-  const systemQueue = createSystemQueue(createConnection(config.VALKEY_URL, { blocking: true }));
+  const systemQueue = createSystemQueue(connect({ blocking: true }));
   return {
     config,
     secretKey,
     /** Caps the requests that wait for a run. Shared by the webhook route and the API. */
     heldLimiter: createHeldLimiter(config.ZERODOT_MAX_HELD_WEBHOOKS),
     db: handle.db,
+    /** One round trip to Postgres, for the readiness probe. */
+    ping: async () => {
+      await handle.client`select 1`;
+    },
     auth,
     redis,
     /** Wakes a request that holds for a run. The Valkey subscription is shared by all of them. */
-    runWaiter: createRunWaiter(createConnection(config.VALKEY_URL)),
-    queue,
+    runWaiter: createRunWaiter(connect()),
+    runQueues,
     systemQueue,
     /** SSE readers use XREAD BLOCK. Each reader needs its own connection. */
     readerConnection: () => createConnection(config.VALKEY_URL),
@@ -135,6 +164,10 @@ const holder = globalThis as typeof globalThis & { zerodotServices?: ReturnType<
 
 /** Lazy singleton. First call connects and runs migrations. */
 export function getServices() {
-  holder.zerodotServices ??= init();
+  holder.zerodotServices ??= init().catch((error) => {
+    // Do not keep a failed start. The next call tries again, for example when Postgres starts late.
+    holder.zerodotServices = undefined;
+    throw error;
+  });
   return holder.zerodotServices;
 }

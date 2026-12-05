@@ -1,0 +1,18 @@
+{{- if .Values.podDisruptionBudget.enabled }}
+{{- $components := list "web" "api" "worker" "sandbox" }}
+{{- range .Values.worker.pools }}
+{{- $components = append $components (printf "worker-%s" .name) }}
+{{- end }}
+{{- range $component := $components }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "zerodot.fullname" $ }}-{{ $component }}
+  labels: {{- include "zerodot.labels" (dict "root" $ "component" $component) | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "zerodot.selector" (dict "root" $ "component" $component) | nindent 6 }}
+{{- end }}
+{{- end }}

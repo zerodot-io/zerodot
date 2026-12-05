@@ -245,7 +245,7 @@ export async function handleWebhook(request: Request, token: string): Promise<Re
 }
 
 async function answerWebhook(request: Request, token: string): Promise<Response> {
-  const { db, redis, queue, config, secretKey, heldLimiter } = await getServices();
+  const { db, redis, runQueues, config, secretKey, heldLimiter } = await getServices();
 
   // Fixed window rate limit per token. 0 turns it off.
   const limit = config.ZERODOT_WEBHOOK_RATE_LIMIT_PER_MINUTE;
@@ -391,9 +391,10 @@ async function answerWebhook(request: Request, token: string): Promise<Response>
     });
     if (created) {
       try {
-        await enqueueRun(queue, {
+        await enqueueRun(runQueues, {
           runId: run.id,
           organizationId: live.organizationId,
+          workflowId: live.workflowId,
           mode: "production",
         });
       } catch (error) {

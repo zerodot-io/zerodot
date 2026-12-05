@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AccountRouteImport } from './routes/account'
 import { Route as HealthzRouteImport } from './routes/healthz'
+import { Route as ReadyzRouteImport } from './routes/readyz'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
 import { Route as SystemRouteImport } from './routes/system'
@@ -45,6 +46,11 @@ const AccountRoute = AccountRouteImport.update({
 const HealthzRoute = HealthzRouteImport.update({
   id: '/healthz',
   path: '/healthz',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ReadyzRoute = ReadyzRouteImport.update({
+  id: '/readyz',
+  path: '/readyz',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SignInRoute = SignInRouteImport.update({
@@ -150,6 +156,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
   '/healthz': typeof HealthzRoute
+  '/readyz': typeof ReadyzRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
   '/system': typeof SystemRoute
@@ -174,6 +181,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
   '/healthz': typeof HealthzRoute
+  '/readyz': typeof ReadyzRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
   '/system': typeof SystemRoute
@@ -199,6 +207,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
   '/healthz': typeof HealthzRoute
+  '/readyz': typeof ReadyzRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
   '/system': typeof SystemRoute
@@ -225,6 +234,7 @@ export interface FileRouteTypes {
     | '/'
     | '/account'
     | '/healthz'
+    | '/readyz'
     | '/sign-in'
     | '/sign-up'
     | '/system'
@@ -249,6 +259,7 @@ export interface FileRouteTypes {
     | '/'
     | '/account'
     | '/healthz'
+    | '/readyz'
     | '/sign-in'
     | '/sign-up'
     | '/system'
@@ -273,6 +284,7 @@ export interface FileRouteTypes {
     | '/'
     | '/account'
     | '/healthz'
+    | '/readyz'
     | '/sign-in'
     | '/sign-up'
     | '/system'
@@ -298,6 +310,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AccountRoute: typeof AccountRoute
   HealthzRoute: typeof HealthzRoute
+  ReadyzRoute: typeof ReadyzRoute
   SignInRoute: typeof SignInRoute
   SignUpRoute: typeof SignUpRoute
   SystemRoute: typeof SystemRoute
@@ -329,6 +342,13 @@ declare module '@tanstack/react-router' {
       path: '/healthz'
       fullPath: '/healthz'
       preLoaderRoute: typeof HealthzRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/readyz': {
+      id: '/readyz'
+      path: '/readyz'
+      fullPath: '/readyz'
+      preLoaderRoute: typeof ReadyzRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sign-in': {
@@ -503,6 +523,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AccountRoute: AccountRoute,
   HealthzRoute: HealthzRoute,
+  ReadyzRoute: ReadyzRoute,
   SignInRoute: SignInRoute,
   SignUpRoute: SignUpRoute,
   SystemRoute: SystemRoute,

@@ -187,6 +187,8 @@ Resources and data:
   --concurrency N         Runs at once in each worker (default: 20).
   --workers N             Docker mode: worker containers (default: 1).
   --sandboxes N           Docker mode: code sandbox containers (default: 1).
+  --pgbouncer on|off      Docker mode with its own Postgres: PgBouncer in front of it, for many
+                          workers (default: off).
   --run-retention DAYS    Keep run history this many days (default: 30).
   --stats-retention DAYS  Keep statistics this many days (default: 365).
   --files-dir PATH        Turn on Read/Write Files. Workflows reach only this folder (default: off).
@@ -229,6 +231,9 @@ Environment variables:
   VALKEY_URL         Use this Valkey or Redis and do not install one (both modes).
   ZERODOT_TUNNEL_TOKEN  Token of a Cloudflare Tunnel (--proxy cloudflared). Else the script asks.
   CERTBOT_EMAIL      Email for Let's Encrypt (--proxy nginx). Optional.
+  WORKER_REPLICAS, SANDBOX_REPLICAS, ZERODOT_WORKER_CONCURRENCY, ZERODOT_PGBOUNCER (on|off)
+                     Same as --workers, --sandboxes, --concurrency and --pgbouncer. Options win.
+                     Only a new install reads them. For an update, use the options or "zerodot scale".
 EOF
 }
 
@@ -274,6 +279,8 @@ env_file() {
   done <"$1"
 }
 
+PGB_ARG=""
+
 while (($#)); do
   case "$1" in
     --docker) MODE=docker ;;
@@ -312,6 +319,7 @@ while (($#)); do
     --concurrency) opt_number "$1" "${2:-}" 1; env_opt "ZERODOT_WORKER_CONCURRENCY=$2"; shift ;;
     --workers) opt_number "$1" "${2:-}" 1; env_opt "WORKER_REPLICAS=$2"; shift ;;
     --sandboxes) opt_number "$1" "${2:-}" 1; env_opt "SANDBOX_REPLICAS=$2"; shift ;;
+    --pgbouncer) [[ "${2:-}" == on || "${2:-}" == off ]] || opt_fail "--pgbouncer must be on or off."; PGB_ARG="$2"; shift ;;
     --run-retention) opt_number "$1" "${2:-}" 1; env_opt "ZERODOT_RUN_RETENTION_DAYS=$2"; shift ;;
     --stats-retention) opt_number "$1" "${2:-}" 1; env_opt "ZERODOT_STATS_RETENTION_DAYS=$2"; shift ;;
     --data-dir) opt_value "$1" "${2:-}"; DATA_DIR_ARG="${2%/}"; shift ;;
@@ -1628,6 +1636,94 @@ more_settings() {
   AUTO_UPDATE_ARG="$REPLY"
 }
 
+# ask_number TITLE TEXT DEFAULT MAX  -> REPLY
+ask_number() {
+  input "$1" "$2" "$3"
+  [[ "$REPLY" =~ ^[0-9]{1,4}$ ]] && ((10#$REPLY >= 1 && 10#$REPLY <= $4)) || die "'$REPLY' is not a whole number from 1 to $4."
+  REPLY=$((10#$REPLY))
+}
+# ask_no TITLE TEXT  -> status. The default is No.
+ask_no() {
+  if ((TUI)); then whiptail --title "$1" --defaultno --yesno "$2" 14 78 </dev/tty; return; fi
+  printf '\n%b\n' "$2"
+  ask "$1? [y/N] " "N"
+  [[ "$REPLY" =~ ^[Yy] ]]
+}
+# Scale settings from the environment, for scripted installs. Only for a new install: a variable that
+# stays in a shell or a timer must not change an install on each update. Options win.
+scale_env() {
+  local k v
+  for k in WORKER_REPLICAS SANDBOX_REPLICAS ZERODOT_WORKER_CONCURRENCY; do
+    v="${!k:-}"
+    [[ -n "$v" && -z "$(env_value "$k")" ]] || continue
+    [[ "$v" =~ ^[0-9]{1,4}$ ]] && ((10#$v >= 1)) || die "$k must be a whole number, 1 or more."
+    [[ "$MODE" == docker || "$k" == ZERODOT_WORKER_CONCURRENCY ]] || die "$k is for Docker mode."
+    ENV_SETS+=("$k=$v")
+  done
+  v="${ZERODOT_PGBOUNCER:-}"
+  [[ -n "$v" && -z "$PGB_ARG" ]] || return 0
+  [[ "$v" == on || "$v" == off ]] || die "ZERODOT_PGBOUNCER must be on or off."
+  PGB_ARG="$v"
+}
+
+# One question for people who want more than one worker. Without a person to ask, or with a scale
+# option, nothing is asked, and the install has one worker.
+scale_settings() {
+  local k
+  ((YES == 0)) && have_tty || return 0
+  [[ -z "$PGB_ARG" ]] || return 0
+  for k in WORKER_REPLICAS SANDBOX_REPLICAS ZERODOT_WORKER_CONCURRENCY; do [[ -z "$(env_value "$k")" ]] || return 0; done
+  ask_no "Configure scaling" "By default: 1 worker with 20 runs at once, and 1 code sandbox. That fits most installs.\nYou can change it later: zerodot scale" || return 0
+  local w=1 c sb pgb=0
+  if [[ "$MODE" == docker ]]; then
+    ask_number "Workers" "Worker containers. More workers: more runs at once." 1 50; w=$REPLY
+    ENV_SETS+=("WORKER_REPLICAS=$w")
+  fi
+  ask_number "Runs per worker" "Runs at once in each worker." 20 200; c=$REPLY
+  ENV_SETS+=("ZERODOT_WORKER_CONCURRENCY=$c")
+  [[ "$MODE" == docker ]] || return 0
+  ask_number "Code sandboxes" "Sandbox containers. Each one runs 4 pieces of code at once." 1 20; sb=$REPLY
+  ENV_SETS+=("SANDBOX_REPLICAS=$sb")
+  if [[ "$PG_MODE" == docker ]]; then
+    if ask_no "PgBouncer" "Put PgBouncer in front of Postgres? Useful with many workers."; then PGB_ARG=on; pgb=1; fi
+  fi
+  local est=$((w * (c + 10) + 20)) steps
+  if [[ "$PG_MODE" == docker ]] && ((pgb == 0 && est > 180)); then
+    steps=$(((est * 125 + 4999) / 5000))
+    ENV_SETS+=("ZERODOT_DB_MAX_CONNECTIONS=$((steps * 50))")
+  fi
+}
+
+# compose_files: write COMPOSE_FILE in .env when the install uses PgBouncer or more compose files.
+# Compose reads docker-compose.override.yml by itself only when COMPOSE_FILE is not set.
+compose_files() {
+  local cur want="$PGB_ARG" f list="docker-compose.yml:docker-compose.override.yml" extra=""
+  cur=$(get_env COMPOSE_FILE)
+  [[ -n "$cur$want" ]] || return 0
+  if [[ -z "$want" ]]; then
+    want=off
+    [[ ":$cur:" != *:docker-compose.pgbouncer.yml:* ]] || want=on
+  fi
+  if [[ "$want" == on && ! -f docker-compose.pgbouncer.yml ]]; then
+    [[ -z "$PGB_ARG" ]] || die "This release has no docker-compose.pgbouncer.yml. Pick a newer --version."
+    note "This release has no docker-compose.pgbouncer.yml. PgBouncer is off now."
+    want=off
+  fi
+  while IFS= read -r f; do
+    case "$f" in
+      "" | docker-compose.yml | docker-compose.override.yml | docker-compose.pgbouncer.yml) ;;
+      *) extra="$extra:$f" ;;
+    esac
+  done < <(tr ':' '\n' <<<"$cur")
+  list="$list$extra"
+  [[ "$want" != on ]] || list="$list:docker-compose.pgbouncer.yml"
+  if [[ "$list" == "docker-compose.yml:docker-compose.override.yml" ]]; then
+    sed -i.zerodot-tmp '/^COMPOSE_FILE=/d' .env && rm -f .env.zerodot-tmp
+  else
+    set_env COMPOSE_FILE "$list"
+  fi
+}
+
 # ---------------------------------------------------------------------------
 # Step 2: update an install, or set up a new instance?
 # ---------------------------------------------------------------------------
@@ -1946,6 +2042,9 @@ else
   # 8. Advanced: port, admins, signup, version, backups, updates.
   ((AUTO)) || ((YES)) || ! have_tty || more_settings
   AUTO=0
+  # 9. Scaling. From the environment, else both setups ask the one question.
+  scale_env
+  scale_settings
 fi
 DO_SWAP="${DO_SWAP:-1}"; DO_FIREWALL="${DO_FIREWALL:-1}"; DO_CERTBOT="${DO_CERTBOT:-1}"
 
@@ -2016,6 +2115,9 @@ if [[ "$MODE" == native ]]; then
 else
   [[ -z "$API_PORT_ARG$WORKER_PORT_ARG$SANDBOX_PORT_ARG" ]] || die "--api-port, --worker-port and --sandbox-port are for native mode. Docker mode has one port: --port."
 fi
+if [[ "$PGB_ARG" == on ]]; then
+  [[ "$MODE" == docker ]] || die "--pgbouncer is for Docker mode."
+fi
 # Admin emails must look like emails.
 for e in $(env_value ZERODOT_ADMIN_EMAILS | tr ',' ' '); do
   [[ "$e" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] || die "'$e' is not an email address (--admin-email)."
@@ -2069,6 +2171,9 @@ if [[ "$MODE" == docker && "$DOCKER_OK" == 0 && "$HAS_DOCKER" == 1 ]]; then
   die "Docker is installed but not usable (see above). Fix it, or use --native."
 fi
 DBNAME="${NAME//-/_}"
+if [[ "$PGB_ARG" == on && "$PG_MODE" != docker ]]; then
+  die "--pgbouncer is for the Postgres of the install. For another database, point DATABASE_URL at your own pooler."
+fi
 
 # Checks that stop the run before it changes anything.
 OLD_ENV="$DIR/.env"; ((REINSTALL == 0)) || OLD_ENV=/dev/null
@@ -2140,6 +2245,7 @@ plan_text() {
   [[ -n "$port" ]] || { [[ "$ACTION" == update ]] && port=$(state_get "$DIR" "$([[ $MODE == docker ]] && echo PORT || echo WEB_PORT)"); }
   echo "  Port:     ${BIND}:${port:-first free from 3000}"
   echo "  Version:  $(version_text)"
+  [[ -z "$PGB_ARG" ]] || echo "  PgBouncer: $PGB_ARG"
   [[ -z "$DATA_DIR" ]] || echo "  Data:     $DATA_DIR"
   [[ "$BACKUP" == off ]] || echo "  Backups:  $BACKUP to $BACKUP_DIR (keep $BACKUP_KEEP)"
   [[ "$AUTO_UPDATE" == off ]] || echo "  Updates:  $AUTO_UPDATE"
@@ -2347,6 +2453,21 @@ prune_old_images() {
   docker image prune -f >/dev/null 2>&1 || true
 }
 
+# Warn when the workers open more connections than the bundled Postgres allows.
+scale_check() {
+  local w c max est pools
+  [[ "$PG_MODE" == docker ]] || return 0
+  [[ ":$(get_env COMPOSE_FILE):" != *:docker-compose.pgbouncer.yml:* ]] || return 0
+  w=$(get_env WORKER_REPLICAS); w=${w:-1}
+  c=$(get_env ZERODOT_WORKER_CONCURRENCY); c=${c:-20}
+  max=$(get_env ZERODOT_DB_MAX_CONNECTIONS); max=${max:-200}
+  [[ "$w$c$max" =~ ^[0-9]+$ ]] || return 0
+  pools=$(get_env ZERODOT_WORKER_POOLS | tr ',' '\n' | grep -c . || true)
+  ((pools > 0)) || pools=1
+  est=$((10#$w * (10#$c * pools + 10) + 20))
+  ((est * 100 <= 10#$max * 90)) || note "The workers open about $est database connections, and Postgres allows $max. Run: zerodot scale ${NAME} pgbouncer=on"
+}
+
 docker_mode() {
   set_env_once ZERODOT_BLOB_DIR "/blobs"
   # Passwords for the database and Valkey, so that nothing else in the network can use them.
@@ -2390,6 +2511,8 @@ docker_mode() {
   docker_queue
   docker_tunnel_token
   write_override
+  compose_files
+  scale_check
 
   # Use the images from GHCR. Build on the server only if the pull fails.
   if ! docker compose pull --quiet; then

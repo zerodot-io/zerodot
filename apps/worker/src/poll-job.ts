@@ -82,7 +82,11 @@ export type PollDeps = {
   db: Db;
   registry: NodeRegistry;
   secretKey: Buffer;
-  enqueueRun: (input: { runId: string; organizationId: string }) => Promise<void>;
+  enqueueRun: (input: {
+    runId: string;
+    organizationId: string;
+    workflowId: string;
+  }) => Promise<void>;
   /** Takes a lock for `key`. Returns a function that gives it back, or null when it is taken. */
   tryLock: (key: string, ttlMs: number) => Promise<(() => Promise<void>) | null>;
   signal: AbortSignal;
@@ -152,7 +156,13 @@ export async function handlePollJob(deps: PollDeps, data: PollJob): Promise<void
           triggerInput: item.data,
           idempotencyKey: pollRunKey(data.triggerId, item.key),
         });
-        if (created) await deps.enqueueRun({ runId: run.id, organizationId: data.organizationId });
+        if (created) {
+          await deps.enqueueRun({
+            runId: run.id,
+            organizationId: data.organizationId,
+            workflowId: trigger.workflowId,
+          });
+        }
       }
       await scope.workflows.savePollState(data.triggerId, outcome.next);
       if (outcome.fresh.length > 0) {

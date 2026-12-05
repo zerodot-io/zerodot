@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { drainDelayMs, startDraining } from "@zerodot/server/readiness.server";
 import { getServices } from "@zerodot/server/services.server";
 import { createApp } from "./app";
 
@@ -9,7 +10,7 @@ const log = (msg: string, fields: Record<string, unknown> = {}) =>
   console.log(JSON.stringify({ time: new Date().toISOString(), level: "info", msg, ...fields }));
 
 // Connect and run migrations first. A bad config stops the process here.
-await getServices();
+const { config } = await getServices();
 const app = createApp();
 await app.listen({ port, host });
 log("api.listening", { port });
@@ -19,8 +20,14 @@ async function stop() {
   if (stopping) return;
   stopping = true;
   log("api.stopping");
-  // SSE streams stay open. Close them after a short wait.
-  const force = setTimeout(() => app.server.closeAllConnections(), 10_000);
+  // `/readyz` answers 503 now. Keep serving until the load balancer sees it.
+  startDraining();
+  await new Promise((resolve) => setTimeout(resolve, drainDelayMs()));
+  // Requests that wait for a run can finish. SSE streams stay open, so close them after that.
+  const force = setTimeout(
+    () => app.server.closeAllConnections(),
+    config.ZERODOT_WEBHOOK_SYNC_TIMEOUT_MS + 5000,
+  );
   await app.close();
   clearTimeout(force);
   process.exit(0);

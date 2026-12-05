@@ -5,6 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import viteReact from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
+import { drainOnClose } from "./drain-plugin";
 
 // The .env file sits in the repo root. The server code reads process.env, so load it here.
 Object.assign(process.env, loadEnv("development", "../..", ""));
@@ -112,6 +113,7 @@ export default defineConfig({
   plugins: [
     browserCrypto,
     browserServerOnly,
+    drainOnClose,
     // Compiles i18n/*.json into src/paraglide (type-safe message functions).
     // The locale comes from the saved locale of the user (custom-user, see src/server.ts), then the
     // cookie, then Accept-Language, then English. No URL prefix.

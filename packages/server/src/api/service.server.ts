@@ -820,6 +820,7 @@ async function enqueueOrFail(ctx: ApiContext, run: RunRow, mode: "production" | 
     await ctx.services.enqueue({
       runId: run.id,
       organizationId: ctx.principal.organizationId,
+      workflowId: run.workflowId,
       mode,
     });
   } catch (error) {

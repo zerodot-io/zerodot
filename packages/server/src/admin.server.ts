@@ -111,6 +111,8 @@ export type AdminDeps = {
   db: Db;
   redis: Redis;
   queues: Record<QueueName, AdminQueue>;
+  /** The run queues of the worker pools. The page shows only the default one. */
+  poolQueues?: AdminQueue[];
   now?: () => number;
 };
 
@@ -260,16 +262,17 @@ export function createAdminOps(deps: AdminDeps) {
 
   /** Remove the jobs of a run that wait or are delayed. An active job stays: the worker aborts it. */
   async function removeRunJobs(runId: string): Promise<number> {
-    const queue = deps.queues.runs;
     let removed = 0;
-    const jobs = await queue.getJobs(["waiting", "delayed", "prioritized"], 0, 4999);
-    for (const job of jobs) {
-      if (job.name !== RUN_JOB_NAME || idField(job.data, "runId") !== runId) continue;
-      try {
-        await job.remove();
-        removed += 1;
-      } catch {
-        // A worker took the job at this moment. The cancel message stops it.
+    for (const queue of [deps.queues.runs, ...(deps.poolQueues ?? [])]) {
+      const jobs = await queue.getJobs(["waiting", "delayed", "prioritized"], 0, 4999);
+      for (const job of jobs) {
+        if (job.name !== RUN_JOB_NAME || idField(job.data, "runId") !== runId) continue;
+        try {
+          await job.remove();
+          removed += 1;
+        } catch {
+          // A worker took the job at this moment. The cancel message stops it.
+        }
       }
     }
     return removed;
@@ -405,8 +408,10 @@ export function createAdminOps(deps: AdminDeps) {
 // ---- Entry points. Each one checks the caller first. ----
 
 async function ops() {
-  const { db, redis, queue, systemQueue } = await getServices();
-  return createAdminOps({ db, redis, queues: { runs: queue, system: systemQueue } });
+  const { db, redis, runQueues, systemQueue } = await getServices();
+  const [runs, ...poolQueues] = runQueues.all();
+  if (!runs) throw new Error("There is no run queue");
+  return createAdminOps({ db, redis, queues: { runs, system: systemQueue }, poolQueues });
 }
 
 /** The queue names for display. */

@@ -61,11 +61,16 @@ export type ProcessDeps = {
    */
   saveSuccessNodeData?: boolean;
   /** Queue a new run. Used to start the error workflow. Without it, no error workflow starts. */
-  enqueueRun?: (input: { runId: string; organizationId: string }) => Promise<void>;
+  enqueueRun?: (input: {
+    runId: string;
+    organizationId: string;
+    workflowId: string;
+  }) => Promise<void>;
   /** Queue the run again after a delay. The run waits in the queue, not in this worker. */
   scheduleResume: (input: {
     runId: string;
     organizationId: string;
+    workflowId: string;
     delayMs: number;
   }) => Promise<void>;
 };
@@ -126,7 +131,13 @@ async function startErrorWorkflow(
     },
     idempotencyKey: `error:${failed.id}`,
   });
-  if (isNew) await deps.enqueueRun({ runId: created.id, organizationId: failed.organizationId });
+  if (isNew) {
+    await deps.enqueueRun({
+      runId: created.id,
+      organizationId: failed.organizationId,
+      workflowId: target.id,
+    });
+  }
 }
 
 /** Longest wait before an automatic retry: 1 hour. */
@@ -151,6 +162,7 @@ async function startAutoRetry(deps: ProcessDeps, scope: Scope, failed: RunRow): 
   await deps.scheduleResume({
     runId: created.id,
     organizationId: failed.organizationId,
+    workflowId: failed.workflowId,
     delayMs: Math.min(source.autoRetryBackoffMs, MAX_AUTO_RETRY_BACKOFF_MS),
   });
   log("info", "run.auto_retry", {
@@ -174,7 +186,8 @@ const isOmitted = (output: unknown): boolean =>
 /** Run one workflow run. Safe to call again for the same run: it resumes. */
 export async function processRun(
   deps: ProcessDeps,
-  job: { runId: string; organizationId: string },
+  /** `nested`: a sub-workflow that runs inside the job of its parent. */
+  job: { runId: string; organizationId: string; nested?: boolean },
   jobSignal?: AbortSignal,
   /** An admin cancelled the run. This ends the run as cancelled. It is not a shutdown. */
   cancelSignal?: AbortSignal,
@@ -305,12 +318,16 @@ export async function processRun(
       idempotencyKey: `sub:${job.runId}:${randomUUID()}`,
     });
     if (!options.wait) {
-      await deps.enqueueRun?.({ runId: created.id, organizationId: job.organizationId });
+      await deps.enqueueRun?.({
+        runId: created.id,
+        organizationId: job.organizationId,
+        workflowId,
+      });
       return { runId: created.id };
     }
     await processRun(
       deps,
-      { runId: created.id, organizationId: job.organizationId },
+      { runId: created.id, organizationId: job.organizationId, nested: true },
       signal,
       cancelSignal,
     );
@@ -551,6 +568,7 @@ export async function processRun(
       await deps.scheduleResume({
         runId: job.runId,
         organizationId: job.organizationId,
+        workflowId: run.workflowId,
         delayMs: result.resumeAt - Date.now(),
       });
       await scope.runs.setWaiting(job.runId);
@@ -576,9 +594,21 @@ export async function processRun(
       error = { message: `Run timed out after ${runTimeoutMs} ms` };
     }
     if (status === "cancelled" && !cancelled && jobSignal?.aborted) {
-      // Worker is shutting down. Leave the run as running so another worker resumes it.
       log("warn", "run.interrupted", { run: { id: job.runId } });
-      return;
+      if (!job.nested) {
+        // Worker is shutting down. Leave the run as running and queue it again, so another worker
+        // resumes it now. If this fails, BullMQ tries the job again.
+        await deps.scheduleResume({
+          runId: job.runId,
+          organizationId: job.organizationId,
+          workflowId: run.workflowId,
+          delayMs: 0,
+        });
+        return;
+      }
+      // A sub-workflow that its parent waits for. The parent starts a new one when it resumes,
+      // so this one ends. Left as running, the sweep would later run it alone, a second time.
+      error = { message: "The parent run stopped before this run ended" };
     }
     await rollupRun(await scope.runs.finish(job.runId, { status, error }));
     await publish({ type: "run.finished", runId: job.runId, status, error });

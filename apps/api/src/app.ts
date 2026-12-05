@@ -40,6 +40,10 @@ export function createApp() {
   };
 
   app.get("/healthz", () => ({ ok: true, service: "api" }));
+  serve(["GET"], "/readyz", async () => {
+    const { readyResponse } = await import("@zerodot/server/readiness.server");
+    return readyResponse();
+  });
 
   serve(["GET", "POST", "PATCH", "DELETE"], "/api/v1/*", async (request) => {
     const { handleApi } = await import("@zerodot/server/api/handler.server");

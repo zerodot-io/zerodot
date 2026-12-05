@@ -40,6 +40,12 @@ describe("forOrganization", { skip: !url }, () => {
   });
   after(() => handle.close());
 
+  it("refuses to migrate with a pool of 1 connection", async () => {
+    const one = createDb(url ?? "postgres://unused", { max: 1 });
+    await assert.rejects(runMigrations(one), /2 connections or more/);
+    await one.close();
+  });
+
   it("rejects empty organizationId", () => {
     assert.throws(() => forOrganization(db, ""));
   });

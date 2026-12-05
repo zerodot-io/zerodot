@@ -1,0 +1,10 @@
+{{- if .Values.worker.keda.enabled }}
+{{ include "zerodot.scaledObject" (dict "root" . "component" "worker" "pool" "" "concurrency" .Values.worker.concurrency "keda" .Values.worker.keda) }}
+{{- end }}
+{{- range $pool := .Values.worker.pools }}
+{{- if ($pool.keda | default dict).enabled }}
+{{- /* A pool takes the settings of worker.keda that it does not set. */}}
+---
+{{ include "zerodot.scaledObject" (dict "root" $ "component" (printf "worker-%s" $pool.name) "pool" $pool.name "concurrency" ($pool.concurrency | default $.Values.worker.concurrency) "keda" (mergeOverwrite (deepCopy $.Values.worker.keda) $pool.keda)) }}
+{{- end }}
+{{- end }}

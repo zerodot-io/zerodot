@@ -33,7 +33,7 @@ async function build(): Promise<ApiServices> {
         }
       : undefined,
     rateLimitPerMinute: app.config.ZERODOT_API_RATE_LIMIT_PER_MINUTE,
-    enqueue: (input) => enqueueRun(app.queue, input),
+    enqueue: (input) => enqueueRun(app.runQueues, input),
     async hit(key) {
       const windowKey = `rl:api:${key}:${Math.floor(Date.now() / 60_000)}`;
       const hits = await app.redis.incr(windowKey);

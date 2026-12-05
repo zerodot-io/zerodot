@@ -33,7 +33,11 @@ export type ListenDeps = {
   db: Db;
   registry: NodeRegistry;
   secretKey: Buffer;
-  enqueueRun: (input: { runId: string; organizationId: string }) => Promise<void>;
+  enqueueRun: (input: {
+    runId: string;
+    organizationId: string;
+    workflowId: string;
+  }) => Promise<void>;
   /** Takes a lock for `key`. Returns null when another worker has it. */
   acquire: (key: string, ttlMs: number) => Promise<ListenLock | null>;
   signal: AbortSignal;
@@ -135,7 +139,11 @@ export function createListenManager(deps: ListenDeps) {
             idempotencyKey: listenRunKey(row.triggerId, item.key),
           });
           if (created) {
-            await deps.enqueueRun({ runId: run.id, organizationId: row.organizationId });
+            await deps.enqueueRun({
+              runId: run.id,
+              organizationId: row.organizationId,
+              workflowId: trigger.workflowId,
+            });
           }
         },
         fail(error) {

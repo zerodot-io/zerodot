@@ -56,6 +56,8 @@ Commands:
   doctor [NAME|--all]        Check the health of an install (changes nothing)
   workers [NAME] [set N | concurrency N | sandboxes N] [--raise-db] [--yes]
                              Show or change workers, runs per worker and sandboxes
+  scale [NAME] [worker=N] [sandbox=N] [concurrency=N] [pgbouncer=on|off] [pool-size=N] [--raise-db] [--yes]
+                             Show or change several scale settings at once
   config [NAME] [list | available | get KEY | set KEY=VALUE... | on KEY... | off KEY... | unset KEY...] [--yes] [--no-restart] [--force]
                              Show or change .env settings (secrets stay hidden). Asks before it restarts
   uninstall [NAME] [OPTIONS] Remove the install. Options go to install.sh (--purge)
@@ -1158,8 +1160,48 @@ db_max() {
   return 0
 }
 
-# est_conns WORKERS CONCURRENCY SYSTEM: each worker opens about concurrency + system + 5. web and api: 10 each.
-est_conns() { echo $(($1 * ($2 + $3 + 5) + 20)); }
+# est_conns WORKERS CONCURRENCY SYSTEM [POOLS]: each worker opens about concurrency for each pool that it
+# serves, + system + 5. web and api: 10 each.
+est_conns() { echo $(($1 * ($2 * ${4:-1} + $3 + 5) + 20)); }
+
+# compose_list DIR: the compose files of the install, one in each line. From COMPOSE_FILE in .env,
+# else the files that compose reads by itself.
+compose_list() {
+  local cur
+  cur=$(env_get "$1" COMPOSE_FILE)
+  if [[ -n "$cur" ]]; then tr ':' '\n' <<<"$cur"; return 0; fi
+  echo docker-compose.yml
+  [[ ! -f "$1/docker-compose.override.yml" ]] || echo docker-compose.override.yml
+}
+
+# pgbouncer_on DIR
+pgbouncer_on() { [[ ":$(env_get "$1" COMPOSE_FILE):" == *:docker-compose.pgbouncer.yml:* ]]; }
+
+# pgbouncer_write DIR on|off: add or remove the PgBouncer file in COMPOSE_FILE. Other files stay.
+pgbouncer_write() {
+  local f list="" plain=docker-compose.yml
+  while IFS= read -r f; do
+    [[ -z "$f" || "$f" == docker-compose.pgbouncer.yml ]] || list="${list:+$list:}$f"
+  done < <(compose_list "$1")
+  [[ "$2" != on ]] || list="${list}:docker-compose.pgbouncer.yml"
+  [[ ! -f "$1/docker-compose.override.yml" ]] || plain="$plain:docker-compose.override.yml"
+  # The files that compose reads by itself need no COMPOSE_FILE.
+  if [[ "$list" == "$plain" ]]; then env_unset "$1" COMPOSE_FILE; else env_set "$1" COMPOSE_FILE "$list"; fi
+}
+
+# served_pools DIR: the number of pools in ZERODOT_WORKER_POOLS of the worker service. At least 1.
+served_pools() {
+  local n
+  n=$(env_get "$1" ZERODOT_WORKER_POOLS | tr ',' '\n' | tr -d ' \t' | sort -u | grep -c . || true)
+  ((n > 0)) || n=1
+  echo "$n"
+}
+
+# pg_conns APP_CONNECTIONS PGBOUNCER(0|1) POOL_SIZE: the connections that reach Postgres.
+pg_conns() { if (($2 && $1 > $3)); then echo "$3"; else echo "$1"; fi; }
+
+# raised_max CONNECTIONS: a new max_connections with room, in steps of 50.
+raised_max() { echo $((($1 * 125 + 4999) / 5000 * 50)); }
 
 workers_usage() { echo "Use: zerodot workers [NAME] [set N | concurrency N | sandboxes N] [--raise-db] [--yes]"; }
 
@@ -1170,7 +1212,11 @@ workers_show() {
   s=$(env_num "$DIR" ZERODOT_SYSTEM_CONCURRENCY 5)
   sb=$(env_num "$DIR" SANDBOX_REPLICAS 1)
   sbc=$(env_num "$DIR" SANDBOX_MAX_CONCURRENCY 4)
-  est=$(est_conns "$w" "$c" "$s")
+  est=$(est_conns "$w" "$c" "$s" "$(served_pools "$DIR")")
+  local pgb=0 pool app="$est"
+  pool=$(env_num "$DIR" ZERODOT_PGBOUNCER_POOL_SIZE 40)
+  ! pgbouncer_on "$DIR" || pgb=1
+  est=$(pg_conns "$app" "$pgb" "$pool")
   max=$(db_max)
   if [[ "$MODE" == docker ]]; then
     if command -v docker >/dev/null 2>&1; then
@@ -1190,6 +1236,9 @@ workers_show() {
     line="$est of unknown (max_connections not readable)"
   fi
   echo "  DB connections:    $line"
+  if ((pgb)); then echo "  PgBouncer:         on, $pool server connections. The apps open about $app to it"
+  elif [[ "$MODE" == docker ]]; then echo "  PgBouncer:         off"; fi
+  [[ -z "$(env_get "$DIR" ZERODOT_POOLS)" ]] || echo "  Worker pools:      set (ZERODOT_POOLS in .env)"
   if [[ -n "$max" ]] && ((est * 100 > max * 90)); then note "Over 90% of max_connections. Lower the numbers or raise the limit."; fi
 }
 
@@ -1235,10 +1284,13 @@ cmd_workers() {
   if [[ "$MODE" == docker ]]; then w=$(env_num "$DIR" WORKER_REPLICAS 1); else w=1; fi
   c=$(env_num "$DIR" ZERODOT_WORKER_CONCURRENCY 20)
   s=$(env_num "$DIR" ZERODOT_SYSTEM_CONCURRENCY 5)
-  cur=$(est_conns "$w" "$c" "$s")
+  local pgb=0 pool
+  pool=$(env_num "$DIR" ZERODOT_PGBOUNCER_POOL_SIZE 40)
+  ! pgbouncer_on "$DIR" || pgb=1
+  cur=$(pg_conns "$(est_conns "$w" "$c" "$s" "$(served_pools "$DIR")")" "$pgb" "$pool")
   [[ "$action" != set ]] || w=$new
   [[ "$action" != concurrency ]] || c=$new
-  est=$(est_conns "$w" "$c" "$s")
+  est=$(pg_conns "$(est_conns "$w" "$c" "$s" "$(served_pools "$DIR")")" "$pgb" "$pool")
 
   newmax=""
   if [[ "$action" != sandboxes ]]; then
@@ -1248,7 +1300,7 @@ cmd_workers() {
     elif ((est * 100 > max * 90 && est > cur)); then
       if [[ "$MODE" == docker && ( -z "$(state_get "$DIR" PG_MODE)" || "$(state_get "$DIR" PG_MODE)" == docker ) ]]; then
         if ((raise)); then
-          newmax=$(((est * 125 + 4999) / 5000 * 50))
+          newmax=$(raised_max "$est")
         else
           die "The estimate is $est connections. The database allows $max. Add --raise-db to raise the limit (Postgres restarts), or use lower numbers."
         fi
@@ -1273,6 +1325,109 @@ cmd_workers() {
     cd "$DIR"
     [[ -z "$newmax" ]] || docker compose up -d --no-deps postgres
     docker compose up -d --no-deps worker sandbox
+  else
+    command -v systemctl >/dev/null 2>&1 || { note "systemctl was not found. Restart ${NAME}-worker yourself."; return 0; }
+    systemctl restart "${NAME}-worker"
+  fi
+  ok "Applied"
+}
+
+scale_usage() { echo "Use: zerodot scale [NAME] [worker=N] [sandbox=N] [concurrency=N] [pgbouncer=on|off] [pool-size=N] [--raise-db] [--yes]"; }
+
+cmd_scale() {
+  local yes=0 raise=0 a k v first="${1:-}"
+  local new_w="" new_sb="" new_c="" new_pgb="" new_pool="" pairs=()
+  need_installs
+  if [[ -n "$first" && "$first" != -* && "$first" != *=* ]]; then
+    match_install "$first" || die "No install matches '$first'. Run: zerodot list"
+    shift
+    pick_install "$first"
+  else
+    pick_install ""
+  fi
+  for a in "$@"; do
+    case "$a" in
+      -y | --yes) yes=1; continue ;;
+      --raise-db) raise=1; continue ;;
+      *=*) ;;
+      *) die "Unknown argument '$a'. $(scale_usage)" ;;
+    esac
+    k="${a%%=*}"; v="${a#*=}"
+    case "$k" in
+      worker | workers) is_int "$v" 1 50 || die "worker must be a whole number from 1 to 50."; new_w=$((10#$v)) ;;
+      sandbox | sandboxes) is_int "$v" 1 20 || die "sandbox must be a whole number from 1 to 20."; new_sb=$((10#$v)) ;;
+      concurrency) is_int "$v" 1 200 || die "concurrency must be a whole number from 1 to 200."; new_c=$((10#$v)) ;;
+      pgbouncer) [[ "$v" == on || "$v" == off ]] || die "pgbouncer must be on or off."; new_pgb="$v" ;;
+      pool-size) is_int "$v" 2 1000 || die "pool-size must be a whole number from 2 to 1000."; new_pool=$((10#$v)) ;;
+      *) die "Unknown setting '$k'. $(scale_usage)" ;;
+    esac
+  done
+  if [[ -z "$new_w$new_sb$new_c$new_pgb$new_pool" ]]; then workers_show; return 0; fi
+  env_check "$DIR"
+  if [[ "$MODE" != docker && -n "$new_w$new_sb$new_pgb$new_pool" ]]; then
+    die "Native mode has one worker service. Only concurrency=N works: zerodot scale $NAME concurrency=N"
+  fi
+  local pg_mode
+  pg_mode=$(state_get "$DIR" PG_MODE)
+  if [[ "$new_pgb" == on ]]; then
+    [[ -z "$pg_mode" || "$pg_mode" == docker ]] || die "PgBouncer here is only for the Postgres of the install. For another database, point DATABASE_URL at your own pooler."
+    [[ -f "$DIR/docker-compose.pgbouncer.yml" ]] || die "This release has no docker-compose.pgbouncer.yml. Update first: zerodot update $NAME"
+  fi
+
+  local w=1 sb c s pgb=0 pool old_w=1 old_sb old_c old_pgb old_pool
+  [[ "$MODE" != docker ]] || old_w=$(env_num "$DIR" WORKER_REPLICAS 1)
+  old_sb=$(env_num "$DIR" SANDBOX_REPLICAS 1)
+  old_c=$(env_num "$DIR" ZERODOT_WORKER_CONCURRENCY 20)
+  s=$(env_num "$DIR" ZERODOT_SYSTEM_CONCURRENCY 5)
+  old_pool=$(env_num "$DIR" ZERODOT_PGBOUNCER_POOL_SIZE 40)
+  old_pgb=off
+  ! pgbouncer_on "$DIR" || old_pgb=on
+  w=${new_w:-$old_w}; sb=${new_sb:-$old_sb}; c=${new_c:-$old_c}; pool=${new_pool:-$old_pool}
+  [[ "${new_pgb:-$old_pgb}" != on ]] || pgb=1
+
+  local app est cur max newmax=""
+  local pools
+  pools=$(served_pools "$DIR")
+  app=$(est_conns "$w" "$c" "$s" "$pools")
+  est=$(pg_conns "$app" "$pgb" "$pool")
+  cur=$(pg_conns "$(est_conns "$old_w" "$old_c" "$s" "$pools")" "$([[ $old_pgb == on ]] && echo 1 || echo 0)" "$old_pool")
+  max=$(db_max)
+  # ZERODOT_PGBOUNCER_MAX_CLIENTS: PgBouncer refuses the connections over it.
+  local clients
+  clients=$(env_num "$DIR" ZERODOT_PGBOUNCER_MAX_CLIENTS 2000)
+  ((pgb == 0 || app <= clients)) || die "The apps would open about $app connections. PgBouncer accepts $clients. Raise it: zerodot config $NAME set ZERODOT_PGBOUNCER_MAX_CLIENTS=N"
+  if [[ -z "$max" ]]; then
+    note "max_connections is not known. Postgres gets about $est connections. Check it yourself."
+  elif ((est * 100 > max * 90 && est > cur)); then
+    if [[ "$MODE" == docker && ( -z "$pg_mode" || "$pg_mode" == docker ) ]]; then
+      if ((raise)); then newmax=$(raised_max "$est")
+      else die "Postgres would get about $est connections. It allows $max. Add --raise-db (Postgres restarts), pgbouncer=on, or use lower numbers."; fi
+    else
+      die "Postgres would get about $est connections. It allows $max. Raise max_connections in Postgres, then run again."
+    fi
+  fi
+
+  [[ -z "$new_w" ]] || { echo "  Workers:           $old_w -> $w"; pairs+=("WORKER_REPLICAS=$w"); }
+  [[ -z "$new_sb" ]] || { echo "  Sandboxes:         $old_sb -> $sb"; pairs+=("SANDBOX_REPLICAS=$sb"); }
+  [[ -z "$new_c" ]] || { echo "  Runs per worker:   $old_c -> $c"; pairs+=("ZERODOT_WORKER_CONCURRENCY=$c"); }
+  [[ -z "$new_pool" ]] || { echo "  PgBouncer pool:    $old_pool -> $pool"; pairs+=("ZERODOT_PGBOUNCER_POOL_SIZE=$pool"); }
+  [[ -z "$new_pgb" ]] || echo "  PgBouncer:         $old_pgb -> $new_pgb"
+  echo "  DB connections:    about $est reach Postgres"
+  if [[ -n "$newmax" ]]; then
+    echo "  ZERODOT_DB_MAX_CONNECTIONS: $max -> $newmax"
+    note "Postgres restarts. The install is offline for a few seconds."
+  fi
+  [[ -z "$new_pgb" || "$new_pgb" == "$old_pgb" ]] || note "web, api and worker start again. The install is offline for a few seconds."
+  ((yes)) || ask_yes "Apply this change to ${NAME}?"
+  env_backup "$DIR"
+  for a in ${pairs[@]+"${pairs[@]}"}; do env_set "$DIR" "${a%%=*}" "${a#*=}"; done
+  [[ -z "$newmax" ]] || env_set "$DIR" ZERODOT_DB_MAX_CONNECTIONS "$newmax"
+  [[ -z "$new_pgb" ]] || pgbouncer_write "$DIR" "$new_pgb"
+  ok "Wrote .env"
+  if [[ "$MODE" == docker ]]; then
+    cd "$DIR"
+    # Removes the PgBouncer container when it is off now.
+    docker compose up -d --remove-orphans || die "docker compose up failed. See the messages above."
   else
     command -v systemctl >/dev/null 2>&1 || { note "systemctl was not found. Restart ${NAME}-worker yourself."; return 0; }
     systemctl restart "${NAME}-worker"
@@ -1713,6 +1868,7 @@ case "$cmd" in
   clear-logs) cmd_clear_logs "${@:2}" ;;
   doctor) cmd_doctor "${@:2}" ;;
   workers) cmd_workers "${@:2}" ;;
+  scale) cmd_scale "${@:2}" ;;
   config) cmd_config "${@:2}" ;;
   uninstall) cmd_uninstall "${@:2}" ;;
   *) usage >&2; die "Unknown command '$cmd'." ;;

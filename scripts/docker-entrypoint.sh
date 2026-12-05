@@ -7,7 +7,9 @@ case "$1" in
   web)
     # Set PORT for web only. sandbox and worker also read PORT, with other defaults.
     export PORT=3000
-    exec pnpm --filter @zerodot/web start
+    # Run Vite itself, not through pnpm, so the stop signal reaches it.
+    cd apps/web
+    exec ./node_modules/.bin/vite preview --host 0.0.0.0 --port 3000
     ;;
   api) exec node apps/api/dist/index.js ;;
   worker) exec node apps/worker/dist/index.js ;;

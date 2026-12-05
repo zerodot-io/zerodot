@@ -101,7 +101,12 @@ export async function purgeRuns(
   return { testRuns, productionRuns, batches, complete };
 }
 
-export type StuckRun = { id: string; organizationId: string; mode: "production" | "test" };
+export type StuckRun = {
+  id: string;
+  organizationId: string;
+  workflowId: string;
+  mode: "production" | "test";
+};
 
 /**
  * Runs that are queued since before `queuedBefore`, or running since before `runningBefore`,
@@ -114,12 +119,18 @@ export async function listStuckRuns(
   const rows = await db.execute<{
     id: string;
     organization_id: string;
+    workflow_id: string;
     mode: "production" | "test";
   }>(sql`
-    select id, organization_id, mode from run
+    select id, organization_id, workflow_id, mode from run
     where (status = 'queued' and created_at < ${options.queuedBefore.toISOString()}::timestamptz)
        or (status = 'running' and coalesce(started_at, created_at) < ${options.runningBefore.toISOString()}::timestamptz)
     order by created_at
     limit ${options.limit ?? 500}`);
-  return rows.map((r) => ({ id: r.id, organizationId: r.organization_id, mode: r.mode }));
+  return rows.map((r) => ({
+    id: r.id,
+    organizationId: r.organization_id,
+    workflowId: r.workflow_id,
+    mode: r.mode,
+  }));
 }

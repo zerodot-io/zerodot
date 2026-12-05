@@ -607,6 +607,11 @@ describe("processRun", { skip: !(databaseUrl && valkeyUrl) }, () => {
     stop.abort();
     await other;
     assert.equal((await scope.runs.get(interrupted.id))?.status, "running");
+    // Another worker gets it at once.
+    assert.deepEqual(
+      resumes.filter((r) => r.runId === interrupted.id).map((r) => r.delayMs),
+      [0],
+    );
 
     // A run that ended before the cancel stays as it is.
     const done = await newRun();
@@ -616,6 +621,76 @@ describe("processRun", { skip: !(databaseUrl && valkeyUrl) }, () => {
     late.abort();
     await processRun(deps, { runId: done.id, organizationId: "o1" }, undefined, late.signal);
     assert.equal((await scope.runs.get(done.id))?.status, "succeeded");
+  });
+
+  it("a stop cancels an awaited sub-workflow, and the resumed parent starts a new one", async () => {
+    const scope = forOrganization(handle.db, "o1");
+    const node = (id: string, type: string, config: Record<string, unknown>) => ({
+      id,
+      type,
+      name: id,
+      position: { x: 0, y: 0 },
+      config,
+    });
+    const graphOf = (second: ReturnType<typeof node>) => ({
+      schema: 1,
+      nodes: [node("t", "trigger.manual", {}), second],
+      edges: [{ id: "e", from: "t", fromPort: "out", to: second.id, toPort: "in" }],
+    });
+    const publish = async (name: string, second: ReturnType<typeof node>) => {
+      const wf = await scope.workflows.create({ name });
+      const version = await scope.workflows.publish(wf.id, {
+        graph: graphOf(second),
+        triggerNodes: [{ id: "t", type: "trigger.manual", config: {} }],
+        userId: null,
+      });
+      return { id: wf.id, versionId: version?.id };
+    };
+    const child = await publish(
+      "slow child",
+      node("h", "http.request", { method: "GET", url: "https://slow.example.com/" }),
+    );
+    const parent = await publish(
+      "waiting parent",
+      node("x", "flow.execute_workflow", { workflowId: child.id }),
+    );
+    const { run } = await scope.runs.create({
+      workflowId: parent.id,
+      mode: "production",
+      versionId: parent.versionId,
+      triggerType: "manual",
+      triggerNodeId: "t",
+      triggerInput: {},
+    });
+    const childRuns = async () =>
+      (
+        await handle.client<{ status: string }[]>`
+          select status from run where idempotency_key like ${`sub:${run.id}:%`}
+          order by created_at`
+      ).map((r) => r.status);
+
+    let called = () => {};
+    const inChild = new Promise<void>((resolve) => {
+      called = resolve;
+    });
+    mock.method(globalThis, "fetch", (_url: string, init?: { signal?: AbortSignal }) => {
+      called();
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    });
+    const stop = new AbortController();
+    const first = processRun(deps, { runId: run.id, organizationId: "o1" }, stop.signal);
+    await inChild;
+    stop.abort();
+    await first;
+    assert.equal((await scope.runs.get(run.id))?.status, "running");
+    assert.deepEqual(await childRuns(), ["cancelled"]);
+
+    mock.method(globalThis, "fetch", async () => new Response("ok"));
+    await processRun(deps, { runId: run.id, organizationId: "o1" });
+    assert.equal((await scope.runs.get(run.id))?.status, "succeeded");
+    assert.deepEqual(await childRuns(), ["cancelled", "succeeded"]);
   });
 
   it("switch sends the run down the matching case", async () => {
