@@ -117,3 +117,38 @@ By default the apps use `VALKEY_URL` only. For high availability set one of thes
 - `VALKEY_URL` must stay set. In Sentinel mode the apps ignore it. In Cluster mode it is the first node, and the client finds the other nodes.
 - In Cluster mode all queue keys use the prefix `{zerodot}`, so they share one hash slot. Changing mode does not move jobs: drain the queues first.
 - Valkey must keep its data (AOF on). The sweep job queues again the runs that lost their job.
+
+## Webhook load test
+
+`apps/worker/src/webhook-load.ts` sends requests to a webhook at a fixed rate. It does not wait for an answer before it sends the next request, and it measures latency from the planned send time. With `--api` and `--key`, it then waits until no run is queued or running.
+
+```bash
+pnpm --filter @zerodot/worker run load:webhook --url https://zerodot.example.com/hooks/TOKEN \
+  --rps 200 --seconds 30 --api https://zerodot.example.com --key API_KEY
+```
+
+One token accepts 6000 requests in a minute by default (`ZERODOT_WEBHOOK_RATE_LIMIT_PER_MINUTE`). Set it to 0 for the test. The test measures a webhook that answers at once. A webhook that waits for the run also has the limit `ZERODOT_MAX_HELD_WEBHOOKS` (default 500). Test an instance that you can fill with runs.
+
+### Measured results
+
+Code at commit `2a35265`. Apple M3 Pro (12 cores, 18 GB). Postgres 17 and Valkey 8 in a Docker VM (12 CPUs, 9.4 GB). One API process and the workers ran from the build with `NODE_ENV=production`, on the same machine as the load generator. Workflow: webhook, then one Set node. 20 runs at once in each worker. Webhook rate limit off. 30 seconds for each run. All requests got status 202, all runs succeeded, and the logs had no errors.
+
+| Workers | PgBouncer | Requests/s | Runs finished/s | p50 ms | p95 ms | p99 ms |
+| ------- | --------- | ---------- | --------------- | ------ | ------ | ------ |
+| 1       | no        | 100        | 100             | 4      | 10     | 189    |
+| 1       | no        | 200        | 200             | 6      | 2599   | 2965   |
+| 1       | no        | 200        | 200             | 4      | 41     | 469    |
+| 1       | no        | 400        | 374             | 5      | 16     | 55     |
+| 1       | no        | 400        | 380             | 5      | 14     | 55     |
+| 3       | no        | 100        | 100             | 4      | 22     | 117    |
+| 3       | no        | 200        | 196             | 4      | 13     | 66     |
+| 3       | no        | 400        | 295             | 9      | 221    | 999    |
+| 3       | no        | 400        | 351             | 8      | 17     | 131    |
+| 3       | 40        | 200        | 200             | 4      | 14     | 46     |
+| 3       | 40        | 400        | 361             | 16     | 69     | 290    |
+
+"Runs finished/s" is the number of requests divided by the time until the last run ended. The PgBouncer value is the pool size.
+
+- The tail latency changed much between equal runs. Do not read one run as a limit.
+- Three workers were not faster than one here. All processes shared one machine, and this workflow does almost no work. More workers help when runs wait on slow nodes or use much CPU on their own machines.
+- These numbers are not a capacity promise. Measure your workflows on your hardware.

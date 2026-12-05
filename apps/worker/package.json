@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch --exclude \"../../.zerodot/**\" --exclude \".zerodot/**\" --env-file=../../.env src/index.ts",
     "build": "tsup",
+    "load:webhook": "tsx src/webhook-load.ts",
     "check-types": "tsc -p tsconfig.json",
     "test": "tsx --test src/*.test.ts"
   },
