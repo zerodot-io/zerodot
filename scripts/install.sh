@@ -233,6 +233,7 @@ Environment variables:
   CERTBOT_EMAIL      Email for Let's Encrypt (--proxy nginx). Optional.
   WORKER_REPLICAS, SANDBOX_REPLICAS, ZERODOT_WORKER_CONCURRENCY, ZERODOT_PGBOUNCER (on|off)
                      Same as --workers, --sandboxes, --concurrency and --pgbouncer. Options win.
+                     Only a new install reads them. For an update, use the options or "zerodot scale".
 EOF
 }
 
@@ -278,14 +279,7 @@ env_file() {
   done <"$1"
 }
 
-# Scale settings from the environment, for scripted installs. The options come later, so they win.
-PGB_ARG="${ZERODOT_PGBOUNCER:-}"
-[[ -z "$PGB_ARG" || "$PGB_ARG" == on || "$PGB_ARG" == off ]] || opt_fail "ZERODOT_PGBOUNCER must be on or off."
-for k in WORKER_REPLICAS SANDBOX_REPLICAS ZERODOT_WORKER_CONCURRENCY; do
-  [[ -z "${!k:-}" ]] && continue
-  opt_number "$k" "${!k}" 1
-  env_opt "$k=${!k}"
-done
+PGB_ARG=""
 
 while (($#)); do
   case "$1" in
@@ -1655,6 +1649,23 @@ ask_no() {
   ask "$1? [y/N] " "N"
   [[ "$REPLY" =~ ^[Yy] ]]
 }
+# Scale settings from the environment, for scripted installs. Only for a new install: a variable that
+# stays in a shell or a timer must not change an install on each update. Options win.
+scale_env() {
+  local k v
+  for k in WORKER_REPLICAS SANDBOX_REPLICAS ZERODOT_WORKER_CONCURRENCY; do
+    v="${!k:-}"
+    [[ -n "$v" && -z "$(env_value "$k")" ]] || continue
+    [[ "$v" =~ ^[0-9]{1,4}$ ]] && ((10#$v >= 1)) || die "$k must be a whole number, 1 or more."
+    [[ "$MODE" == docker || "$k" == ZERODOT_WORKER_CONCURRENCY ]] || die "$k is for Docker mode."
+    ENV_SETS+=("$k=$v")
+  done
+  v="${ZERODOT_PGBOUNCER:-}"
+  [[ -n "$v" && -z "$PGB_ARG" ]] || return 0
+  [[ "$v" == on || "$v" == off ]] || die "ZERODOT_PGBOUNCER must be on or off."
+  PGB_ARG="$v"
+}
+
 # One question for people who want more than one worker. Without a person to ask, or with a scale
 # option, nothing is asked, and the install has one worker.
 scale_settings() {
@@ -2031,7 +2042,8 @@ else
   # 8. Advanced: port, admins, signup, version, backups, updates.
   ((AUTO)) || ((YES)) || ! have_tty || more_settings
   AUTO=0
-  # 9. Scaling. Both setups ask the one question.
+  # 9. Scaling. From the environment, else both setups ask the one question.
+  scale_env
   scale_settings
 fi
 DO_SWAP="${DO_SWAP:-1}"; DO_FIREWALL="${DO_FIREWALL:-1}"; DO_CERTBOT="${DO_CERTBOT:-1}"

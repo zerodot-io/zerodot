@@ -297,7 +297,7 @@ bash install.sh zerodot.example.com --admin-email me@example.com --disable-signu
 
 ### Resources and data
 
-A new install at a terminal asks one question, "Configure scaling? [y/N]". With Yes, it asks for the workers, the runs per worker, the code sandboxes and PgBouncer. With `--yes` or without a terminal, it asks nothing. Give the options below, or set `WORKER_REPLICAS`, `SANDBOX_REPLICAS`, `ZERODOT_WORKER_CONCURRENCY` or `ZERODOT_PGBOUNCER` in the environment. Later, use `zerodot scale`.
+A new install at a terminal asks one question, "Configure scaling? [y/N]". With Yes, it asks for the workers, the runs per worker, the code sandboxes and PgBouncer. With `--yes` or without a terminal, it asks nothing. Give the options below, or set `WORKER_REPLICAS`, `SANDBOX_REPLICAS`, `ZERODOT_WORKER_CONCURRENCY` or `ZERODOT_PGBOUNCER` in the environment. Only a new install reads these variables. Later, use `zerodot scale`.
 
 | Option                    | Setting                        | Default |
 | ------------------------- | ------------------------------ | ------- |

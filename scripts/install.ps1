@@ -43,11 +43,11 @@ param(
   [string[]]$Set = @(),
   [string]$EnvFile = "",
   # Scale: worker containers, code sandbox containers, runs at once in each worker. 0: not changed.
-  # Also from the environment: WORKER_REPLICAS, SANDBOX_REPLICAS, ZERODOT_WORKER_CONCURRENCY.
+  # A new install also reads WORKER_REPLICAS, SANDBOX_REPLICAS, ZERODOT_WORKER_CONCURRENCY.
   [int]$Workers = 0,
   [int]$Sandboxes = 0,
   [int]$Concurrency = 0,
-  # PgBouncer in front of Postgres: on or off. Also from the environment: ZERODOT_PGBOUNCER.
+  # PgBouncer in front of Postgres: on or off. A new install also reads ZERODOT_PGBOUNCER.
   [ValidateSet("", "on", "off")]
   [string]$PgBouncer = "",
   # Stop and remove the containers. The data and the folder stay.
@@ -119,24 +119,16 @@ if ($DisableSignup) { Add-Setting "ZERODOT_SIGNUP_DISABLED=true" }
 if ($EnableSignup) { Add-Setting "ZERODOT_SIGNUP_DISABLED=false" }
 if ($TrustedOrigins) { Add-Setting "ZERODOT_TRUSTED_ORIGINS=$TrustedOrigins" }
 foreach ($kv in $Set) { Add-Setting $kv }
-# Scale settings. An option wins over -Set, -Set wins over the environment.
-function Add-Scale([string]$key, [int]$option, [int]$max) {
-  $v = "$option"
-  if ($option -eq 0) {
-    $v = [Environment]::GetEnvironmentVariable($key)
-    if (-not $v -or ($Sets | Where-Object { $_.StartsWith("$key=") })) { return }
-  }
+# Scale settings from the options.
+function Add-Scale([string]$key, [string]$v, [int]$max) {
   if ($v -notmatch '^[0-9]{1,4}$' -or [int]$v -lt 1 -or [int]$v -gt $max) { Write-Host "error: $key must be a whole number from 1 to $max." -ForegroundColor Red; exit 1 }
   Add-Setting "$key=$v"
 }
-Add-Scale "WORKER_REPLICAS" $Workers 50
-Add-Scale "SANDBOX_REPLICAS" $Sandboxes 20
-Add-Scale "ZERODOT_WORKER_CONCURRENCY" $Concurrency 200
+$ScaleMax = [ordered]@{ WORKER_REPLICAS = 50; SANDBOX_REPLICAS = 20; ZERODOT_WORKER_CONCURRENCY = 200 }
+if ($Workers) { Add-Scale "WORKER_REPLICAS" "$Workers" 50 }
+if ($Sandboxes) { Add-Scale "SANDBOX_REPLICAS" "$Sandboxes" 20 }
+if ($Concurrency) { Add-Scale "ZERODOT_WORKER_CONCURRENCY" "$Concurrency" 200 }
 $PgbWant = $PgBouncer
-if (-not $PgbWant -and $env:ZERODOT_PGBOUNCER) {
-  if ($env:ZERODOT_PGBOUNCER -notin @("on", "off")) { Write-Host "error: ZERODOT_PGBOUNCER must be on or off." -ForegroundColor Red; exit 1 }
-  $PgbWant = $env:ZERODOT_PGBOUNCER
-}
 function Get-SetValue([string]$key) {
   $v = ""
   foreach ($kv in $Sets) { if ($kv.StartsWith("$key=")) { $v = $kv.Substring($key.Length + 1) } }
@@ -463,6 +455,19 @@ if (-not $Version -and -not $Branch -and (Has git)) {
 $CodeVersion = if ($Version) { $Version } else { $NewestVersion }
 $To = if ($Version) { $Version } elseif ($Branch) { "branch $Branch" } elseif ($NewestVersion) { "latest ($NewestVersion)" } else { "latest (newest release unknown, follows the main branch)" }
 $VersionText = if (-not $CurVersion) { $To } elseif ($To -eq $CurVersion -or $NewestVersion -eq $CurVersion) { "$To, already installed" } else { "$CurVersion to $To" }
+
+# Scale settings from the environment, for scripted installs. Only for a new install: a variable that
+# stays in the user environment must not change an install on each update. Options and -Set win.
+if ($Action -eq "new") {
+  foreach ($key in $ScaleMax.Keys) {
+    $v = [Environment]::GetEnvironmentVariable($key)
+    if ($v -and -not ($Sets | Where-Object { $_.StartsWith("$key=") })) { Add-Scale $key $v $ScaleMax[$key] }
+  }
+  if (-not $PgbWant -and $env:ZERODOT_PGBOUNCER) {
+    if ($env:ZERODOT_PGBOUNCER -notin @("on", "off")) { Die "ZERODOT_PGBOUNCER must be on or off." }
+    $PgbWant = $env:ZERODOT_PGBOUNCER
+  }
+}
 
 # One question for people who want more than one worker. Not asked with -Yes, without a console, or
 # when a scale setting is given. An update does not ask.
