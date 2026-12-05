@@ -11,6 +11,7 @@ import {
 } from "@zerodot/engine";
 import { openCredential } from "@zerodot/nodes";
 import type { PollJob } from "@zerodot/queue";
+import { linkSignals } from "./link-signals";
 import { log } from "./log";
 
 /** How many item keys a trigger remembers. Older items are not checked again. */
@@ -104,6 +105,8 @@ export async function handlePollJob(deps: PollDeps, data: PollJob): Promise<void
     log("warn", "poll.skipped", { trigger: { id: data.triggerId }, reason: "still running" });
     return;
   }
+  // `deps.signal` lives as long as the worker. The node gets its own signal. See `linkSignals`.
+  const linked = linkSignals([deps.signal]);
   try {
     const version = await scope.workflows.getVersion(trigger.publishedVersionId);
     const node: GraphNode | undefined = version
@@ -135,7 +138,7 @@ export async function handlePollJob(deps: PollDeps, data: PollJob): Promise<void
             firstPoll: state.firstPoll,
             workflow: { id: trigger.workflowId, name: trigger.workflowName },
             node: { id: node.id, name: node.name },
-            signal: deps.signal,
+            signal: linked.signal,
           }) as ReturnType<PollFn>,
       );
       // Runs first, state last. A crash in between polls again, and the run keys stop duplicates.
@@ -161,6 +164,7 @@ export async function handlePollJob(deps: PollDeps, data: PollJob): Promise<void
       await scope.workflows.savePollState(data.triggerId, { error: message });
     }
   } finally {
+    linked.dispose();
     await release();
   }
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomUUID } from "node:crypto";
+import { setMaxListeners } from "node:events";
 import { createServer } from "node:http";
 import { blobSetup, checkBlobSetupFromEnv } from "@zerodot/blob";
 import {
@@ -93,6 +94,8 @@ const systemWorkerRedis = createConnection(env.VALKEY_URL, { blocking: true });
 const queue = createRunQueue(createConnection(env.VALKEY_URL));
 const systemQueue = createSystemQueue(createConnection(env.VALKEY_URL));
 const shutdown = new AbortController();
+// Each run that is in progress listens to it.
+setMaxListeners(0, shutdown.signal);
 const workerId = randomUUID();
 const startedAt = Date.now();
 const activeRuns = createActiveRuns();
