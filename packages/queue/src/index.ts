@@ -375,7 +375,56 @@ const LIVE_STATES = new Set(["waiting", "active", "delayed", "prioritized", "wai
  * A resumed run has a job with another id, so the active jobs are read too. Give all run queues: a
  * run that is live in a queue that is left out looks lost, and would run twice.
  */
-export async function findLiveRuns(queues: RunQueue[], candidates: string[]): Promise<Set<string>> {
+export async function findLiveRuns(
+  queues: RunQueue[],
+  candidates: string[],
+  /** Also look in the run queues that Valkey holds and this process does not know. */
+  discover?: Redis,
+): Promise<Set<string>> {
+  if (!discover) return liveRunsIn(queues, candidates);
+  // A process with another `ZERODOT_POOLS` (a rollout, a wrong setting) puts jobs in other queues.
+  const known = new Set(queues.map((queue) => queue.name));
+  const others = (await runQueueNames(discover))
+    .filter((name) => !known.has(name))
+    .map((name) => new Queue<QueueJob>(name, { connection: discover, prefix: queuePrefix() }));
+  try {
+    return await liveRunsIn([...queues, ...others], candidates);
+  } finally {
+    await Promise.all(others.map((queue) => queue.close()));
+  }
+}
+
+/** `createConnection` gives a Cluster in Cluster mode, under the type of Redis. */
+const mastersOf = (client: Redis | Cluster) =>
+  client instanceof Cluster ? client.nodes("master") : [client];
+
+/** The names of the run queues that exist in Valkey. A cluster has the keys on any of its masters. */
+export async function runQueueNames(connection: Redis): Promise<string[]> {
+  const start = `${queuePrefix() ?? "bull"}:`;
+  const end = ":meta";
+  const nodes = mastersOf(connection);
+  const names = new Set<string>();
+  for (const node of nodes) {
+    let cursor = "0";
+    do {
+      const [next, keys] = await node.scan(
+        cursor,
+        "MATCH",
+        `${start}${RUN_QUEUE}*${end}`,
+        "COUNT",
+        1000,
+      );
+      cursor = next;
+      for (const key of keys) {
+        const name = key.slice(start.length, -end.length);
+        if (name === RUN_QUEUE || name.startsWith(`${RUN_QUEUE}-`)) names.add(name);
+      }
+    } while (cursor !== "0");
+  }
+  return [...names];
+}
+
+async function liveRunsIn(queues: RunQueue[], candidates: string[]): Promise<Set<string>> {
   const live = new Set<string>();
   for (const queue of queues) {
     for (const job of await queue.getActive(0, 1000)) {

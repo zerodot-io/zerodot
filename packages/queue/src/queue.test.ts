@@ -80,6 +80,25 @@ describe("queue", { skip: !url }, () => {
     systemConnection.disconnect();
   });
 
+  it("finds a run in a queue that this process does not know", async () => {
+    // Another process has a pool in its `ZERODOT_POOLS` that this one does not have.
+    const other = createRunQueues(connection, {
+      ZERODOT_POOLS: '{"other-pool":{"workflows":["w-other"]}}',
+    });
+    await enqueueRun(other, {
+      runId: "other-run",
+      organizationId: "o1",
+      workflowId: "w-other",
+      mode: "production",
+    });
+    const mine = createRunQueues(connection, {});
+    assert.equal((await findLiveRuns(mine.all(), ["other-run"])).size, 0);
+    const live = await findLiveRuns(mine.all(), ["other-run", "gone"], connection);
+    assert.deepEqual([...live], ["other-run"]);
+    await other.byPool("other-pool").obliterate({ force: true });
+    await Promise.all([...other.all(), ...mine.all()].map((q) => q.close()));
+  });
+
   it("sends a run to the queue of its pool and finds it there", async () => {
     await enqueueRun(queues, {
       runId: "pooled-run",

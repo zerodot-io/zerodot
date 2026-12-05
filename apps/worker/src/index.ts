@@ -258,7 +258,7 @@ async function handleSystemJob(job: Job<QueueJob>): Promise<void> {
           queuedBefore: new Date(Date.now() - env.ZERODOT_SWEEP_QUEUED_AFTER_MS),
           runningBefore: new Date(Date.now() - env.ZERODOT_RUN_TIMEOUT_MS * 2),
         }),
-      findLive: (ids) => findLiveRuns(runQueues.all(), ids),
+      findLive: (ids) => findLiveRuns(runQueues.all(), ids, eventsRedis),
       requeue: (run) =>
         enqueueResume(runQueues, {
           runId: run.id,
