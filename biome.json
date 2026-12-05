@@ -8,6 +8,7 @@
       "!**/.output",
       "!**/routeTree.gen.ts",
       "!apps/web/src/paraglide",
+      "!deploy/helm/*/templates",
       "!packages/ui/src/styles.css",
       "!packages/ui/src/components/charts",
       "!**/node_modules",

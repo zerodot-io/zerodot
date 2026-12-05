@@ -1,0 +1,59 @@
+# The sandbox runs user code. It gets no secrets, no service account token and no writable root.
+# Kubernetes has no pod setting for a process limit. Set podPidsLimit on the kubelet.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "zerodot.fullname" . }}-sandbox
+  labels: {{- include "zerodot.labels" (dict "root" . "component" "sandbox") | nindent 4 }}
+spec:
+  replicas: {{ .Values.sandbox.replicas }}
+  selector:
+    matchLabels: {{- include "zerodot.selector" (dict "root" . "component" "sandbox") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "zerodot.labels" (dict "root" . "component" "sandbox") | nindent 8 }}
+    spec:
+      {{- include "zerodot.podCommon" . | nindent 6 }}
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: sandbox
+          image: {{ include "zerodot.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [sandbox]
+          ports: [{ name: http, containerPort: 3002 }]
+          env:
+            - { name: SANDBOX_MAX_CONCURRENCY, value: {{ .Values.sandbox.maxConcurrency | int | quote }} }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+          lifecycle:
+            # Workers keep the pod address for 5 seconds. Serve until they drop it.
+            preStop:
+              exec: { command: [sleep, "6"] }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+          resources: {{- toYaml .Values.sandbox.resources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: 64Mi }
+---
+# Headless: the worker asks DNS for all pod addresses and spreads the code runs over them.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "zerodot.fullname" . }}-sandbox
+  labels: {{- include "zerodot.labels" (dict "root" . "component" "sandbox") | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {{- include "zerodot.selector" (dict "root" . "component" "sandbox") | nindent 4 }}
+  ports: [{ name: http, port: 3002, targetPort: http }]

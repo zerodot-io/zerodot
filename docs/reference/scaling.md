@@ -1,5 +1,7 @@
 # Scale and high availability
 
+For Kubernetes, use the Helm chart. See [Deploy on Kubernetes](../deploy-kubernetes.md).
+
 The worker has two queues in Valkey. Each has its own worker loop in the same process:
 
 - `zerodot-runs` holds run jobs. `ZERODOT_WORKER_CONCURRENCY` (default 20) sets how many run at once.

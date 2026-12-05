@@ -1,0 +1,47 @@
+{{- $grace := div (add (int .Values.worker.shutdownGraceMs) 999) 1000 }}
+{{- $period := int (.Values.worker.terminationGracePeriodSeconds | default (add $grace 30)) }}
+{{- if le $period (int $grace) }}
+{{- fail "worker.terminationGracePeriodSeconds must be more than worker.shutdownGraceMs in seconds" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "zerodot.fullname" . }}-worker
+  labels: {{- include "zerodot.labels" (dict "root" . "component" "worker") | nindent 4 }}
+spec:
+  replicas: {{ .Values.worker.replicas }}
+  selector:
+    matchLabels: {{- include "zerodot.selector" (dict "root" . "component" "worker") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "zerodot.labels" (dict "root" . "component" "worker") | nindent 8 }}
+      annotations: {{- include "zerodot.checksums" . | nindent 8 }}
+    spec:
+      {{- include "zerodot.podCommon" . | nindent 6 }}
+      terminationGracePeriodSeconds: {{ $period }}
+      containers:
+        - name: worker
+          image: {{ include "zerodot.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [worker]
+          ports: [{ name: http, containerPort: 3001 }]
+          {{- include "zerodot.envFrom" . | nindent 10 }}
+          env:
+            - { name: SANDBOX_URL, value: "http://{{ include "zerodot.fullname" . }}-sandbox:3002" }
+            - { name: ZERODOT_WORKER_CONCURRENCY, value: {{ .Values.worker.concurrency | int | quote }} }
+            - { name: ZERODOT_SHUTDOWN_GRACE_MS, value: {{ .Values.worker.shutdownGraceMs | int | quote }} }
+          {{- include "zerodot.probes" . | nindent 10 }}
+          {{- include "zerodot.containerSecurity" . | nindent 10 }}
+          {{- include "zerodot.sharedMounts" . | nindent 10 }}
+          resources: {{- toYaml .Values.worker.resources | nindent 12 }}
+      {{- include "zerodot.sharedVolumes" . | nindent 6 }}
+---
+# For metrics. Workers take their jobs from Valkey, not through this Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "zerodot.fullname" . }}-worker
+  labels: {{- include "zerodot.labels" (dict "root" . "component" "worker") | nindent 4 }}
+spec:
+  selector: {{- include "zerodot.selector" (dict "root" . "component" "worker") | nindent 4 }}
+  ports: [{ name: http, port: 3001, targetPort: http }]

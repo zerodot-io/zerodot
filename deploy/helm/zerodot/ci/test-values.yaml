@@ -1,0 +1,11 @@
+baseUrl: https://flows.example.com
+secrets:
+  secretKey: dGVzdHRlc3R0ZXN0dGVzdHRlc3R0ZXN0dGVzdHRlc3Q=
+  betterAuthSecret: test-test-test-test-test-test-test-test
+  databaseUrl: postgres://zerodot:zerodot@postgres:5432/zerodot
+  valkeyUrl: redis://valkey:6379
+ingress:
+  enabled: true
+  className: traefik
+podDisruptionBudget:
+  enabled: true

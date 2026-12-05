@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+apiVersion: v2
+name: zerodot
+description: Self-hosted workflow automation. Web, API, workers and code sandbox.
+type: application
+version: 0.1.0
+appVersion: "0.2.42"
+home: https://zerodot.io
+sources:
+  - https://github.com/zerodot-io/zerodot
+kubeVersion: ">=1.27.0-0"

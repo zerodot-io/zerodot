@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "zerodot.fullname" . }}-env
+  labels: {{- include "zerodot.labels" (dict "root" . "component" "config") | nindent 4 }}
+data:
+  ZERODOT_BASE_URL: {{ required "Set baseUrl to the public address of the app" .Values.baseUrl | quote }}
+  {{- if .Values.blobs.existingClaim }}
+  ZERODOT_BLOB_DIR: /blobs
+  {{- end }}
+  {{- range $key, $value := .Values.env }}
+  {{- if eq $key "ZERODOT_APP_VERSION" }}
+  {{- fail "Do not set ZERODOT_APP_VERSION. Jobs of the old version would wait forever after an upgrade." }}
+  {{- end }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}

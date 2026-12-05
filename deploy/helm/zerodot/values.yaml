@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The chart does not install Postgres or Valkey. Give it their addresses.
+
+image:
+  repository: ghcr.io/zerodot-io/zerodot
+  # Pin a release. The chart needs 0.2.42 or later (it uses /readyz).
+  tag: latest
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Public address of the app, for example https://flows.example.com. Required.
+baseUrl: ""
+
+secrets:
+  # Name of a Secret that you made, with the keys ZERODOT_SECRET_KEY, BETTER_AUTH_SECRET,
+  # DATABASE_URL and VALKEY_URL. With it, the values below are not used.
+  existingSecret: ""
+  # openssl rand -base64 32. It encrypts credentials. If you lose it, they cannot be opened.
+  secretKey: ""
+  # openssl rand -hex 32
+  betterAuthSecret: ""
+  databaseUrl: ""
+  valkeyUrl: ""
+  # More secret variables, for example ZERODOT_BLOB_S3_SECRET_ACCESS_KEY.
+  extra: {}
+
+# More variables for web, API and worker. See .env.example in the repository.
+# Do not set ZERODOT_APP_VERSION: jobs of the old version would wait forever after an upgrade.
+env: {}
+
+# After a stop signal, web and API answer 503 on /readyz for this long before they close.
+drainDelayMs: 5000
+
+web:
+  replicas: 2
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+
+api:
+  replicas: 2
+  # Longest time a `wait=true` request is held. The pod gets this time to finish when it stops.
+  syncTimeoutMs: 30000
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+
+worker:
+  replicas: 1
+  # Runs at once in one pod. Each pod opens about concurrency + 10 Postgres connections.
+  concurrency: 20
+  # A stopping worker waits this long for its runs, then interrupts them. Another worker resumes them.
+  shutdownGraceMs: 30000
+  # Default: shutdownGraceMs in seconds, plus 30.
+  terminationGracePeriodSeconds: null
+  resources:
+    requests: { cpu: 200m, memory: 384Mi }
+
+sandbox:
+  replicas: 2
+  # Code runs at once in one pod.
+  maxConcurrency: 4
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: "1", memory: 512Mi }
+
+# No traffic out of the sandbox, and in only from workers. The cluster network plugin must
+# enforce NetworkPolicy. Without that, user code can reach your network.
+networkPolicy:
+  enabled: true
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # Default: the host of baseUrl.
+  host: ""
+  tls: []
+
+# Files and large node outputs. Empty: they stay in Postgres. For more than one node, use S3
+# (set ZERODOT_BLOB_S3_* in env and secrets.extra), or a claim with ReadWriteMany here.
+blobs:
+  existingClaim: ""
+
+podDisruptionBudget:
+  enabled: false
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
