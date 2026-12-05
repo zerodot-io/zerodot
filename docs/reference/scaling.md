@@ -79,6 +79,8 @@ Many workers need many Postgres connections. PgBouncer in transaction mode lets 
 docker compose -f docker-compose.yml -f docker-compose.pgbouncer.yml up -d
 ```
 
+On a server install with the `zerodot` command, use `zerodot scale pgbouncer=on`. The Windows installer has `-PgBouncer on`.
+
 `ZERODOT_PGBOUNCER_POOL_SIZE` (default 40) is the number of server connections. `ZERODOT_PGBOUNCER_MAX_CLIENTS` (default 2000) is the number of app connections that PgBouncer accepts.
 
 For your own pooler, point `DATABASE_URL` of web, API, and worker at it. It must have:

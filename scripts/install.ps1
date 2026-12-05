@@ -10,6 +10,7 @@
 #   ... install.ps1 -Port 8080 -Version 0.2.25                                     # own port, fixed release
 #   ... install.ps1 -AdminEmail me@example.com -DisableSignup                     # no public signup
 #   ... install.ps1 -Set ZERODOT_WORKER_CONCURRENCY=10 -EnvFile my.env             # any setting
+#   ... install.ps1 -Workers 3 -Sandboxes 2 -PgBouncer on                         # scale
 #   ... install.ps1 -Uninstall                                                     # remove the containers
 #
 # Run it again to update. It keeps your .env and your secrets.
@@ -41,6 +42,14 @@ param(
   # KEY=VALUE settings for .env.
   [string[]]$Set = @(),
   [string]$EnvFile = "",
+  # Scale: worker containers, code sandbox containers, runs at once in each worker. 0: not changed.
+  # Also from the environment: WORKER_REPLICAS, SANDBOX_REPLICAS, ZERODOT_WORKER_CONCURRENCY.
+  [int]$Workers = 0,
+  [int]$Sandboxes = 0,
+  [int]$Concurrency = 0,
+  # PgBouncer in front of Postgres: on or off. Also from the environment: ZERODOT_PGBOUNCER.
+  [ValidateSet("", "on", "off")]
+  [string]$PgBouncer = "",
   # Stop and remove the containers. The data and the folder stay.
   [switch]$Uninstall,
   # With -Uninstall: also remove the data volumes and the folder. A copy of .env stays in $HOME.
@@ -110,6 +119,24 @@ if ($DisableSignup) { Add-Setting "ZERODOT_SIGNUP_DISABLED=true" }
 if ($EnableSignup) { Add-Setting "ZERODOT_SIGNUP_DISABLED=false" }
 if ($TrustedOrigins) { Add-Setting "ZERODOT_TRUSTED_ORIGINS=$TrustedOrigins" }
 foreach ($kv in $Set) { Add-Setting $kv }
+# Scale settings. An option wins over -Set, -Set wins over the environment.
+function Add-Scale([string]$key, [int]$option, [int]$max) {
+  $v = "$option"
+  if ($option -eq 0) {
+    $v = [Environment]::GetEnvironmentVariable($key)
+    if (-not $v -or ($Sets | Where-Object { $_.StartsWith("$key=") })) { return }
+  }
+  if ($v -notmatch '^[0-9]{1,4}$' -or [int]$v -lt 1 -or [int]$v -gt $max) { Write-Host "error: $key must be a whole number from 1 to $max." -ForegroundColor Red; exit 1 }
+  Add-Setting "$key=$v"
+}
+Add-Scale "WORKER_REPLICAS" $Workers 50
+Add-Scale "SANDBOX_REPLICAS" $Sandboxes 20
+Add-Scale "ZERODOT_WORKER_CONCURRENCY" $Concurrency 200
+$PgbWant = $PgBouncer
+if (-not $PgbWant -and $env:ZERODOT_PGBOUNCER) {
+  if ($env:ZERODOT_PGBOUNCER -notin @("on", "off")) { Write-Host "error: ZERODOT_PGBOUNCER must be on or off." -ForegroundColor Red; exit 1 }
+  $PgbWant = $env:ZERODOT_PGBOUNCER
+}
 function Get-SetValue([string]$key) {
   $v = ""
   foreach ($kv in $Sets) { if ($kv.StartsWith("$key=")) { $v = $kv.Substring($key.Length + 1) } }
@@ -146,6 +173,40 @@ function Confirm-Step([string]$prompt) {
   if ($Yes) { return $true }
   $r = Read-Host "$prompt [Y/n]"
   return (-not $r) -or ($r -match '^[Yy]')
+}
+
+function Ask-Number([string]$prompt, [int]$default, [int]$max) {
+  $r = Ask $prompt "$default"
+  if ($r -notmatch '^[0-9]{1,4}$' -or [int]$r -lt 1 -or [int]$r -gt $max) { Die "'$r' is not a whole number from 1 to $max." }
+  return [int]$r
+}
+
+# A new max_connections with room, in steps of 50, when the workers need more than 90% of 200. Else 0.
+function Get-RaisedMax([int]$workers, [int]$concurrency) {
+  $est = $workers * ($concurrency + 10) + 20
+  if ($est -le 180) { return 0 }
+  return [int]([math]::Ceiling($est * 1.25 / 50) * 50)
+}
+
+# COMPOSE_FILE in .env adds docker-compose.pgbouncer.yml. Compose reads docker-compose.override.yml by
+# itself only when COMPOSE_FILE is not set.
+function Set-ComposeFiles([string]$want) {
+  $cur = Get-Env "COMPOSE_FILE"
+  if (-not $cur -and -not $want) { return }
+  $sep = Get-Env "COMPOSE_PATH_SEPARATOR"
+  if (-not $sep) { $sep = [string][IO.Path]::PathSeparator }
+  $files = @($cur.Split($sep) | Where-Object { $_ })
+  if (-not $want) { $want = if ($files -contains "docker-compose.pgbouncer.yml") { "on" } else { "off" } }
+  if ($want -eq "on" -and -not (Test-Path "docker-compose.pgbouncer.yml")) {
+    if ($PgbWant) { Die "This release has no docker-compose.pgbouncer.yml. Pick a newer -Version." }
+    Note "This release has no docker-compose.pgbouncer.yml. PgBouncer is off now."
+    $want = "off"
+  }
+  $own = @("docker-compose.yml", "docker-compose.override.yml", "docker-compose.pgbouncer.yml")
+  $list = @("docker-compose.yml", "docker-compose.override.yml") + @($files | Where-Object { $own -notcontains $_ })
+  if ($want -eq "on") { $list += "docker-compose.pgbouncer.yml" }
+  if ($list.Count -eq 2) { Write-Lines ".env" @(Read-Lines ".env" | Where-Object { -not $_.StartsWith("COMPOSE_FILE=") }) }
+  else { Set-Env "COMPOSE_FILE" ($list -join $sep) }
 }
 
 function Get-VersionOk([string]$have, [string]$need) {
@@ -403,6 +464,27 @@ $CodeVersion = if ($Version) { $Version } else { $NewestVersion }
 $To = if ($Version) { $Version } elseif ($Branch) { "branch $Branch" } elseif ($NewestVersion) { "latest ($NewestVersion)" } else { "latest (newest release unknown, follows the main branch)" }
 $VersionText = if (-not $CurVersion) { $To } elseif ($To -eq $CurVersion -or $NewestVersion -eq $CurVersion) { "$To, already installed" } else { "$CurVersion to $To" }
 
+# One question for people who want more than one worker. Not asked with -Yes, without a console, or
+# when a scale setting is given. An update does not ask.
+$scaleGiven = $PgbWant -or ($Sets | Where-Object { $_ -match '^(WORKER_REPLICAS|SANDBOX_REPLICAS|ZERODOT_WORKER_CONCURRENCY)=' })
+if ($Action -eq "new" -and -not $scaleGiven -and -not $Yes -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+  Write-Host ""
+  Write-Host "  By default: 1 worker with 20 runs at once, and 1 code sandbox. That fits most installs."
+  if ((Read-Host "Configure scaling? [y/N]") -match '^[Yy]') {
+    $w = Ask-Number "Worker containers" 1 50
+    $c = Ask-Number "Runs at once in each worker" 20 200
+    $sb = Ask-Number "Code sandbox containers" 1 20
+    Add-Setting "WORKER_REPLICAS=$w"
+    Add-Setting "ZERODOT_WORKER_CONCURRENCY=$c"
+    Add-Setting "SANDBOX_REPLICAS=$sb"
+    if ((Read-Host "Put PgBouncer in front of Postgres? Useful with many workers. [y/N]") -match '^[Yy]') { $PgbWant = "on" }
+    else {
+      $max = Get-RaisedMax $w $c
+      if ($max) { Add-Setting "ZERODOT_DB_MAX_CONNECTIONS=$max" }
+    }
+  }
+}
+
 Say "Plan"
 Write-Host "  Action:   $Action"
 Write-Host "  Folder:   $Dir"
@@ -412,6 +494,7 @@ Write-Host "  Database: Postgres 17 container. Queue: Valkey 8 container."
 Write-Host "  Port:     ${Bind}:$(if ($Port) { $Port } elseif ($CurPort) { $CurPort } else { 'first free from 3000' })"
 Write-Host "  Version:  $VersionText"
 foreach ($kv in $Sets) { Write-Host "  Setting:  $(if ($kv -match '^[^=]*(SECRET|PASSWORD|TOKEN|KEY)[^=]*=') { $kv.Split('=')[0] + '=(hidden)' } else { $kv })" }
+if ($PgbWant) { Write-Host "  PgBouncer: $PgbWant" }
 if (-not (Confirm-Step "Continue?")) { Write-Host "Stopped. Nothing was changed."; exit 0 }
 
 # ---------------------------------------------------------------------------
@@ -506,6 +589,7 @@ if ($Proxy -eq "cloudflared") {
   )
 }
 Write-Lines "docker-compose.override.yml" $override
+Set-ComposeFiles $PgbWant
 
 # ---------------------------------------------------------------------------
 # Start

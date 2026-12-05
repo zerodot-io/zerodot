@@ -199,6 +199,7 @@ zerodot start [NAME]            # start the services again
 zerodot clear-logs [NAME|--all] # delete the logs of one install, or of all installs
 zerodot doctor [NAME|--all]    # check the health of one install, or of all installs
 zerodot workers [NAME] [set N | concurrency N | sandboxes N]  # show or change the workers
+zerodot scale [NAME] [worker=N] [sandbox=N] [pgbouncer=on|off]  # change several scale settings at once
 zerodot config [NAME] [list | get KEY | set KEY=VALUE | unset KEY]  # show or change .env
 zerodot uninstall [NAME]        # remove the install
 ```
@@ -230,6 +231,15 @@ The command checks `ZERODOT_SECRET_KEY` first against the `.env` copy of the bac
 `zerodot clear-logs` asks before it deletes. Add `--yes` to not ask. In Docker mode, it empties the log files of the containers, removes the rotated log files and restarts the containers. The install is offline for a few seconds. Native mode writes the logs to journald. journald cannot delete the logs of one service, so the command does not change them. On macOS, Docker Desktop and OrbStack keep the container logs in their VM. The command clears only the update and backup logs there.
 
 `zerodot workers` shows the number of workers, the runs for each worker, the sandboxes and the database connections. It shows the estimated use of connections as "N of M". To change a value, use `set N` (workers, Docker mode), `concurrency N` or `sandboxes N` (Docker mode). The command copies `.env` to the backup folder (`env/` subfolder, newest 20 kept), writes `.env` and applies the change. Before it writes, it checks the estimate against `max_connections`. If the estimate is more than 90% of the limit, the command stops. In Docker mode with the Postgres of the install, add `--raise-db` to raise the limit. Postgres then restarts, and the install is offline for a few seconds. With another Postgres, raise `max_connections` there. The command asks before it changes anything. Add `--yes` to not ask.
+
+`zerodot scale` shows the same values. With settings, it changes them together: `worker=N`, `sandbox=N`, `concurrency=N`, `pgbouncer=on|off` and `pool-size=N` (the connections from PgBouncer to Postgres, default 40).
+
+```bash
+zerodot scale worker=3 sandbox=2
+zerodot scale worker=8 pgbouncer=on
+```
+
+PgBouncer is only for the Postgres of a Docker install. The command writes `COMPOSE_FILE` in `.env`, so updates keep it. The estimate and the 90% check work as for `zerodot workers`. In native mode, only `concurrency=N` works. For separate worker pools, see [scaling](reference/scaling.md).
 
 `zerodot config` shows and changes the settings in `.env`. `list` is the default. It hides secrets, passwords and the user part of URLs. `get KEY` hides a secret too. Add `--show` on a terminal to see it. `set KEY=VALUE` and `unset KEY` first copy `.env` to the backup folder (`env/` subfolder). The newest 20 copies stay. Then they apply the change: Docker mode runs `docker compose up -d`, and native mode restarts the four services. Add `--no-restart` to apply it later. `set` refuses values with `$ # ' " \ \`` or a line break. The command also refuses `ZERODOT_SECRET_KEY`and`ZERODOT_DB_PASSWORD`without`--force`, because a wrong change makes saved credentials or the database unreachable. Add `--force`only when you know the result.`zerodot update`can set`ZERODOT_BASE_URL`, `ZERODOT_TRUST_PROXY`and`ZERODOT_VERSION` again.
 
@@ -287,13 +297,16 @@ bash install.sh zerodot.example.com --admin-email me@example.com --disable-signu
 
 ### Resources and data
 
-| Option                   | Setting                        | Default |
-| ------------------------ | ------------------------------ | ------- |
-| `--concurrency N`        | `ZERODOT_WORKER_CONCURRENCY`   | 20      |
-| `--workers N` (Docker)   | `WORKER_REPLICAS`              | 1       |
-| `--sandboxes N` (Docker) | `SANDBOX_REPLICAS`             | 1       |
-| `--run-retention DAYS`   | `ZERODOT_RUN_RETENTION_DAYS`   | 30      |
-| `--stats-retention DAYS` | `ZERODOT_STATS_RETENTION_DAYS` | 365     |
+A new install at a terminal asks one question, "Configure scaling? [y/N]". With Yes, it asks for the workers, the runs per worker, the code sandboxes and PgBouncer. With `--yes` or without a terminal, it asks nothing. Give the options below, or set `WORKER_REPLICAS`, `SANDBOX_REPLICAS`, `ZERODOT_WORKER_CONCURRENCY` or `ZERODOT_PGBOUNCER` in the environment. Later, use `zerodot scale`.
+
+| Option                    | Setting                        | Default |
+| ------------------------- | ------------------------------ | ------- |
+| `--concurrency N`         | `ZERODOT_WORKER_CONCURRENCY`   | 20      |
+| `--workers N` (Docker)    | `WORKER_REPLICAS`              | 1       |
+| `--pgbouncer on` (Docker) | `COMPOSE_FILE`                 | off     |
+| `--sandboxes N` (Docker)  | `SANDBOX_REPLICAS`             | 1       |
+| `--run-retention DAYS`    | `ZERODOT_RUN_RETENTION_DAYS`   | 30      |
+| `--stats-retention DAYS`  | `ZERODOT_STATS_RETENTION_DAYS` | 365     |
 
 `--data-dir PATH` keeps files and installed node packages in `PATH/blobs` and `PATH/nodes`, for example on a mounted disk. Docker mode uses these folders in place of the volumes. Only for a new install: the script does not move data. Native mode cannot use a folder in `/home` or `/root`.
 
@@ -342,7 +355,7 @@ These always stay: a database that you gave with `DATABASE_URL`, the keys in a V
 
 ### Windows
 
-`install.ps1` has the same options for Docker mode: `-Port`, `-Bind`, `-Version`, `-Image`, `-AdminEmail`, `-DisableSignup`, `-EnableSignup`, `-TrustedOrigins`, `-Set`, `-EnvFile`, `-Uninstall` and `-Purge`.
+`install.ps1` has the same options for Docker mode: `-Port`, `-Bind`, `-Version`, `-Image`, `-AdminEmail`, `-DisableSignup`, `-EnableSignup`, `-TrustedOrigins`, `-Workers`, `-Sandboxes`, `-Concurrency`, `-PgBouncer on|off`, `-Set`, `-EnvFile`, `-Uninstall` and `-Purge`.
 
 ## All options
 
