@@ -80,12 +80,32 @@ async function init() {
   const config = env.parse(process.env);
   const secretKey = parseSecretKey(config.ZERODOT_SECRET_KEY);
   const handle = createDb(config.DATABASE_URL, { max: config.ZERODOT_DB_POOL_MAX });
+  const connections: ReturnType<typeof createConnection>[] = [];
+  const connect = (options?: Parameters<typeof createConnection>[1]) => {
+    const connection = createConnection(config.VALKEY_URL, options);
+    connections.push(connection);
+    return connection;
+  };
   try {
-    await runMigrations(handle);
+    return await start(config, secretKey, handle, connect);
   } catch (error) {
+    // A later call starts again. Nothing of this try may stay open.
+    for (const connection of connections) connection.disconnect();
     await handle.close();
     throw error;
   }
+}
+
+async function start(
+  config: z.infer<typeof env>,
+  secretKey: ReturnType<typeof parseSecretKey>,
+  handle: ReturnType<typeof createDb>,
+  /** Opens a Valkey connection that closes when the start fails. */
+  connect: (
+    options?: Parameters<typeof createConnection>[1],
+  ) => ReturnType<typeof createConnection>,
+) {
+  await runMigrations(handle);
   // Reads of node results get large and binary data back from the blob store.
   setBlobSetup(blobSetup());
   // Tell at boot, not at the first run that writes binary data.
@@ -94,7 +114,7 @@ async function init() {
       JSON.stringify({ level: "error", msg: "blobs.not_writable", error: String(error) }),
     ),
   );
-  const redis = createConnection(config.VALKEY_URL);
+  const redis = connect();
   const auth = createAuth({
     db: handle.db,
     baseURL: config.ZERODOT_BASE_URL,
@@ -110,12 +130,12 @@ async function init() {
   });
   // Node packages load once Valkey is there, so an install in another process reaches this one.
   const { startNodePackages } = await import("./node-packages.server");
-  await startNodePackages(handle.db, createConnection(config.VALKEY_URL), (level, msg, fields) =>
+  await startNodePackages(handle.db, connect(), (level, msg, fields) =>
     console.log(JSON.stringify({ level, msg, ...fields })),
   );
-  const runQueues = createRunQueues(createConnection(config.VALKEY_URL, { blocking: true }));
+  const runQueues = createRunQueues(connect({ blocking: true }));
   /** Schedulers and pollers live here, not in the run queue. */
-  const systemQueue = createSystemQueue(createConnection(config.VALKEY_URL, { blocking: true }));
+  const systemQueue = createSystemQueue(connect({ blocking: true }));
   return {
     config,
     secretKey,
@@ -129,7 +149,7 @@ async function init() {
     auth,
     redis,
     /** Wakes a request that holds for a run. The Valkey subscription is shared by all of them. */
-    runWaiter: createRunWaiter(createConnection(config.VALKEY_URL)),
+    runWaiter: createRunWaiter(connect()),
     runQueues,
     systemQueue,
     /** SSE readers use XREAD BLOCK. Each reader needs its own connection. */

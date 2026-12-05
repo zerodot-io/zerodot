@@ -16,9 +16,15 @@ export const MIGRATIONS_FOLDER = fileURLToPath(new URL("../drizzle", import.meta
  * The lock belongs to a transaction, so it also works through PgBouncer in transaction mode. A
  * session lock does not: lock and unlock can reach different server connections, and the lock stays
  * forever. Waiters do not block in the database, because each would hold a pooled connection that
- * the migration needs. The pool must have 2 connections or more.
+ * the migration needs. The pool must have 2 connections or more: one holds the lock, one migrates.
  */
 export async function runMigrations({ db, client }: DbHandle, folder = MIGRATIONS_FOLDER) {
+  // With 1 connection, the migration waits for the connection that holds the lock, forever.
+  if (client.options.max < 2) {
+    throw new Error(
+      "The database pool needs 2 connections or more. Set ZERODOT_DB_POOL_MAX to 2 or more.",
+    );
+  }
   for (;;) {
     const done = await client.begin(async (tx) => {
       const [row] = await tx<{ locked: boolean }[]>`
